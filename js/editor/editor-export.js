@@ -71,11 +71,16 @@
         const fillEl = document.getElementById('export-progress-fill');
         const percentEl = document.getElementById('export-progress-percent');
         const stageEl = document.getElementById('export-progress-stage');
+        const noteEl = document.getElementById('export-progress-note');
 
         if (titleEl) titleEl.textContent = title || 'Exporting video';
         if (fillEl) fillEl.style.width = `${Math.min(100, Math.max(0, percent))}%`;
         if (percentEl) percentEl.textContent = `${Math.round(percent)}%`;
         if (stageEl) stageEl.textContent = stage || '';
+        if (noteEl) {
+          noteEl.textContent = '';
+          noteEl.classList.remove('is-visible');
+        }
         if (typeof window.updateExportPreviewAndSpecs === 'function') {
           try { window.updateExportPreviewAndSpecs(); } catch (_) {}
         }
@@ -100,6 +105,11 @@
         window.isExporting = false;
         if (typeof document !== 'undefined') document.body.classList.remove('is-exporting');
         const overlay = document.getElementById('editor-export-progress-overlay');
+        const noteEl = document.getElementById('export-progress-note');
+        if (noteEl) {
+          noteEl.textContent = '';
+          noteEl.classList.remove('is-visible');
+        }
         if (overlay) overlay.style.display = 'none';
         if (typeof updatePlayButtonUI === 'function') {
           try { updatePlayButtonUI(); } catch (_) {}

@@ -53,7 +53,7 @@
         <h1 class="brand-title">FishTools</h1>
         <div class="brand-subtitle-row">
           <span class="brand-subtitle">Studio</span>
-          <span class="badge-pre-alpha" id="studio-version-badge">0.8.2</span>
+          <span class="badge-pre-alpha" id="studio-version-badge">0.8.3</span>
         </div>
 
         <!-- Desktop Folders Shelf in Photo 2 area -->
@@ -771,7 +771,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.8.2</span>
+          <span class="welcome-badge">v0.8.3</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -807,11 +807,33 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.8.3 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.8.3</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Nov 28, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Firefox WebCodecs MP4 Export &amp; avcC Sanitizer (`js/media/fish-export-engine.js`)</span>
+                  <span class="changelog-item-desc">Fixed Firefox WebCodecs H.264 export corruption and black/skipped frames by switching Firefox frames to immutable RGBA `Uint8Array` snapshots (`maxEncQueue = 1`) and sanitizing malformed Gecko/OpenH264 `avcC` SPS/PPS NAL headers and reserved bits before MP4 muxing.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Deterministic 2-Tier Export Pipeline &amp; Quality Presets (`js/media/fish-export-engine.js`, `js/editor/editor-export.js`, `editor.html`, `desktop.html`, `css/layout/editor.css`)</span>
+                  <span class="changelog-item-desc">Removed realtime `MediaRecorder` screen-recording fallback and promoted deterministic frame-by-frame `FFmpeg.wasm` directly to Tier 2, upgraded Tier 2 encoding (`JPEG 0.95-0.98`, H.264 High, `veryfast`/`superfast`, `-bf 0`, CRF `21`/`18`/`16`, removed `-tune fastdecode`), raised synchronized bitrate presets (`Light` 6.5 / `Normal` 11.5 / `Detail` 22.0 Mbps, `80 Mbps` cap), and added a subtle fallback notice below the export progress bar whenever `FFmpeg.wasm` is used.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.8.2 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.8.2</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Nov 28, 2026</span>
               </div>
               <div class="welcome-changelog-item">

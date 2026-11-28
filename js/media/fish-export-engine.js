@@ -103,7 +103,7 @@
     } catch (_) {}
   }
 
-  function showProgress(title, pct, stage) {
+  function showProgress(title, pct, stage, note) {
     window.isExporting = true;
     if (typeof document !== 'undefined') document.body.classList.add('is-exporting');
     if (typeof window.pausePlayback === 'function') {
@@ -125,10 +125,15 @@
     var fillEl  = document.getElementById('export-progress-fill');
     var pctEl   = document.getElementById('export-progress-percent');
     var stageEl = document.getElementById('export-progress-stage');
+    var noteEl  = document.getElementById('export-progress-note');
     if (titleEl)  titleEl.textContent  = title || 'Exporting video';
     if (fillEl)   fillEl.style.width   = Math.min(100, Math.max(0, pct || 0)) + '%';
     if (pctEl)    pctEl.textContent    = Math.round(pct || 0) + '%';
     if (stageEl)  stageEl.textContent  = stage || '';
+    if (noteEl) {
+      noteEl.textContent = note || '';
+      noteEl.classList.toggle('is-visible', Boolean(note));
+    }
     if (typeof window.updateExportPreviewAndSpecs === 'function') {
       try { window.updateExportPreviewAndSpecs(); } catch (_) {}
     }
@@ -155,6 +160,11 @@
       try { window.updatePlayButtonUI(); } catch (_) {}
     }
     var overlay = document.getElementById('editor-export-progress-overlay');
+    var noteEl  = document.getElementById('export-progress-note');
+    if (noteEl) {
+      noteEl.textContent = '';
+      noteEl.classList.remove('is-visible');
+    }
     if (overlay) overlay.style.display = 'none';
   }
 
@@ -961,15 +971,21 @@
         resolve(ok);
       };
       try {
+        var isProbeFirefox = (typeof navigator !== 'undefined' && /Firefox\//i.test(navigator.userAgent || ''));
+        var needsDesc = config.codec && (config.codec.startsWith('avc1') || config.codec.startsWith('hvc1') || config.codec.startsWith('hev1'));
         var probeChunks = 0;
         var lastProbeTs = -1;
         var outOfOrder = false;
+        var hasDecoderDesc = !needsDesc;
         enc = new VideoEncoder({
-          output: function(chunk) {
+          output: function(chunk, chunkMeta) {
             if (chunk && chunk.byteLength > 0) {
               var ts = Number.isFinite(chunk.timestamp) ? chunk.timestamp : 0;
               if (ts < lastProbeTs) outOfOrder = true;
               lastProbeTs = ts;
+              if (chunkMeta && chunkMeta.decoderConfig && chunkMeta.decoderConfig.description && chunkMeta.decoderConfig.description.byteLength > 0) {
+                hasDecoderDesc = true;
+              }
               probeChunks++;
             }
           },
@@ -982,16 +998,18 @@
         var c = document.createElement('canvas');
         c.width = config.width;
         c.height = config.height;
-        var pctx = c.getContext('2d');
+        var pctx = c.getContext('2d', { willReadFrequently: isProbeFirefox });
         if (pctx) {
-          pctx.fillStyle = '#000000';
+          pctx.fillStyle = '#182430';
           pctx.fillRect(0, 0, config.width, config.height);
         }
-        var runProbe3 = function(src) {
+        var runProbe3 = function(src, rgbaBytes) {
           try {
-            // Encode 3 frames to verify zero frame drops and monotonic PTS (no B-frame reordering)
+            // Encode 3 frames to verify zero frame drops, monotonic PTS (no B-frame reordering), and valid avcC/hvcC description
             for (var pf = 0; pf < 3; pf++) {
-              var f = new VideoFrame(src, { timestamp: pf * 16666, duration: 16666 });
+              var f = rgbaBytes
+                ? new VideoFrame(rgbaBytes, { format: 'RGBA', codedWidth: config.width, codedHeight: config.height, timestamp: pf * 16666, duration: 16666 })
+                : new VideoFrame(src, { timestamp: pf * 16666, duration: 16666 });
               enc.encode(f, { keyFrame: pf === 0 });
               f.close();
             }
@@ -1000,21 +1018,26 @@
                 done(false, 'B-frame PTS reordering detected');
               } else if (probeChunks < 3) {
                 done(false, 'encoder dropped frames during probe (' + probeChunks + '/3)');
+              } else if (!hasDecoderDesc) {
+                done(false, 'missing decoderConfig.description (avcC/hvcC)');
               } else {
                 done(true);
               }
             }).catch(function(flErr) { done(false, flErr ? flErr.message : 'flush failed'); });
           } catch (encEx) { done(false, encEx ? encEx.message : 'encode threw'); }
         };
-        if (typeof createImageBitmap === 'function') {
+        if (isProbeFirefox && pctx) {
+          var probeRgba = pctx.getImageData(0, 0, config.width, config.height).data;
+          runProbe3(null, probeRgba);
+        } else if (typeof createImageBitmap === 'function') {
           createImageBitmap(c).then(function(b) {
             bmp = b;
-            runProbe3(bmp);
+            runProbe3(bmp, null);
           }).catch(function() {
-            runProbe3(c);
+            runProbe3(c, null);
           });
         } else {
-          runProbe3(c);
+          runProbe3(c, null);
         }
       } catch (setupErr) { done(false, setupErr ? setupErr.message : 'setup threw'); }
       setTimeout(function() { done(false, 'timeout 1500ms'); }, 1500);
@@ -1133,19 +1156,19 @@
   // ─────────────────────────────────────────────────────────────────────────────
   // Adaptive export bitrate: scales flexibly with resolution, fps, and codec efficiency.
   // Base targets are for 1080p30 H.264 (with latencyMode:'quality' + 4s Smart GOP):
-  // light 4.0 / normal 6.5 / detail 15.0 Mbps — crisp visual quality without mobile playback lag.
+  // light 6.5 / normal 11.5 / detail 22.0 Mbps — sharp under heavy motion without decoder/payload bloat.
   // ─────────────────────────────────────────────────────────────────────────────
   function computeExportVideoBitrate(preset, w, h, fps, totalDur, family) {
-    var base = preset === 'light' ? 4000000 : (preset === 'detail' ? 15000000 : 6500000);
+    var base = preset === 'light' ? 6500000 : (preset === 'detail' ? 22000000 : 11500000);
     var rawPxRatio = Math.max(0.05, (w * h) / (1920 * 1080));
-    var pxFactor = Math.pow(rawPxRatio, 0.85);
+    var pxFactor = Math.pow(rawPxRatio, 0.75);
     var fpsFactor = Math.pow(Math.max(12, Math.min(120, fps || 30)) / 30, 0.45);
     var bps = base * pxFactor * fpsFactor;
-    if (family === 'vp9') bps *= 0.65;  // VP9 reaches the same quality at lower bitrate
-    if (family === 'hevc') bps *= 0.48; // H.265 (HEVC) is ~52% more efficient than H.264
+    if (family === 'vp9') bps *= 0.68;  // VP9 reaches the same quality at lower bitrate
+    if (family === 'hevc') bps *= 0.55; // H.265 (HEVC) is ~45% more efficient than H.264
     // Very long exports: keep in-memory Mp4Muxer buffer bounded
     if (totalDur > 60) bps *= Math.max(0.5, Math.min(1.0, 90 / totalDur));
-    return Math.round(Math.max(1000000, Math.min(80000000, bps)));
+    return Math.round(Math.max(1500000, Math.min(80000000, bps)));
   }
   window.computeExportVideoBitrate = computeExportVideoBitrate;
 
@@ -1301,7 +1324,7 @@
         var nextCand = (ci + 1 < candidates.length) ? candidates[ci + 1] : null;
         var nextCandLabel = nextCand
           ? (nextCand.name + ' [' + nextCand.codec + ', latency=' + lat + ']')
-          : ((li + 1 < latModes.length) ? ('latency=' + latModes[li + 1] + ' fallback') : 'Tier 2 GPU MediaRecorder');
+          : ((li + 1 < latModes.length) ? ('latency=' + latModes[li + 1] + ' fallback') : 'Tier 2: FFmpeg CPU frame-by-frame');
         var candBps = computeExportVideoBitrate(preset, baseW, baseH, fps, totalDur, cand.muxerCodec);
 
         logExportInfo('WebCodecs:Probe', 'Checking candidate ' + (ci + 1) + '/' + candidates.length + ': ' + cand.name + ' (' + cand.codec + ', latency=' + lat + ', ' + (candBps/1000000).toFixed(1) + ' Mbps)...');
@@ -1345,7 +1368,7 @@
     }
 
     if (!chosenCodec || !chosenConfig) {
-      logExportWarn('WebCodecs', '⚠️ All ' + candidates.length + ' WebCodecs profiles failed capability probe for ' + baseW + 'x' + baseH + '. ↳ Gracefully falling back to Tier 2: GPU MediaRecorder...');
+      logExportWarn('WebCodecs', '⚠️ All ' + candidates.length + ' WebCodecs profiles failed capability probe for ' + baseW + 'x' + baseH + '. ↳ Falling back to Tier 2: FFmpeg CPU frame-by-frame...');
       disposeExportFrameTarget(frameTarget);
       return false;
     }
@@ -1366,11 +1389,15 @@
       try { window.PreviewCacheManager.clearAll('all'); } catch (_) {}
     }
 
+    var isFirefox = (typeof navigator !== 'undefined' && /Firefox\//i.test(navigator.userAgent || ''));
+    var isMobileExport = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || ''));
     var exportCanvas = document.createElement('canvas');
     exportCanvas.width  = baseW;
     exportCanvas.height = baseH;
-    exportCanvas.style.cssText = 'position:fixed;left:-99999px;top:-99999px;pointer-events:none;opacity:0;z-index:-1;';
-    document.body.appendChild(exportCanvas);
+    // Keep exportCanvas offscreen (not attached with opacity:0) with opaque backing store;
+    // on Firefox, willReadFrequently enables fast synchronous RGBA snapshot avoiding Gecko's
+    // zero-copy canvas texture race (which causes intermittent black/skipped frames).
+    var exportCtx = exportCanvas.getContext('2d', { alpha: false, willReadFrequently: isFirefox });
 
     try {
       var playableItems = includeAudio ? flattenPlayableAudioLayers(ps.layers || [], 0, 1.0, false, 1.0, pps) : [];
@@ -1414,7 +1441,7 @@
       logExportInfo('WebCodecs:Audio', 'Audio tracks=' + playableItems.length + ' | Native WebCodecs Audio=' + (canWebCodecsAudio ? webCodecsAudioCodec : 'false') + ' | Fast FFmpeg Remux=' + canFfmpegMerge);
 
       if (hasAudio && !canWebCodecsAudio && !canFfmpegMerge) {
-        logExportWarn('WebCodecs:Audio', 'Native WebCodecs AAC & FFmpeg remux are unavailable in this environment. ↳ Gracefully delegating to Tier 2: GPU MediaRecorder to preserve audio.');
+        logExportWarn('WebCodecs:Audio', 'Native WebCodecs AAC & FFmpeg remux are unavailable in this environment. ↳ Falling back to Tier 2: FFmpeg CPU frame-by-frame...');
         try { if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas); } catch (_) {}
         return false;
       }
@@ -1509,6 +1536,81 @@
       var chunksCount = 0;
       var totalBytesEncoded = 0;
 
+      // Firefox Gecko (OpenH264) WebCodecs bug fix:
+      // Gecko can emit an avcC description with duplicated 0x67/0x68 NAL header bytes
+      // (e.g. "67 67 42 c0 ..." and "68 68 ca ...") and cleared reserved bits (0x03/0x01 instead of 0xff/0xe1),
+      // causing players to misparse dimensions (e.g. 16x32) or show black/skipped frames.
+      function sanitizeAvcCDescription(desc) {
+        if (!desc) return desc;
+        var src = (desc instanceof Uint8Array)
+          ? desc
+          : new Uint8Array(desc.buffer || desc, desc.byteOffset || 0, desc.byteLength || desc.length || 0);
+        if (src.length < 11 || src[0] !== 1) return desc;
+        var numSps = src[5] & 0x1f;
+        if (numSps < 1) return desc;
+        var pos = 6;
+        var spsList = [];
+        var modified = false;
+        for (var si = 0; si < numSps; si++) {
+          if (pos + 2 > src.length) return desc;
+          var sLen = (src[pos] << 8) | src[pos + 1];
+          pos += 2;
+          if (pos + sLen > src.length) return desc;
+          var sps = src.subarray(pos, pos + sLen);
+          pos += sLen;
+          if (sps.length > 4 && (sps[0] & 0x1f) === 7 && sps[1] === sps[0] && sps[2] === src[1]) {
+            sps = sps.subarray(1);
+            modified = true;
+          }
+          spsList.push(sps);
+        }
+        if (pos >= src.length) return desc;
+        var numPps = src[pos++];
+        var ppsList = [];
+        for (var pi = 0; pi < numPps; pi++) {
+          if (pos + 2 > src.length) return desc;
+          var pLen = (src[pos] << 8) | src[pos + 1];
+          pos += 2;
+          if (pos + pLen > src.length) return desc;
+          var pps = src.subarray(pos, pos + pLen);
+          pos += pLen;
+          if (pps.length > 2 && (pps[0] & 0x1f) === 8 && pps[1] === pps[0]) {
+            pps = pps.subarray(1);
+            modified = true;
+          }
+          ppsList.push(pps);
+        }
+        var needsReservedBits = ((src[4] & 0xfc) !== 0xfc) || ((src[5] & 0xe0) !== 0xe0);
+        if (!modified && !needsReservedBits) return desc;
+        var totalLen = 7;
+        for (var s2 = 0; s2 < spsList.length; s2++) totalLen += 2 + spsList[s2].length;
+        for (var p2 = 0; p2 < ppsList.length; p2++) totalLen += 2 + ppsList[p2].length;
+        var out = new Uint8Array(totalLen);
+        out[0] = 1;
+        out[1] = src[1];
+        out[2] = src[2];
+        out[3] = src[3];
+        out[4] = 0xfc | (src[4] & 0x03);
+        out[5] = 0xe0 | (spsList.length & 0x1f);
+        var o = 6;
+        for (var s3 = 0; s3 < spsList.length; s3++) {
+          var sn = spsList[s3];
+          out[o++] = (sn.length >> 8) & 0xff;
+          out[o++] = sn.length & 0xff;
+          out.set(sn, o);
+          o += sn.length;
+        }
+        out[o++] = ppsList.length & 0xff;
+        for (var p3 = 0; p3 < ppsList.length; p3++) {
+          var pn = ppsList[p3];
+          out[o++] = (pn.length >> 8) & 0xff;
+          out[o++] = pn.length & 0xff;
+          out.set(pn, o);
+          o += pn.length;
+        }
+        return out;
+      }
+
       var encoder = new VideoEncoder({
         output: function(chunk, meta) {
           try {
@@ -1523,7 +1625,16 @@
                 muxer.addAudioChunkRaw(ac.data, ac.type, ac.ts, ac.dur, ac.meta);
               }
             }
-            muxer.addVideoChunkRaw(data, chunk.type, ts, dur, meta);
+            var safeMeta = meta;
+            if (chosenCodec.muxerCodec === 'avc' && meta && meta.decoderConfig && meta.decoderConfig.description) {
+              var fixedDesc = sanitizeAvcCDescription(meta.decoderConfig.description);
+              if (fixedDesc !== meta.decoderConfig.description) {
+                safeMeta = Object.assign({}, meta, {
+                  decoderConfig: Object.assign({}, meta.decoderConfig, { description: fixedDesc })
+                });
+              }
+            }
+            muxer.addVideoChunkRaw(data, chunk.type, ts, dur, safeMeta);
             chunksCount++;
             totalBytesEncoded += chunk.byteLength;
             if (chunksCount === 1) {
@@ -1584,7 +1695,7 @@
           return true;
         }
         if (encError) {
-          logExportError('WebCodecs', 'Encoder failed at frame ' + i + ': ' + (encError ? (encError.message || encError) : 'unknown') + '. ↳ Aborting Tier 1 and gracefully falling back to Tier 2: GPU MediaRecorder...');
+          logExportError('WebCodecs', 'Encoder failed at frame ' + i + ': ' + (encError ? (encError.message || encError) : 'unknown') + '. ↳ Aborting Tier 1 and falling back to Tier 2: FFmpeg CPU frame-by-frame...');
           try { encoder.close(); } catch (_) {}
           return false;
         }
@@ -1595,9 +1706,11 @@
         renderExportFrame(frameTarget, exportCanvas, ps, t, i, fps, totalDur);
         updateProgressPreview(exportCanvas);
 
-        // Non-blocking GPU event-loop backpressure: keep queue <=2 on mobile (Android/iOS MediaCodec)
-        // and <=4 on desktop so lagging mobile hardware surface pools never overflow or drop frames.
-        var maxEncQueue = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '')) ? 2 : 4;
+        // Non-blocking GPU event-loop backpressure:
+        // - Firefox: <= 1 (Gecko MediaThread IPC drops/blanks frames if overloaded)
+        // - Mobile Android/iOS: <= 2 (prevents MediaCodec hardware surface pool exhaustion)
+        // - Desktop Chrome/Edge/Safari: <= 4
+        var maxEncQueue = isFirefox ? 1 : (isMobileExport ? 2 : 4);
         while (encoder.encodeQueueSize > maxEncQueue && !encError && !isCancelled) {
           await new Promise(function(r) { setTimeout(r, 4); });
         }
@@ -1608,7 +1721,20 @@
 
         var vFrame = null;
         try {
-          vFrame = new VideoFrame(exportCanvas, { timestamp: frameTs, duration: frameDurMicros });
+          if (isFirefox && exportCtx) {
+            // Firefox Gecko fix: snapshot immutable RGBA bytes synchronously so ctx.clearRect()
+            // on frame i+1 can NEVER overwrite/blank frame i while Gecko's encoder IPC thread reads it.
+            var rgbaData = exportCtx.getImageData(0, 0, baseW, baseH).data;
+            vFrame = new VideoFrame(rgbaData, {
+              format: 'RGBA',
+              codedWidth: baseW,
+              codedHeight: baseH,
+              timestamp: frameTs,
+              duration: frameDurMicros
+            });
+          } else {
+            vFrame = new VideoFrame(exportCanvas, { timestamp: frameTs, duration: frameDurMicros });
+          }
         } catch (vfDirectErr) {
           try {
             var bmp = await createImageBitmap(exportCanvas);
@@ -1651,7 +1777,7 @@
         return true;
       }
       if (encError) {
-        logExportError('WebCodecs', 'Encoder failed before finalize: ' + (encError ? (encError.message || encError) : 'unknown') + '. ↳ Aborting Tier 1 and gracefully falling back to Tier 2: GPU MediaRecorder...');
+        logExportError('WebCodecs', 'Encoder failed before finalize: ' + (encError ? (encError.message || encError) : 'unknown') + '. ↳ Aborting Tier 1 and falling back to Tier 2: FFmpeg CPU frame-by-frame...');
         try { encoder.close(); } catch (_) {}
         if (nativeStream) { try { await nativeStream.abort(); } catch (_) {} nativeStream = null; }
         return false;
@@ -1729,6 +1855,8 @@
         }
       }
 
+      updateProgress(95, 'Finalizing MP4...', onProgress);
+      await new Promise(function(r) { setTimeout(r, 0); });
       logExportInfo('WebCodecs:Muxer', 'Finalizing Mp4Muxer container...');
       muxer.finalize();
       if (nativeStream) {
@@ -1778,12 +1906,12 @@
           logExportWarn('WebCodecs:AudioMerge', 'Audio merge via FFmpeg failed:', mergeErr);
         }
         if (!ffmpegOk) {
-          logExportWarn('WebCodecs', 'Audio merge could not be completed in Tier 1. ↳ Falling back to Tier 2: GPU MediaRecorder...');
+          logExportWarn('WebCodecs', 'Audio merge could not be completed in Tier 1. ↳ Falling back to Tier 2: FFmpeg CPU frame-by-frame...');
           try { if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas); } catch (_) {}
           return false;
         }
       } else if (hasAudio && !audioEncodedSuccessfully) {
-        logExportWarn('WebCodecs', 'Audio was not encoded into Tier 1 container. ↳ Falling back to Tier 2: GPU MediaRecorder...');
+        logExportWarn('WebCodecs', 'Audio was not encoded into Tier 1 container. ↳ Falling back to Tier 2: FFmpeg CPU frame-by-frame...');
         try { if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas); } catch (_) {}
         return false;
       } else {
@@ -1825,13 +1953,18 @@
     var customName = options.customName || '';
     var onProgress = options.onProgress;
 
-    logExportInfo('FFmpeg', 'Starting Tier 3 Universal FFmpeg CPU fallback...');
+    logExportInfo('FFmpeg', 'Starting Tier 2 Universal FFmpeg CPU frame-by-frame fallback...');
     if (typeof window.renderCanvasFrame !== 'function') {
       logExportError('FFmpeg', 'renderCanvasFrame not available');
       return;
     }
 
-    showProgress('Exporting video', 0, 'Initializing...');
+    showProgress(
+      'Exporting video',
+      0,
+      'Initializing...',
+      'FFmpeg.wasm is used because your browser does not support WebCodecs'
+    );
     var cacheOk = await ensureVideosCached(onProgress);
     if (!cacheOk) {
       logExportWarn('FFmpeg', 'ensureVideosCached failed');
@@ -1891,7 +2024,9 @@
       var videoLayers = (ps.layers || []).filter(function(l) { return l.type === 'video' && !l.hidden; });
       var created = [];
 
-      logExportInfo('FFmpeg:Render', 'Rendering ' + totalFrames + ' frames to JPEG frame sequence in virtual FS...');
+      var jpegQuality = (preset === 'detail') ? 0.98 : ((preset === 'light') ? 0.95 : 0.97);
+
+      logExportInfo('FFmpeg:Render', 'Rendering ' + totalFrames + ' frames to JPEG (q=' + jpegQuality + ') frame sequence in virtual FS...');
       for (var i = 0; i < totalFrames; i++) {
         if (isCancelled) {
           logExportInfo('FFmpeg', 'Cancelled during frame rendering at frame ' + i);
@@ -1907,7 +2042,7 @@
         renderExportFrame(frameTarget, exportCanvas, ps, t, i, fps, totalDur);
         updateProgressPreview(exportCanvas);
 
-        var blob  = await new Promise(function(r) { exportCanvas.toBlob(r, 'image/jpeg', 0.90); });
+        var blob  = await new Promise(function(r) { exportCanvas.toBlob(r, 'image/jpeg', jpegQuality); });
         var bytes = new Uint8Array(await blob.arrayBuffer());
         var name  = 'frame_' + String(i).padStart(5, '0') + '.jpg';
         await ffmpeg.FS('writeFile', name, bytes);
@@ -1936,16 +2071,18 @@
       var args = ['-v', 'error', '-framerate', String(fps), '-i', 'frame_%05d.jpg'];
       if (hasAudio) args.push('-i', 'audio.wav');
 
-      var ffMaxBps = computeExportVideoBitrate(preset, baseW, baseH, fps, totalDur, 'avc');
-      var ffMaxK = Math.max(1000, Math.round(ffMaxBps / 1000)) + 'k';
-      var ffBufK = Math.max(2000, Math.round((ffMaxBps * 2) / 1000)) + 'k';
-      var ffCrf = (preset === 'light') ? '23' : ((preset === 'detail') ? '17' : '20');
+      var ffTargetBps = computeExportVideoBitrate(preset, baseW, baseH, fps, totalDur, 'avc');
+      var ffMaxBps = Math.min(80000000, Math.round(ffTargetBps * 1.4));
+      var ffMaxK = Math.max(1500, Math.round(ffMaxBps / 1000)) + 'k';
+      var ffBufK = Math.max(3000, Math.round((ffMaxBps * 2) / 1000)) + 'k';
+      var ffCrf = (preset === 'light') ? '21' : ((preset === 'detail') ? '16' : '18');
+      var ffPreset = (preset === 'light') ? 'superfast' : 'veryfast';
       var ffGop = String(Math.max(30, Math.round(fps * 2)));
       args.push(
-        '-c:v', 'libx264', '-r', String(fps), '-vsync', 'cfr',
+        '-c:v', 'libx264', '-profile:v', 'high', '-r', String(fps), '-vsync', 'cfr',
         '-g', ffGop, '-bf', '0',
         '-crf', ffCrf, '-maxrate', ffMaxK, '-bufsize', ffBufK,
-        '-preset', 'ultrafast', '-tune', 'fastdecode',
+        '-preset', ffPreset,
         '-movflags', '+faststart', '-pix_fmt', 'yuv420p'
       );
       if (hasAudio) args.push('-c:a', 'aac', '-b:a', '192k', '-shortest');
@@ -1998,371 +2135,6 @@
     } finally {
       window.isExporting = false;
       disposeExportFrameTarget(frameTarget);
-      try {
-        if (typeof window.redrawComposition === 'function') window.redrawComposition('exportFinished');
-      } catch (_) {}
-    }
-  }
-
-  // ── PATH 2: Hardware-Accelerated MediaRecorder (Safari & Chrome GPU Fallback)
-  async function exportViaMediaRecorder(options) {
-    var preset     = options.preset     || 'normal';
-    var customName = options.customName || '';
-    var onProgress = options.onProgress;
-
-    logExportInfo('MediaRecorder', 'Starting Tier 2 GPU MediaRecorder export...');
-    if (typeof MediaRecorder === 'undefined') {
-      logExportWarn('MediaRecorder', 'MediaRecorder is undefined in this browser');
-      return false;
-    }
-    if (typeof window.renderCanvasFrame !== 'function') {
-      logExportWarn('MediaRecorder', 'renderCanvasFrame not available');
-      return false;
-    }
-
-    var mimeCandidates = [
-      'video/mp4;codecs=avc1.64002a,mp4a.40.2',
-      'video/mp4;codecs=avc1.4d402a,mp4a.40.2',
-      'video/mp4;codecs=avc1',
-      'video/mp4',
-      'video/webm;codecs=h264,opus',
-      'video/webm;codecs=vp9,opus',
-      'video/webm;codecs=vp8,opus',
-      'video/webm'
-    ];
-    var selectedMime = '';
-    for (var m = 0; m < mimeCandidates.length; m++) {
-      if (MediaRecorder.isTypeSupported(mimeCandidates[m])) {
-        selectedMime = mimeCandidates[m];
-        break;
-      }
-    }
-    if (!selectedMime) {
-      logExportWarn('MediaRecorder', 'No supported MIME type found among candidates');
-      return false;
-    }
-    logExportInfo('MediaRecorder', 'Selected MIME format: ' + selectedMime);
-
-    var ps    = window.currentProjectState || {};
-    var fps   = parseInt(ps.fps || 60, 10);
-    var frameTarget = resolveExportFrameTarget(options, ps, fps);
-    var baseW = frameTarget.outW, baseH = frameTarget.outH;
-    var includeAudio = options.includeAudio !== false;
-    var totalDur = Math.max(0.5, typeof window.getProjectTotalDuration === 'function'
-      ? window.getProjectTotalDuration() : (ps.defaultDuration || 5));
-    var totalFrames = Math.max(1, Math.round(totalDur * fps));
-    var pps   = window.currentPixelsPerSecond || 80;
-
-    showProgress('Exporting video', 0, 'Preparing...');
-    var cacheOk = await ensureVideosCached(onProgress);
-    if (!cacheOk) {
-      logExportWarn('MediaRecorder', 'ensureVideosCached failed');
-      disposeExportFrameTarget(frameTarget);
-      return false;
-    }
-    if (isCancelled) { logExportInfo('MediaRecorder', 'Cancelled by user'); disposeExportFrameTarget(frameTarget); return true; }
-
-    window.isExporting = true;
-
-    var audioResult = null;
-    if (includeAudio) {
-      try { audioResult = await mixAudioBuffer(totalDur); } catch (aErr) { logExportWarn('MediaRecorder:Audio', 'Audio mix error:', aErr); }
-    }
-    if (isCancelled) { hideProgress(); return true; }
-
-    var exportCanvas = document.createElement('canvas');
-    exportCanvas.width  = baseW;
-    exportCanvas.height = baseH;
-    exportCanvas.style.cssText = 'position:fixed;top:0;left:0;width:' + baseW + 'px;height:' + baseH + 'px;opacity:0.01;pointer-events:none;z-index:-1;';
-    document.body.appendChild(exportCanvas);
-
-    if (typeof exportCanvas.captureStream !== 'function') {
-      logExportWarn('MediaRecorder', 'exportCanvas.captureStream is not supported in this browser (e.g. Safari). Skipping Tier 2.');
-      try { if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas); } catch (_) {}
-      return false;
-    }
-
-    var stream = exportCanvas.captureStream(fps);
-    var vTrack = stream.getVideoTracks()[0];
-    if (vTrack && typeof vTrack.applyConstraints === 'function') {
-      await vTrack.applyConstraints({ frameRate: { ideal: fps, max: fps } }).catch(function() {});
-    }
-
-    var audioCtx = null;
-    var audioSource = null;
-    if (audioResult && audioResult.buffer) {
-      var AudioCtxClass = window.AudioContext || window.webkitAudioContext;
-      if (AudioCtxClass) {
-        audioCtx = new AudioCtxClass({ sampleRate: audioResult.buffer.sampleRate || 44100 });
-        if (audioCtx.state === 'suspended') {
-          try { await audioCtx.resume(); } catch (_) {}
-        }
-        var dest = audioCtx.createMediaStreamDestination();
-        audioSource = audioCtx.createBufferSource();
-        audioSource.buffer = audioResult.buffer;
-        audioSource.connect(dest);
-        var aTrack = dest.stream.getAudioTracks()[0];
-        if (aTrack) stream.addTrack(aTrack);
-      }
-    }
-    logExportInfo('MediaRecorder:Audio', 'Audio track attached: ' + (audioResult && audioResult.buffer ? 'yes' : 'no'));
-
-    var recPs = window.currentProjectState || {};
-    var videoBps = computeExportVideoBitrate(preset, baseW, baseH, parseInt(recPs.fps || 60, 10), totalDur, /webm|vp/i.test(selectedMime) ? 'vp9' : 'avc');
-
-    var recorder = new MediaRecorder(stream, {
-      mimeType: selectedMime,
-      videoBitsPerSecond: videoBps,
-      audioBitsPerSecond: 192000
-    });
-
-    var recordedChunks = [];
-    recorder.ondataavailable = function(e) {
-      if (e.data && e.data.size > 0) recordedChunks.push(e.data);
-    };
-
-    var videoLayers = (ps.layers || []).filter(function(l) { return l.type === 'video' && !l.hidden; });
-    var savedMuted = new Map();
-    for (var vi = 0; vi < videoLayers.length; vi++) {
-      if (window.getOrLoadLayerMedia) {
-        var med = window.getOrLoadLayerMedia(videoLayers[vi]);
-        if (med && med.el) {
-          savedMuted.set(med.el, med.el.muted);
-          med.el.muted = true;
-          med.el._preSeeked = false;
-        }
-      }
-    }
-
-    var initialVideos = [];
-    for (var i = 0; i < videoLayers.length; i++) {
-      var vl = videoLayers[i];
-      var start = vl.startSec !== undefined ? vl.startSec : ((vl.startPx || 0) / pps);
-      var dur = vl.durationSec !== undefined ? vl.durationSec : ((vl.widthPx || 400) / pps);
-      if (start <= 0 && dur > 0 && window.getOrLoadLayerMedia) {
-        var m = window.getOrLoadLayerMedia(vl);
-        if (m && m.el && m.el.tagName === 'VIDEO') {
-          initialVideos.push({ layer: vl, el: m.el });
-        }
-      }
-    }
-
-    for (var iv = 0; iv < initialVideos.length; iv++) {
-      try {
-        initialVideos[iv].el.currentTime = initialVideos[iv].layer.sourceOffsetSec || 0;
-        initialVideos[iv].el.playbackRate = 1.0;
-      } catch (_) {}
-    }
-
-    await Promise.all(initialVideos.map(function(item) {
-      return new Promise(function(resolve) {
-        if (item.el.readyState >= 2 && !item.el.seeking) return resolve();
-        var done = false;
-        var onR = function() { if (!done) { done = true; item.el.removeEventListener('canplay', onR); item.el.removeEventListener('seeked', onR); resolve(); } };
-        item.el.addEventListener('canplay', onR, { once: true });
-        item.el.addEventListener('seeked', onR, { once: true });
-        setTimeout(onR, 600);
-      });
-    }));
-
-    renderExportFrame(frameTarget, exportCanvas, ps, 0, 0, fps, totalDur);
-    await Promise.all(initialVideos.map(function(item) { return item.el.play().catch(function() {}); }));
-    await new Promise(function(r) { requestAnimationFrame(r); });
-
-    if (isCancelled) {
-      try { if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas); } catch (_) {}
-      hideProgress();
-      return true;
-    }
-
-    try {
-      logExportInfo('MediaRecorder', 'Starting live capture recording (' + (videoBps/1000000).toFixed(1) + ' Mbps, duration=' + totalDur.toFixed(2) + 's)...');
-      await new Promise(function(resolve, reject) {
-        var rafId = null;
-        var finished = false;
-        var onFinish = function() {
-          if (finished) return;
-          finished = true;
-          if (rafId) cancelAnimationFrame(rafId);
-          resolve();
-        };
-
-        recorder.onstop = onFinish;
-        recorder.onerror = function(e) {
-          if (finished) return;
-          finished = true;
-          if (rafId) cancelAnimationFrame(rafId);
-          reject(e);
-        };
-
-        recorder.start(250);
-        if (audioSource) {
-          try { audioSource.start(0); } catch (_) {}
-        }
-
-        var startTime = performance.now();
-
-        function recordFrame() {
-          if (isCancelled) {
-            onFinish();
-            return;
-          }
-
-          var elapsedSec = (performance.now() - startTime) / 1000;
-
-          if (elapsedSec >= totalDur) {
-            updateProgress(98, 'Finalizing...', onProgress);
-            renderExportFrame(frameTarget, exportCanvas, ps, totalDur, totalFrames - 1, fps, totalDur);
-            updateProgressPreview(exportCanvas);
-            setTimeout(function() {
-              try { recorder.stop(); } catch (_) { onFinish(); }
-            }, 80);
-            return;
-          }
-
-          var pct = 5 + Math.min(92, Math.round((elapsedSec / totalDur) * 92));
-          var curFrame = Math.min(totalFrames, Math.round((elapsedSec / totalDur) * totalFrames));
-          updateProgress(pct, 'Frame ' + curFrame + ' / ' + totalFrames, onProgress);
-
-          for (var vi = 0; vi < videoLayers.length; vi++) {
-            var vl = videoLayers[vi];
-            var s = vl.startSec !== undefined ? vl.startSec : ((vl.startPx || 0) / pps);
-            var d = vl.durationSec !== undefined ? vl.durationSec : ((vl.widthPx || 400) / pps);
-            var med = window.getOrLoadLayerMedia ? window.getOrLoadLayerMedia(vl) : null;
-            if (!med || !med.el) continue;
-            var el = med.el;
-
-            var vlEff = (typeof window.getLayerEffectivePropsAtTime === 'function') ? window.getLayerEffectivePropsAtTime(vl, elapsedSec) : vl;
-            var lSpd = (vlEff && vlEff.speed !== undefined && vlEff.speed > 0) ? vlEff.speed : ((vl.speed !== undefined && vl.speed > 0) ? vl.speed : 1.0);
-
-            if (elapsedSec >= s && elapsedSec < s + d) {
-              var targetT = Math.max(0, (vl.sourceOffsetSec || 0) + (elapsedSec - s) * lSpd);
-              if (el.paused) {
-                try {
-                  el.currentTime = targetT;
-                  el.playbackRate = lSpd;
-                  el.play().catch(function() {});
-                } catch (_) {}
-              } else {
-                var drift = el.currentTime - targetT;
-                if (drift < -0.04) {
-                  el.playbackRate = lSpd * 1.05;
-                } else if (drift > 0.04) {
-                  el.playbackRate = lSpd * 0.95;
-                } else if (el.playbackRate !== lSpd) {
-                  el.playbackRate = lSpd;
-                }
-              }
-            } else {
-              if (!el.paused) {
-                try { el.playbackRate = 1.0; el.pause(); } catch (_) {}
-              }
-              if (elapsedSec < s && (s - elapsedSec) <= 0.5 && !el._preSeeked) {
-                el._preSeeked = true;
-                try { el.currentTime = vl.sourceOffsetSec || 0; } catch (_) {}
-              }
-            }
-          }
-
-          renderExportFrame(frameTarget, exportCanvas, ps, elapsedSec, curFrame, fps, totalDur);
-          updateProgressPreview(exportCanvas);
-          if (vTrack && typeof vTrack.requestFrame === 'function') {
-            try { vTrack.requestFrame(); } catch (_) {}
-          }
-          rafId = requestAnimationFrame(recordFrame);
-        }
-
-        rafId = requestAnimationFrame(recordFrame);
-      });
-
-      if (isCancelled) {
-        logExportInfo('MediaRecorder', 'Cancelled by user');
-        hideProgress();
-        return true;
-      }
-
-      var isMp4 = selectedMime.toLowerCase().includes('mp4');
-      var outBlob = new Blob(recordedChunks, { type: selectedMime });
-      var finalBlob = outBlob;
-      logExport('MediaRecorder:Record', 'Recording finished. Chunks: ' + recordedChunks.length + ', Raw size: ' + (outBlob.size / 1024 / 1024).toFixed(2) + ' MB');
-
-      // In Safari, isMp4 is true (native MP4 container). On Chromium/Firefox, repackage WebM to MP4 via FFmpeg:
-      if (!isMp4) {
-        try {
-          updateProgress(93, 'Packaging MP4 container...', onProgress);
-          logExportInfo('MediaRecorder:Muxer', 'Repackaging WebM into MP4 via FFmpeg...');
-          var ffmpeg = await getFFmpeg();
-          try { ffmpeg.FS('unlink', 'rec_in.webm'); } catch (_) {}
-          try { ffmpeg.FS('unlink', 'rec_out.mp4'); } catch (_) {}
-          ffmpeg.FS('writeFile', 'rec_in.webm', new Uint8Array(await outBlob.arrayBuffer()));
-
-          var remuxOk = false;
-          var isH264Stream = selectedMime.toLowerCase().includes('h264') || selectedMime.toLowerCase().includes('avc');
-
-          // Stage 1: fast stream copy (only when container has H.264 codec — VP8/VP9 cannot be boxed in MP4)
-          if (isH264Stream) {
-            try {
-              updateProgress(95, 'Packaging MP4 container (stream copy)...', onProgress);
-              await ffmpeg.run('-v', 'error', '-i', 'rec_in.webm', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '192k', 'rec_out.mp4');
-              var copyBytes = ffmpeg.FS('readFile', 'rec_out.mp4');
-              if (copyBytes && copyBytes.length > 0) {
-                finalBlob = new Blob([copyBytes.buffer], { type: 'video/mp4' });
-                remuxOk = true;
-                logExport('MediaRecorder:Muxer', 'Stream copy to MP4 OK: ' + (finalBlob.size / 1024 / 1024).toFixed(2) + ' MB');
-              }
-            } catch (copyErr) {
-              logExportWarn('MediaRecorder:Muxer', 'Stream copy failed, falling back to full transcode:', copyErr);
-              try { ffmpeg.FS('unlink', 'rec_out.mp4'); } catch (_) {}
-            }
-          }
-
-          // Stage 2: full libx264 transcode fallback (VP8 / VP9 → H.264)
-          if (!remuxOk) {
-            try {
-              updateProgress(95, 'Transcoding to MP4 (H.264)...', onProgress);
-              var crfVal = (preset === 'detail') ? '18' : ((preset === 'light') ? '23' : '20');
-              await ffmpeg.run(
-                '-v', 'error',
-                '-i', 'rec_in.webm',
-                '-c:v', 'libx264', '-preset', 'ultrafast', '-tune', 'fastdecode',
-                '-pix_fmt', 'yuv420p', '-crf', crfVal,
-                '-c:a', 'aac', '-b:a', '192k',
-                'rec_out.mp4'
-              );
-              var transcodeBytes = ffmpeg.FS('readFile', 'rec_out.mp4');
-              if (transcodeBytes && transcodeBytes.length > 0) {
-                finalBlob = new Blob([transcodeBytes.buffer], { type: 'video/mp4' });
-                logExport('MediaRecorder:Muxer', 'VP8/VP9→H.264 transcode OK: ' + (finalBlob.size / 1024 / 1024).toFixed(2) + ' MB');
-              }
-            } catch (transcodeErr) {
-              logExportWarn('MediaRecorder:Muxer', 'libx264 transcode also failed. Saving as WebM:', transcodeErr);
-            }
-          }
-
-          try { ffmpeg.FS('unlink', 'rec_in.webm'); } catch (_) {}
-          try { ffmpeg.FS('unlink', 'rec_out.mp4'); } catch (_) {}
-        } catch (remuxErr) {
-          logExportWarn('MediaRecorder:Muxer', 'FFmpeg repackage failed, saving original format:', remuxErr);
-        }
-      }
-
-      var ext = finalBlob.type.includes('webm') ? '.webm' : '.mp4';
-      var outFileName = sanitizeName(customName || ps.name) + ext;
-      logExport('MediaRecorder:Download', 'Triggering file download: ' + outFileName + ' (' + (finalBlob.size / 1024 / 1024).toFixed(2) + ' MB)');
-      updateProgress(100, 'Complete!', onProgress);
-      triggerDownload(finalBlob, outFileName);
-      setTimeout(hideProgress, 600);
-      return true;
-
-    } catch (mrErr) {
-      logExportError('MediaRecorder', 'Error in exportViaMediaRecorder:', mrErr);
-      return false;
-    } finally {
-      window.isExporting = false;
-      try { if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas); } catch (_) {}
-      disposeExportFrameTarget(frameTarget);
-      savedMuted.forEach(function(wasMuted, el) { try { el.muted = wasMuted; } catch (_) {} });
-      if (audioCtx) { try { audioCtx.close(); } catch (_) {} }
       try {
         if (typeof window.redrawComposition === 'function') window.redrawComposition('exportFinished');
       } catch (_) {}
@@ -2439,7 +2211,7 @@
     try {
       handled = await exportViaWebCodecs(options);
     } catch (wcErr) {
-      logExportWarn('Pipeline', 'Tier 1 WebCodecs threw an unexpected exception: ' + (wcErr ? (wcErr.message || wcErr) : 'unknown') + '. ↳ Gracefully falling back to Tier 2: GPU MediaRecorder...');
+      logExportWarn('Pipeline', 'Tier 1 WebCodecs threw an unexpected exception: ' + (wcErr ? (wcErr.message || wcErr) : 'unknown') + '. ↳ Gracefully falling back to Tier 2: Universal FFmpeg CPU frame-by-frame...');
     }
 
     if (handled) {
@@ -2451,30 +2223,13 @@
       return;
     }
 
-    // 2. Tier 2: Native GPU MediaRecorder (.mp4 on Safari 14.1+, .webm on others)
-    logExportWarn('Pipeline', 'ℹ️ Tier 1 WebCodecs did not complete. ↳ Gracefully falling back to Tier 2: GPU MediaRecorder...');
-    try {
-      handled = await exportViaMediaRecorder(options);
-    } catch (mrErr) {
-      logExportWarn('Pipeline', 'Tier 2 MediaRecorder threw an unexpected exception: ' + (mrErr ? (mrErr.message || mrErr) : 'unknown') + '. ↳ Gracefully falling back to Tier 3: Universal FFmpeg CPU fallback...');
-    }
-
-    if (handled) {
-      logExport('Pipeline', '✅ Tier 2 MediaRecorder export finished successfully.');
-      return;
-    }
-    if (isCancelled) {
-      logExportInfo('Pipeline', 'Export cancelled by user.');
-      return;
-    }
-
-    // 3. Tier 3: Universal FFmpeg CPU frame sequence (.mp4)
-    logExportWarn('Pipeline', 'ℹ️ Tier 2 MediaRecorder did not complete. ↳ Gracefully falling back to Tier 3: Universal FFmpeg CPU fallback...');
+    // 2. Tier 2: Universal FFmpeg CPU deterministic frame sequence (.mp4)
+    logExportWarn('Pipeline', 'ℹ️ Tier 1 WebCodecs did not complete. ↳ Gracefully falling back to Tier 2: Universal FFmpeg CPU frame-by-frame...');
     try {
       await exportViaFFmpeg(options);
-      logExport('Pipeline', '✅ Tier 3 FFmpeg CPU export finished successfully.');
+      logExport('Pipeline', '✅ Tier 2 FFmpeg CPU export finished successfully.');
     } catch (ffErr) {
-      logExportError('Pipeline', 'Tier 3 FFmpeg failed:', ffErr);
+      logExportError('Pipeline', 'Tier 2 FFmpeg failed:', ffErr);
       hideProgress();
       alert('Video export failed. Please try a different preset or browser.');
     }
