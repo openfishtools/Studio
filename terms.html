@@ -119,6 +119,15 @@
       margin-bottom: 8px;
     }
 
+    .legal-section a {
+      color: var(--color-primary);
+      text-decoration: none;
+    }
+
+    .legal-section a:hover {
+      text-decoration: underline;
+    }
+
     .legal-footer {
       border-top: 1px solid var(--border-panel);
       padding: 24px;
@@ -150,48 +159,65 @@
   <main class="legal-container">
     <header class="legal-header">
       <h1 class="legal-title">Terms of Service</h1>
-      <p class="legal-meta">Last updated: September 11, 2026 • Effective immediately</p>
+      <p class="legal-meta">Last updated: November 28, 2026 • Effective immediately</p>
     </header>
 
     <div class="legal-section">
       <h2>1. Acceptance of Terms</h2>
-      <p>By accessing or using FishTools Studio ("the service" or "the application"), you agree to be bound by these Terms of Service. If you do not agree to these terms, please do not use the application.</p>
+      <p>By accessing or using FishTools Studio ("the service" or "the application") via the web, Progressive Web App (PWA), or Standalone Native App, you agree to be bound by these Terms of Service. If you do not agree to these terms, please do not use the application.</p>
     </div>
 
     <div class="legal-section">
       <h2>2. Description of Service</h2>
-      <p>FishTools Studio is a web-based motion graphics and video editing application. It enables creators to design animations, manipulate timeline keyframes, apply modular visual effects, and render video or project packages directly inside their web browser.</p>
+      <p>FishTools Studio is a local-first motion graphics, 3D animation, and video editing application. It enables creators to build compositions, animate keyframes, apply WebGL visual effects, run on-device background removal, and export video, image sequences, or <code>.ofts</code> project packages directly on their device.</p>
     </div>
 
     <div class="legal-section">
-      <h2>3. Intellectual Property & User Ownership</h2>
-      <p>You retain 100% full ownership, copyright, and intellectual property rights over all animations, project files, graphics, audio, and video content that you create, import, or export using FishTools Studio.</p>
-      <p>FishTools Studio claims no ownership or license over your personal creative work.</p>
+      <h2>3. Intellectual Property &amp; User Ownership</h2>
+      <p>You retain 100% full ownership, copyright, and intellectual property rights over all animations, project files, graphics, audio, 3D assets, and exported videos that you create, import, or export using FishTools Studio.</p>
+      <p>FishTools Studio claims no ownership, royalty, or license over your personal or commercial creative work. You are solely responsible for ensuring that you have the necessary rights or licenses to use any third-party media, music, fonts, or assets imported into your projects.</p>
     </div>
 
     <div class="legal-section">
-      <h2>4. Public Project Links & Sharing</h2>
-      <p>When you generate a public share link for a project, the project data is uploaded and made accessible so anyone with the link can import and view it. <strong>Projects uploaded to create a public link cannot be deleted or undone directly by the user once generated.</strong></p>
-      <p>If you wish to have an uploaded project link permanently removed or taken down, please submit a deletion request via the <strong>Feedback</strong> button in the application or contact the developer directly.</p>
+      <h2>4. Public Project Links &amp; Acceptable Use</h2>
+      <p>When you generate a public share link for a project, the project data and bundled assets are uploaded so anyone with the link or QR code can view and import it. <strong>Projects uploaded to create a public link cannot be deleted or undone directly by the user once generated.</strong></p>
+      <p>You agree not to use the sharing feature to upload or distribute unlawful, infringing, harmful, abusive, or malicious content. We reserve the right to remove any publicly shared link that violates these terms or receives a valid takedown request. To request permanent removal of an uploaded link, please use the in-app <strong>Feedback</strong> button or contact the developer directly.</p>
     </div>
 
     <div class="legal-section">
-      <h2>5. Disclaimer of Warranties</h2>
-      <p>FishTools Studio is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, either express or implied. While we strive for maximum performance, stability, and reliability, we do not guarantee that the service will always be error-free or uninterrupted.</p>
+      <h2>5. Local Storage &amp; Backup Responsibility</h2>
+      <p>Because FishTools Studio stores projects locally in your browser's <code>IndexedDB</code> or local app storage, clearing browser site data, uninstalling the app, or experiencing device/browser issues may permanently erase local projects. You are responsible for maintaining your own backups by exporting <code>.ofts</code> project packages regularly.</p>
     </div>
 
     <div class="legal-section">
-      <h2>6. Limitation of Liability</h2>
-      <p>In no event shall FishTools Studio or its developers be liable for any indirect, incidental, special, or consequential damages arising from the use of or inability to use the application or any loss of project data.</p>
+      <h2>6. Browser Compatibility &amp; Hardware Features</h2>
+      <p>Advanced rendering and export capabilities—including WebGL shaders, WebCodecs hardware encoding, 3D rendering, and on-device matting—depend on your device's GPU, memory, and browser support. When hardware-accelerated APIs (such as WebCodecs) are unavailable, FishTools Studio may automatically fall back to software engines (such as FFmpeg.wasm), which may operate at different speeds.</p>
     </div>
 
     <div class="legal-section">
-      <h2>7. Modifications & Contact</h2>
-      <p>We may update these terms occasionally. Continued use of FishTools Studio following any updates constitutes acceptance of the modified terms.</p>
-      <p>For questions or inquiries regarding these Terms of Service, please reach out to:</p>
+      <h2>7. Extensions &amp; Third-Party Open-Source Components</h2>
+      <p>Custom extensions and plugins installed or created via the Extension Builder run locally at your own risk. FishTools Studio is not responsible for the behavior, security, or compatibility of third-party extensions.</p>
+      <p>FishTools Studio incorporates open-source libraries (including FFmpeg.wasm, mp4-muxer, JSZip, and others), each of which remains governed by its respective open-source license.</p>
+    </div>
+
+    <div class="legal-section">
+      <h2>8. Disclaimer of Warranties</h2>
+      <p>FishTools Studio is provided on an "AS IS" and "AS AVAILABLE" basis without warranties of any kind, either express or implied. While we strive for high performance, stability, and reliability, we do not guarantee that the application will always be error-free, uninterrupted, or compatible with every browser or device.</p>
+    </div>
+
+    <div class="legal-section">
+      <h2>9. Limitation of Liability</h2>
+      <p>To the maximum extent permitted by applicable law, in no event shall FishTools Studio or its developers be liable for any indirect, incidental, special, or consequential damages arising from the use of or inability to use the application, including any loss of local project data or exported media.</p>
+    </div>
+
+    <div class="legal-section">
+      <h2>10. Modifications &amp; Contact</h2>
+      <p>We may update these Terms of Service occasionally. Continued use of FishTools Studio following any updates constitutes acceptance of the revised terms.</p>
+      <p>For questions, takedown requests, or inquiries regarding these Terms of Service, please contact:</p>
       <ul>
         <li><strong>Developer:</strong> Cutefish AEP</li>
-        <li><strong>Email:</strong> <a href="mailto:cutefishaep@gmail.com" style="color: var(--color-primary);">cutefishaep@gmail.com</a></li>
+        <li><strong>Email:</strong> <a href="mailto:cutefishaep@gmail.com">cutefishaep@gmail.com</a></li>
+        <li><strong>Repository:</strong> <a href="https://github.com/openfishtools/Studio" target="_blank" rel="noopener noreferrer">github.com/openfishtools/Studio</a></li>
       </ul>
     </div>
   </main>

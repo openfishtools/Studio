@@ -119,6 +119,15 @@
       margin-bottom: 8px;
     }
 
+    .legal-section a {
+      color: var(--color-primary);
+      text-decoration: none;
+    }
+
+    .legal-section a:hover {
+      text-decoration: underline;
+    }
+
     .legal-callout {
       padding: 16px;
       background-color: var(--bg-panel-inner);
@@ -164,53 +173,70 @@
   <main class="legal-container">
     <header class="legal-header">
       <h1 class="legal-title">Privacy Policy</h1>
-      <p class="legal-meta">Last updated: September 11, 2026 • Effective immediately</p>
+      <p class="legal-meta">Last updated: November 28, 2026 • Effective immediately</p>
     </header>
 
     <div class="legal-section">
       <h2>1. Overview</h2>
-      <p>FishTools Studio ("we", "our", or "the app") is a web-based motion graphics, animation, and video editing tool developed by Cutefish. We are committed to protecting your privacy. FishTools Studio operates with a client-first, privacy-respecting architecture.</p>
+      <p>FishTools Studio ("we", "our", or "the application") is a web-based and standalone motion graphics, 3D animation, and video editing tool developed by Cutefish AEP. We are committed to protecting your privacy through a local-first, privacy-respecting architecture.</p>
+      <div class="legal-callout">
+        <p><strong>Local-First Guarantee:</strong> Your media, timelines, effects, exports, and on-device AI background removal are processed directly on your device—not on our servers.</p>
+      </div>
     </div>
 
     <div class="legal-section">
-      <h2>2. Data Collection & Local Processing</h2>
-      <p>By default, FishTools Studio processes your animations, layers, keyframes, effects, and media files <strong>entirely within your web browser</strong> using client-side technologies (HTML5 Canvas, Web Audio API, and IndexedDB). Your local projects stay on your physical device.</p>
-      <p><strong>Public Link Sharing:</strong> When you explicitly choose to share a project via the "Share as Link" feature, the project data and assets are uploaded and stored in our database to generate a public shareable link. We do not catalog, sell, or inspect your creative work for advertising or profiling.</p>
+      <h2>2. Local Processing &amp; Client-Side Technologies</h2>
+      <p>By default, FishTools Studio processes your compositions, layers, keyframes, 3D scenes, visual effects, audio, and video exports <strong>entirely on your device</strong> using local browser technologies, including HTML5 Canvas, WebGL, WebCodecs, WebAssembly (such as FFmpeg.wasm and compiled effect modules), Web Audio API, and on-device background matting.</p>
+      <p>Your local projects, imported videos, images, fonts, 3D models, and rendered output files never leave your physical device unless you explicitly choose to share them.</p>
     </div>
 
     <div class="legal-section">
-      <h2>3. Local Storage & Session Data</h2>
-      <p>The app uses browser storage (<code>localStorage</code> and <code>IndexedDB</code>) strictly for application functionality, such as:</p>
+      <h2>3. Local Storage, PWA &amp; Standalone App Data</h2>
+      <p>The application uses local storage mechanisms (<code>localStorage</code>, <code>IndexedDB</code>, and Cache Storage for offline PWA support) strictly for core functionality, including:</p>
       <ul>
-        <li>Preserving project compositions, layers, and keyframe timelines locally.</li>
-        <li>Remembering your active editor settings and theme preferences.</li>
-        <li>Caching project states for complete offline resilience.</li>
+        <li>Storing project compositions, media assets, layers, keyframes, and undo/autosave snapshots locally.</li>
+        <li>Saving your editor preferences, UI layout, theme settings, and installed custom extensions.</li>
+        <li>Caching application assets and preview frames so FishTools Studio works reliably offline and as a Standalone Native App.</li>
       </ul>
-      <p>This data remains on your physical device and is never transmitted to any marketing or analytics platforms.</p>
+      <p>This local data remains on your device and is never transmitted to advertising, profiling, or third-party tracking platforms.</p>
     </div>
 
     <div class="legal-section">
-      <h2>4. Information Sharing and Disclosure</h2>
-      <p>We do not sell, rent, trade, or monetize your creative projects or user data. Projects uploaded via the "Share as Link" feature are accessible only to anyone who has access to the generated share link or QR code.</p>
-    </div>
-
-    <div class="legal-section">
-      <h2>5. Data Deletion and Storage Management</h2>
-      <p>You have full control over your data at all times:</p>
+      <h2>4. Public Link Sharing &amp; Feedback</h2>
       <ul>
-        <li><strong>Deleting Local Projects:</strong> You can delete any project directly inside FishTools Studio using the Project Manager.</li>
-        <li><strong>Clearing Storage:</strong> Clearing your browser's site data, cache, or IndexedDB permanently removes all locally stored project files and preferences from your device.</li>
-        <li><strong>Uploaded Share Links:</strong> Projects that have been uploaded and converted into a public share link cannot be deleted directly by the user once published. If you need an uploaded project link deleted or removed, please submit a removal request via the <strong>Feedback</strong> button in the application or contact the developer directly.</li>
+        <li><strong>Public Project Links ("Share as Link"):</strong> When you explicitly choose to generate a public share link or QR code, the selected project data and bundled assets are uploaded to our hosting database so anyone with that link can view or import the project. We do not sell, catalog, or inspect your creative work for advertising or AI training.</li>
+        <li><strong>Feedback Submissions:</strong> If you submit a report or message via the in-app Feedback feature, we only receive the information you voluntarily provide so we can respond or investigate the issue.</li>
       </ul>
     </div>
 
     <div class="legal-section">
-      <h2>6. Contact Information</h2>
-      <p>If you have any questions, inquiries, or feedback regarding this Privacy Policy or your data, please contact the developer at:</p>
+      <h2>5. Infrastructure &amp; Third-Party Services</h2>
+      <p>FishTools Studio does not require user accounts, login credentials, or invasive behavioral analytics. However, standard web hosting and CDN infrastructure providers (such as Cloudflare and Vercel) used to deliver the application may automatically process basic technical request metadata—such as IP address, browser user-agent, and request timestamps—strictly for security, DDoS protection, caching, and reliable delivery.</p>
+    </div>
+
+    <div class="legal-section">
+      <h2>6. Custom Extensions &amp; Imported Packages</h2>
+      <p>FishTools Studio allows you to import <code>.ofts</code> project packages, custom fonts, 3D assets, and third-party extensions created with the Extension Builder. Imported files are processed locally on your device. Because third-party extensions execute inside your browser session, you should only install extensions and open packages from sources you trust.</p>
+    </div>
+
+    <div class="legal-section">
+      <h2>7. Data Deletion &amp; Storage Control</h2>
+      <p>You maintain full control over your data at all times:</p>
+      <ul>
+        <li><strong>Deleting Local Projects:</strong> You can delete any project or cached media directly inside FishTools Studio via the Project Manager.</li>
+        <li><strong>Clearing Browser/App Storage:</strong> Clearing your browser's site data, cache, or IndexedDB permanently removes all locally stored projects, media, and preferences from your device.</li>
+        <li><strong>Removing Public Share Links:</strong> Projects published via "Share as Link" cannot be deleted directly from the browser once generated. To request permanent removal of an uploaded share link, please contact us via the in-app <strong>Feedback</strong> button or email us directly with the link URL.</li>
+      </ul>
+    </div>
+
+    <div class="legal-section">
+      <h2>8. Changes to This Policy &amp; Contact</h2>
+      <p>We may update this Privacy Policy as new features are added to FishTools Studio. Any changes will be reflected on this page with an updated "Last updated" date.</p>
+      <p>If you have any questions, privacy inquiries, or takedown requests, please contact:</p>
       <ul>
         <li><strong>Developer:</strong> Cutefish AEP</li>
-        <li><strong>Email:</strong> <a href="mailto:cutefishaep@gmail.com" style="color: var(--color-primary);">cutefishaep@gmail.com</a></li>
-        <li><strong>Repository:</strong> <a href="https://github.com/cutefishaep/FishTools-Studio" target="_blank" rel="noopener noreferrer" style="color: var(--color-primary);">github.com/cutefishaep/FishTools-Studio</a></li>
+        <li><strong>Email:</strong> <a href="mailto:cutefishaep@gmail.com">cutefishaep@gmail.com</a></li>
+        <li><strong>Repository:</strong> <a href="https://github.com/openfishtools/Studio" target="_blank" rel="noopener noreferrer">github.com/openfishtools/Studio</a></li>
       </ul>
     </div>
   </main>
