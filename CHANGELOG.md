@@ -5,6 +5,13 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.5] - 2026-11-29
+
+### Fixed
+- **Optical Flow / Frame Blend Engine Binding (`js/media/videocomp-enggine.js`, `js/core/fishtool-engine.js`)**:
+  - Fixed global reference from `window.fishtoolEngine` to `window.FishToolEngine` in `resolveLayerVideoElement()` so GPU Optical Flow and Frame Blend actually execute on intermediate frames.
+  - Added explicit `gl.bindFramebuffer(gl.FRAMEBUFFER, null)` in `blendFramesToCanvas()` and `interpolateFramesOpticalFlowToCanvas()` to prevent rendering into stale bound FBOs.
+
 ## [0.8.4] - 2026-11-29
 
 ### Added

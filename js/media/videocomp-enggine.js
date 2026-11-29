@@ -208,7 +208,8 @@
             });
             if (vsmRes.frame && vsmRes.exact) {
               let resolvedFrame = vsmRes.frame;
-              if (wantsInterp && vsmRes.hasPair && vsmRes.frame0 && vsmRes.frame1 && typeof window !== 'undefined' && window.fishtoolEngine && window.fishtoolEngine.isReady) {
+              const glEngine = (typeof window !== 'undefined') ? (window.FishToolEngine || window.fishtoolEngine) : null;
+              if (wantsInterp && vsmRes.hasPair && vsmRes.frame0 && vsmRes.frame1 && glEngine && glEngine.isReady) {
                 const alphaKey = Math.round(vsmRes.alpha * 1000);
                 const cache = layer._interpCache;
                 if (cache && cache.mode === interpMode && cache.f0 === vsmRes.frame0 && cache.f1 === vsmRes.frame1 && cache.alphaKey === alphaKey && cache.canvas) {
@@ -219,10 +220,10 @@
                   if (!layer._interpCanvas && typeof document !== 'undefined') {
                     layer._interpCanvas = document.createElement('canvas');
                   }
-                  const interpOut = (interpMode === 'optical_flow' && typeof window.fishtoolEngine.interpolateFramesOpticalFlowToCanvas === 'function')
-                    ? window.fishtoolEngine.interpolateFramesOpticalFlowToCanvas(vsmRes.frame0, vsmRes.frame1, vsmRes.alpha, fw, fh, layer._interpCanvas)
-                    : (typeof window.fishtoolEngine.blendFramesToCanvas === 'function'
-                      ? window.fishtoolEngine.blendFramesToCanvas(vsmRes.frame0, vsmRes.frame1, vsmRes.alpha, fw, fh, layer._interpCanvas)
+                  const interpOut = (interpMode === 'optical_flow' && typeof glEngine.interpolateFramesOpticalFlowToCanvas === 'function')
+                    ? glEngine.interpolateFramesOpticalFlowToCanvas(vsmRes.frame0, vsmRes.frame1, vsmRes.alpha, fw, fh, layer._interpCanvas)
+                    : (typeof glEngine.blendFramesToCanvas === 'function'
+                      ? glEngine.blendFramesToCanvas(vsmRes.frame0, vsmRes.frame1, vsmRes.alpha, fw, fh, layer._interpCanvas)
                       : null);
                   if (interpOut) {
                     layer._interpCanvas = interpOut;

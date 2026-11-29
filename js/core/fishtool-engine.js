@@ -1488,6 +1488,7 @@
           this.glCanvas.width = bw;
           this.glCanvas.height = bh;
         }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, bw, bh);
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
@@ -1581,6 +1582,7 @@
           this.glCanvas.width = bw;
           this.glCanvas.height = bh;
         }
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, bw, bh);
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
