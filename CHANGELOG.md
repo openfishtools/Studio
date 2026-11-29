@@ -5,6 +5,14 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] - 2026-11-29
+
+### Fixed
+- **Consistent Export Bitrate Across Presets & Tier 1/Tier 2 Sync (`js/media/fish-export-engine.js`, `js/editor/editor-export.js`)**:
+  - Removed resolution and FPS scaling from `computeExportVideoBitrate()` so all three quality presets use consistent target bitrates regardless of resolution or frame rate (`Light`: 8 Mbps, `Normal`: 16 Mbps, `Detail`: 30 Mbps).
+  - Prioritized `bitrateMode: 'constant'` (with `'variable'` fallback) in WebCodecs Tier 1 encoder configuration so H.264 encoders do not under-allocate bitrate on high-detail/60fps exports.
+  - Synced Tier 2 FFmpeg (`libx264`) and fallback WebM-to-MP4 transcode paths to use `-b:v` with the same preset target bitrate (`-maxrate` / `-bufsize`) instead of `-crf`.
+
 ## [0.8.2] - 2026-11-28
 
 ### Fixed

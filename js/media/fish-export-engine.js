@@ -1155,15 +1155,11 @@
 
   // ─────────────────────────────────────────────────────────────────────────────
   // Adaptive export bitrate: scales flexibly with resolution, fps, and codec efficiency.
-  // Base targets are for 1080p30 H.264 (with latencyMode:'quality' + 4s Smart GOP):
-  // light 6.5 / normal 11.5 / detail 22.0 Mbps — sharp under heavy motion without decoder/payload bloat.
+  // Fixed target bitrates per preset (consistent across all resolutions and FPS):
+  // light 8.0 / normal 16.0 / detail 30.0 Mbps.
   // ─────────────────────────────────────────────────────────────────────────────
   function computeExportVideoBitrate(preset, w, h, fps, totalDur, family) {
-    var base = preset === 'light' ? 6500000 : (preset === 'detail' ? 22000000 : 11500000);
-    var rawPxRatio = Math.max(0.05, (w * h) / (1920 * 1080));
-    var pxFactor = Math.pow(rawPxRatio, 0.75);
-    var fpsFactor = Math.pow(Math.max(12, Math.min(120, fps || 30)) / 30, 0.45);
-    var bps = base * pxFactor * fpsFactor;
+    var bps = preset === 'light' ? 8000000 : (preset === 'detail' ? 30000000 : 16000000);
     if (family === 'vp9') bps *= 0.68;  // VP9 reaches the same quality at lower bitrate
     if (family === 'hevc') bps *= 0.55; // H.265 (HEVC) is ~45% more efficient than H.264
     // Very long exports: keep in-memory Mp4Muxer buffer bounded
@@ -1305,7 +1301,7 @@
 
     var chosenCodec = null, chosenConfig = null;
     var hwModes  = ['prefer-hardware', 'no-preference', 'prefer-software'];
-    var brModes  = ['variable'];
+    var brModes  = ['constant', 'variable'];
     // Prioritize 'quality' so hardware encoders (especially Android MediaCodec & Windows MFT)
     // NEVER drop frames under offline faster-than-realtime submission.
     // probeEncoder() verifies 3 frames with monotonic PTS (rejecting any B-frame reordering).
@@ -2072,16 +2068,16 @@
       if (hasAudio) args.push('-i', 'audio.wav');
 
       var ffTargetBps = computeExportVideoBitrate(preset, baseW, baseH, fps, totalDur, 'avc');
+      var ffTargetK = Math.max(1500, Math.round(ffTargetBps / 1000)) + 'k';
       var ffMaxBps = Math.min(80000000, Math.round(ffTargetBps * 1.4));
       var ffMaxK = Math.max(1500, Math.round(ffMaxBps / 1000)) + 'k';
       var ffBufK = Math.max(3000, Math.round((ffMaxBps * 2) / 1000)) + 'k';
-      var ffCrf = (preset === 'light') ? '21' : ((preset === 'detail') ? '16' : '18');
       var ffPreset = (preset === 'light') ? 'superfast' : 'veryfast';
       var ffGop = String(Math.max(30, Math.round(fps * 2)));
       args.push(
         '-c:v', 'libx264', '-profile:v', 'high', '-r', String(fps), '-vsync', 'cfr',
         '-g', ffGop, '-bf', '0',
-        '-crf', ffCrf, '-maxrate', ffMaxK, '-bufsize', ffBufK,
+        '-b:v', ffTargetK, '-maxrate', ffMaxK, '-bufsize', ffBufK,
         '-preset', ffPreset,
         '-movflags', '+faststart', '-pix_fmt', 'yuv420p'
       );

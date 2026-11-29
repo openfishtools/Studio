@@ -553,11 +553,9 @@
         if (typeof window.computeExportVideoBitrate === 'function') {
           videoBps = window.computeExportVideoBitrate(preset, baseW, baseH, fps, totalDur, 'avc');
         } else {
-          const _base = preset === 'light' ? 6000000 : (preset === 'detail' ? 20000000 : 10000000);
-          videoBps = Math.round(Math.max(2000000, Math.min(100000000,
-            _base * Math.max(0.05, (baseW * baseH) / (1920 * 1080)) * Math.pow(Math.max(12, Math.min(120, fps)) / 30, 0.6))));
+          videoBps = preset === 'light' ? 8000000 : (preset === 'detail' ? 30000000 : 16000000);
         }
-        const chosenBitrateMode = 'variable';
+        const chosenBitrateMode = 'constant';
 
         // Best compression first (High profile), probed so unsupported ones fall through safely
         const candidateCodecs = [
@@ -1000,7 +998,7 @@
           if (typeof window.computeExportVideoBitrate === 'function') {
             videoBps = window.computeExportVideoBitrate(preset, baseW, baseH, fps, totalDur, /webm|vp/i.test(selectedMime) ? 'vp9' : 'avc');
           } else {
-            videoBps = preset === 'light' ? 8000000 : (preset === 'detail' ? 25000000 : 14000000);
+            videoBps = preset === 'light' ? 8000000 : (preset === 'detail' ? 30000000 : 16000000);
           }
 
           const recorderOptions = {
@@ -1242,14 +1240,19 @@
                   }
                 });
 
-                const crfVal = (preset === 'detail') ? '18' : ((preset === 'light') ? '23' : '20');
+                const ffTargetK = Math.max(1500, Math.round(videoBps / 1000)) + 'k';
+                const ffMaxBps = Math.min(80000000, Math.round(videoBps * 1.4));
+                const ffMaxK = Math.max(1500, Math.round(ffMaxBps / 1000)) + 'k';
+                const ffBufK = Math.max(3000, Math.round((ffMaxBps * 2) / 1000)) + 'k';
                 await ffmpeg.run(
                   '-i', 'rec_in.webm',
                   '-c:v', 'libx264',
                   '-preset', 'ultrafast',
                   '-tune', 'fastdecode',
                   '-pix_fmt', 'yuv420p',
-                  '-crf', crfVal,
+                  '-b:v', ffTargetK,
+                  '-maxrate', ffMaxK,
+                  '-bufsize', ffBufK,
                   '-c:a', 'aac',
                   '-b:a', '192k',
                   'rec_out.mp4'
