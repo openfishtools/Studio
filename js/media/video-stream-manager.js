@@ -604,15 +604,18 @@
         closest.lastUsed = (typeof performance !== 'undefined') ? performance.now() : Date.now();
         this.stats.hits++;
 
-        // Continuous forward lookahead: keep >= 1.2s buffered ahead during playback / continuous motion
+        // Continuous lookahead: keep >= 1.2s buffered ahead (or >= 1.4s behind for reverse / Time Remap reverse)
+        const effectiveDirSpeed = (reqSec < prevSec - 0.0005 && (prevSec - reqSec) <= 0.25)
+          ? -Math.abs(speed || 1)
+          : speed;
         if (!isExport && !noDecode && !stream.isDecoding && isContinuousMotion) {
           const maxGap = Math.max(0.08, frameDur * 2.5);
-          if (speed >= 0) {
+          if (effectiveDirSpeed >= 0) {
             const bufferedEndPts = this._measureContiguousAhead(sorted, closestIdx, maxGap);
             const cursorValid = (stream.cursorPts >= bufferedEndPts && stream.cursorPts <= bufferedEndPts + 1.5);
             const effectiveFrontier = cursorValid ? stream.cursorPts : bufferedEndPts;
             const aheadSec = effectiveFrontier - clampedSec;
-            const lookaheadTarget = Math.min(1.5, Math.max(0.95, 1.0 * Math.max(1, speed)));
+            const lookaheadTarget = Math.min(1.5, Math.max(0.95, 1.0 * Math.max(1, effectiveDirSpeed)));
             if (aheadSec < lookaheadTarget && effectiveFrontier < (stream.duration - frameDur * 1.5)) {
               const useContinue = (stream.cursorPts >= clampedSec - 0.1 && stream.cursorPts <= effectiveFrontier + 1.0);
               this._dispatchStreamAhead(
@@ -623,15 +626,15 @@
               );
             }
           } else {
-            // Reverse playback lookahead: keep >= 0.8s buffered behind playhead
+            // Reverse playback lookahead: keep >= 1.4s buffered behind playhead so Optical Flow never hits a GOP gap
             let bufferedStartPts = closest.pts;
             for (let i = closestIdx - 1; i >= 0; i--) {
               if (bufferedStartPts - sorted[i].pts > maxGap) break;
               bufferedStartPts = sorted[i].pts;
             }
             const behindSec = clampedSec - bufferedStartPts;
-            if (behindSec < 0.8 && bufferedStartPts > frameDur) {
-              this._dispatchStreamAhead(stream, Math.max(0, bufferedStartPts - 0.9), false, 'auto');
+            if (behindSec < 1.4 && bufferedStartPts > frameDur) {
+              this._dispatchStreamAhead(stream, Math.max(0, bufferedStartPts - 1.5), false, 'auto');
             }
           }
         }

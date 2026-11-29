@@ -5,6 +5,26 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.6] - 2026-11-29
+
+### Added
+- **Project Settings vs Per-Precomposition Settings (`editor.html`, `desktop.html`, `css/components/modal.css`, `js/editor/editor-state.js`, `js/editor/editor-timeline-ops.js`, `js/editor/editor-canvas.js`, `js/core/fishtool-engine.js`, `js/editor/editor-3d-materials.js`, `js/storage/db.js`)**:
+  - Renamed Main Composition settings to **Project Settings** and Precomposition settings to **Precompose Settings**.
+  - Scoped **Format & Canvas** (`aspectRatio`, `resolution`, `fps`, `bgColor` defaulting to `transparent`), **Motion Blur**, and **3D Engine** (`threeDEngine`, `ambientOcclusion`, `shadowQuality`, `enableReflection`, `environmentMediaId`) independently per Precomposition, while keeping **Engine & Performance** global (hidden inside Precompose).
+  - Newly created Precompositions snapshot their parent's settings independently, and entering/exiting a Precomposition syncs timeline FPS, RAM cache FPS, and Environment Map automatically.
+  - When **For Comp Layer (`Collapse Transformations`)** is enabled without an internal camera, 3D Engine and Motion Blur follow the Main Composition and their categories are cleanly hidden in Precompose Settings.
+  - Persisted all 11 per-Precompose settings (including full `motionBlur` object) in `serializeLayer()` with immediate IndexedDB flush (`saveCurrentProjectLayers(true)`) and `.ofts` environment map bundling.
+
+### Improved
+- **Multi-Scale Bidirectional GPU Optical Flow & Precomp-Level Interpolation (`js/core/fishtool-engine.js`, `js/editor/editor-canvas.js`, `js/media/video-stream-manager.js`, `js/media/fish-export-engine.js`)**:
+  - Upgraded Optical Flow to a 3-level coarse-to-fine bidirectional pyramid (`1/16 → 1/8 → 1/4`, Forward & Backward) with color+gradient SAD, spatial-propagation seeds, edge-aware bilateral smoothing, 8-tap edge-aware upsampling, 3-candidate velocity selection, Forward-Backward consistency occlusion masking, and RGBA alpha preservation (supporting Remove Background cutouts).
+  - Implemented After Effects-style Precomp-level Optical Flow / Frame Blend on the Precomp's own rendered frame sequence without overriding child layer interpolation settings.
+  - Fixed reverse video & swapped Time Remap playback/export stutter by detecting reverse direction dynamically in `VideoStreamManager` (`1.4s` reverse buffer) and prefetching both previous & next bracketing frames during export.
+
+### Fixed
+- **Active Comp FPS & Summary Sync (`js/editor/editor-timeline-core.js`, `js/editor/editor-state.js`)**:
+  - Prevented `setTimelineFps()` from overwriting `currentProjectState.fps` while inside a Precomposition and fixed `updateProjectSettingsSummaries()` to read `#input-fps`.
+
 ## [0.8.5] - 2026-11-29
 
 ### Fixed

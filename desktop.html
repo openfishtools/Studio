@@ -131,7 +131,7 @@
           </button>
 
 
-          <button type="button" class="editor-settings-btn" id="btn-editor-settings" title="Composition Settings" aria-label="Composition Settings" onclick="openProjectSettingsModal()">
+          <button type="button" class="editor-settings-btn" id="btn-editor-settings" title="Project Settings" aria-label="Project Settings" onclick="openProjectSettingsModal()">
             <i class='fticon fticon-composition-settings' aria-hidden='true'></i>
           </button>
           <button type="button" class="editor-export-btn" id="btn-editor-export" title="Export" aria-label="Export">
@@ -2993,11 +2993,11 @@
        - Controls: Aspect Ratio, Resolution, FPS, Background Color, Save
        - (Header has static title "Project Settings" without inline project name edit)
        ========================================================================== -->
-  <div class="modal-backdrop" id="modal-project-settings" role="dialog" aria-modal="true" aria-label="Composition Settings Dialog">
+  <div class="modal-backdrop" id="modal-project-settings" role="dialog" aria-modal="true" aria-label="Project Settings Dialog">
     <div class="modal-card" onclick="event.stopPropagation()">
       <!-- Static Header Title -->
       <header class="modal-header">
-        <h3 class="modal-title" id="modal-project-settings-title">Composition Settings</h3>
+        <h3 class="modal-title" id="modal-project-settings-title">Project Settings</h3>
       </header>
 
       <div class="modal-body">
@@ -4560,7 +4560,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">OpenFishTools</h3>
-          <span class="welcome-badge">v0.8.5</span>
+          <span class="welcome-badge">v0.8.6</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <i class='fticon fticon-close-3' style='width:1.125rem;height:1.125rem;font-size:1.125rem;line-height:1;' aria-hidden='true'></i>
@@ -4590,11 +4590,40 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.8.6 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.8.6</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Nov 29, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Project Settings vs Per-Precomposition Settings (`editor.html`, `desktop.html`, `css/components/modal.css`, `js/editor/editor-state.js`, `js/editor/editor-timeline-ops.js`, `js/editor/editor-canvas.js`, `js/core/fishtool-engine.js`, `js/editor/editor-3d-materials.js`, `js/storage/db.js`)</span>
+                  <span class="changelog-item-desc"></span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Multi-Scale Bidirectional GPU Optical Flow &amp; Precomp-Level Interpolation (`js/core/fishtool-engine.js`, `js/editor/editor-canvas.js`, `js/media/video-stream-manager.js`, `js/media/fish-export-engine.js`)</span>
+                  <span class="changelog-item-desc"></span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Active Comp FPS &amp; Summary Sync (`js/editor/editor-timeline-core.js`, `js/editor/editor-state.js`)</span>
+                  <span class="changelog-item-desc"></span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.8.5 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.8.5</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Nov 29, 2026</span>
               </div>
               <div class="welcome-changelog-item">

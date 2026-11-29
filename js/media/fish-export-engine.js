@@ -329,9 +329,16 @@
             if (!syncRes.exact) {
               fetches.push(vsm.getFrameAsync(key, clip, { isExport: true }));
             } else if (wantsInterp && !syncRes.hasPair) {
-              // Ensure bracketing next frame is also decoded for Optical Flow / Frame Blend
+              // Ensure BOTH bracketing neighbor frames (prev & next) are decoded for forward & reversed Optical Flow / Frame Blend
               var streamInfo = vsm.streams && vsm.streams.get(key);
               var srcFrameDur = 1 / Math.max(15, (streamInfo && streamInfo.fps) || 30);
+              var prevClip = clip - srcFrameDur;
+              if (prevClip >= 0) {
+                var prevSync = vsm.getFrameSync(key, prevClip, { isExport: true });
+                if (!prevSync.exact) {
+                  fetches.push(vsm.getFrameAsync(key, prevClip, { isExport: true }));
+                }
+              }
               var nextClip = clip + srcFrameDur;
               if (!streamInfo || !streamInfo.duration || nextClip < streamInfo.duration - 0.002) {
                 var nextSync = vsm.getFrameSync(key, nextClip, { isExport: true });
@@ -351,7 +358,22 @@
         }
       }
       if (vl.type === 'precomp' && Array.isArray(vl.layers)) {
-        fetches.push(prepareFrameAtTime(clip, vl.layers, pps));
+        var precompWantsInterp = (vl.speedInterpolation === 'blend' || vl.speedInterpolation === 'optical_flow');
+        if (precompWantsInterp) {
+          var precompFps = (vl.fps && vl.fps > 0)
+            ? vl.fps
+            : ((typeof window.getProjectFps === 'function') ? window.getProjectFps() : 60);
+          var pf0 = Math.floor(Math.max(0, clip) * precompFps);
+          var pAlpha = (Math.max(0, clip) * precompFps) - pf0;
+          if (pAlpha > 0.015 && pAlpha < 0.985) {
+            fetches.push(prepareFrameAtTime(pf0 / precompFps, vl.layers, pps));
+            fetches.push(prepareFrameAtTime((pf0 + 1) / precompFps, vl.layers, pps));
+          } else {
+            fetches.push(prepareFrameAtTime(clip, vl.layers, pps));
+          }
+        } else {
+          fetches.push(prepareFrameAtTime(clip, vl.layers, pps));
+        }
       }
     }
     if (fetches.length) {

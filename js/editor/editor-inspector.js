@@ -341,7 +341,8 @@
       const btnEditVector = document.getElementById('btn-layer-edit-vector');
       const btnEditText = document.getElementById('btn-layer-edit-text');
 
-      const isAdvance = Boolean(currentProjectState && currentProjectState.threeDEngine === 'advance');
+      const activeCompLight = window.currentActivePrecomp || currentProjectState;
+      const isAdvance = Boolean(activeCompLight && activeCompLight.threeDEngine === 'advance');
       if (btnEditLight) {
         const showLight = Boolean(isLight && isAdvance);
         btnEditLight.classList.toggle('is-hidden', !showLight);
@@ -403,7 +404,8 @@
     window.is3DMeshLayer = is3DMeshLayer;
 
     function syncEdit3DInspector(layer) {
-      const isAdvance = Boolean(window.currentProjectState && window.currentProjectState.threeDEngine === 'advance');
+      const activeComp3d = window.currentActivePrecomp || window.currentProjectState;
+      const isAdvance = Boolean(activeComp3d && activeComp3d.threeDEngine === 'advance');
       const isMesh = Boolean(layer && is3DMeshLayer(layer));
       const showTexture3D = Boolean(isAdvance && isMesh);
 

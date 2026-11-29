@@ -350,8 +350,8 @@
   }
 
   function syncProjectEnvironmentTexture() {
-    const ps = window.currentProjectState;
-    const envId = ps ? (ps.environmentMediaId || null) : null;
+    const activeComp = window.currentActivePrecomp || window.currentProjectState;
+    const envId = activeComp ? (activeComp.environmentMediaId || null) : null;
     if (!envId) {
       applyDecodedEnvironmentImage(null);
       return;
@@ -364,7 +364,8 @@
     const builtin = getBuiltinEnvPreset(envId);
     if (builtin) {
       decodeAndCacheMediaImage(builtin.id, builtin.url, (img) => {
-        if (window.currentProjectState && window.currentProjectState.environmentMediaId === envId) {
+        const curComp = window.currentActivePrecomp || window.currentProjectState;
+        if (curComp && curComp.environmentMediaId === envId) {
           applyDecodedEnvironmentImage(img);
         }
       });
@@ -374,7 +375,8 @@
       const found = items.find(m => m.id === envId);
       if (found && (found.dataUrl || found.thumbUrl)) {
         decodeAndCacheMediaImage(envId, found.dataUrl || found.thumbUrl, (img) => {
-          if (window.currentProjectState && window.currentProjectState.environmentMediaId === envId) {
+          const curComp = window.currentActivePrecomp || window.currentProjectState;
+          if (curComp && curComp.environmentMediaId === envId) {
             applyDecodedEnvironmentImage(img);
           }
         });
@@ -388,12 +390,19 @@
   window.syncProjectEnvironmentTexture = syncProjectEnvironmentTexture;
 
   function persistEnvironmentChoiceImmediately(mediaId, mediaName) {
-    const ps = window.currentProjectState;
-    if (!ps) return;
-    ps.environmentMediaId = mediaId || null;
-    ps.environmentName = mediaName || '';
+    const activeComp = window.currentActivePrecomp || window.currentProjectState;
+    if (!activeComp) return;
+    activeComp.environmentMediaId = mediaId || null;
+    activeComp.environmentName = mediaName || '';
     syncProjectEnvironmentTexture();
-    if (ps.id && window.FishDatabase && typeof window.FishDatabase.getProject === 'function') {
+    if (window.currentActivePrecomp) {
+      if (typeof window.saveCurrentProjectLayers === 'function') {
+        window.saveCurrentProjectLayers(true);
+      }
+      return;
+    }
+    const ps = window.currentProjectState;
+    if (ps && ps.id && window.FishDatabase && typeof window.FishDatabase.getProject === 'function') {
       window.FishDatabase.getProject(ps.id).then(proj => {
         if (proj) {
           proj.environmentMediaId = ps.environmentMediaId;

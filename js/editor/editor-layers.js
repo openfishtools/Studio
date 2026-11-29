@@ -5806,7 +5806,8 @@
     // ======================================================================
     function syncEditLightUI(layer) {
       if (!layer || layer.type !== 'light') return;
-      const isAdvance = Boolean(currentProjectState && currentProjectState.threeDEngine === 'advance');
+      const activeCompLight = window.currentActivePrecomp || currentProjectState;
+      const isAdvance = Boolean(activeCompLight && activeCompLight.threeDEngine === 'advance');
       const classicNotice = document.getElementById('light-classic-notice');
       const controlsContainer = document.getElementById('light-controls-container');
       if (classicNotice) classicNotice.classList.toggle('is-hidden', isAdvance);
@@ -5837,7 +5838,8 @@
     window.syncEditLightUI = syncEditLightUI;
 
     function syncAddLightButtons() {
-      const isAdvance = Boolean(currentProjectState && currentProjectState.threeDEngine === 'advance');
+      const activeCompLight = window.currentActivePrecomp || currentProjectState;
+      const isAdvance = Boolean(activeCompLight && activeCompLight.threeDEngine === 'advance');
       ['btn-add-point-light', 'btn-add-sun-light', 'btn-add-ambient-light'].forEach(id => {
         const btn = document.getElementById(id);
         if (btn) {

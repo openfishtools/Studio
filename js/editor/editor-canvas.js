@@ -283,7 +283,10 @@
     }
 
     function getActiveLightsAtPlayhead(sec, layerPool = null) {
-      const isAdvance = Boolean(currentProjectState && currentProjectState.threeDEngine === 'advance');
+      const activeComp = (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp)
+        ? currentActivePrecomp
+        : (typeof currentProjectState !== 'undefined' ? currentProjectState : null);
+      const isAdvance = Boolean(activeComp && activeComp.threeDEngine === 'advance');
       if (!isAdvance) {
         _scratchLightingParams.numLights = 0;
         return _scratchLightingParams;
@@ -518,12 +521,31 @@
             if (el && window.FishBgRemovalEngine && window.FishBgRemovalEngine.isLayerMattingActive(child)) {
               const sourceKey = (child.mediaId || child.dataUrl || child.id);
               const fps = (currentProjectState && currentProjectState.fps) || 60;
-              const fIdx = Math.round(res.timeInClip * fps);
-              const cutoutFrame = window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx);
-              if (cutoutFrame) {
-                el = cutoutFrame;
-              } else if (!isExport && !isChildIdleOrLookahead) {
-                window.FishBgRemovalEngine.processLayer(child);
+              const exactF = res.timeInClip * fps;
+              const fIdx0 = Math.floor(exactF);
+              const fAlpha = exactF - fIdx0;
+              const effInterp = child.speedInterpolation || 'none';
+              const cutout0 = window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx0);
+              const cutout1 = (effInterp !== 'none' && fAlpha > 0.015 && fAlpha < 0.985)
+                ? window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx0 + 1)
+                : null;
+              if (cutout0 && cutout1 && window.FishToolEngine && window.FishToolEngine.isReady) {
+                if (!child._cutoutInterpCanvas) child._cutoutInterpCanvas = document.createElement('canvas');
+                const cw = cutout0.width || child.mediaWidth || 960;
+                const ch = cutout0.height || child.mediaHeight || 540;
+                const interpCutout = (effInterp === 'optical_flow' && typeof window.FishToolEngine.interpolateFramesOpticalFlowToCanvas === 'function')
+                  ? window.FishToolEngine.interpolateFramesOpticalFlowToCanvas(cutout0, cutout1, fAlpha, cw, ch, child._cutoutInterpCanvas)
+                  : (typeof window.FishToolEngine.blendFramesToCanvas === 'function'
+                    ? window.FishToolEngine.blendFramesToCanvas(cutout0, cutout1, fAlpha, cw, ch, child._cutoutInterpCanvas)
+                    : null);
+                el = interpCutout || cutout0;
+              } else {
+                const cutoutFrame = cutout0 || window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, Math.round(exactF));
+                if (cutoutFrame) {
+                  el = cutoutFrame;
+                } else if (!isExport && !isChildIdleOrLookahead) {
+                  window.FishBgRemovalEngine.processLayer(child);
+                }
               }
             }
           } else if (el && window.FishBgRemovalEngine && window.FishBgRemovalEngine.isLayerMattingActive(child)) {
@@ -1014,7 +1036,9 @@
         _sharedPrecompCacheVer = verSig;
         return null;
       }
-      const fps = (typeof getProjectFps === 'function') ? getProjectFps() : 60;
+      const fps = (precompLayer.fps && precompLayer.fps > 0)
+        ? precompLayer.fps
+        : ((typeof getProjectFps === 'function') ? getProjectFps() : 60);
       const frameKey = `${Math.round(innerSec * fps)}_${pw}_${ph}_${window._layerPropsVersion | 0}_${window._assetReadyVersion | 0}`;
       const sharedKey = _buildSharedPrecompKey(precompLayer, frameKey, triggerSource);
       if (!sharedKey) return null;
@@ -1025,9 +1049,53 @@
       return null;
     }
 
-    function renderPrecompToCanvas(precompLayer, targetCanvas, innerSec, targetW = null, targetH = null, triggerSource = '', visitedPrecomps = new Set()) {
+    function renderPrecompToCanvas(precompLayer, targetCanvas, innerSec, targetW = null, targetH = null, triggerSource = '', visitedPrecomps = new Set(), _skipPrecompInterp = false) {
       if (!targetCanvas || typeof targetCanvas.getContext !== 'function' || !precompLayer) return;
       if (visitedPrecomps.has(precompLayer) || (precompLayer.id && visitedPrecomps.has(precompLayer.id))) return;
+
+      // True AE-style Precomp-level Optical Flow / Frame Blend:
+      // Operates on the Precomp's own rendered frame sequence at precompFps without mutating child settings.
+      const precompInterp = !_skipPrecompInterp ? (precompLayer.speedInterpolation || 'none') : 'none';
+      if ((precompInterp === 'optical_flow' || precompInterp === 'blend') && window.FishToolEngine && window.FishToolEngine.isReady) {
+        const pw0 = targetW || targetCanvas.width || precompLayer.mediaWidth || 1920;
+        const ph0 = targetH || targetCanvas.height || precompLayer.mediaHeight || 1080;
+        const precompFps = (precompLayer.fps && precompLayer.fps > 0)
+          ? precompLayer.fps
+          : ((typeof getProjectFps === 'function') ? getProjectFps() : 60);
+        const exactF = Math.max(0, innerSec) * precompFps;
+        const f0 = Math.floor(exactF);
+        const alpha = exactF - f0;
+        if (alpha > 0.015 && alpha < 0.985) {
+          const verSig0 = `${window._layerPropsVersion | 0}_${window._assetReadyVersion | 0}`;
+          const interpKey = `pinterp_${precompInterp}_${f0}_${Math.round(alpha * 1000)}_${pw0}_${ph0}_${verSig0}`;
+          if (!precompLayer._dirty && targetCanvas._lastRenderKey === interpKey && targetCanvas.width === pw0 && targetCanvas.height === ph0) {
+            return targetCanvas;
+          }
+          if (!precompLayer._precompInterpBuf0) precompLayer._precompInterpBuf0 = document.createElement('canvas');
+          if (!precompLayer._precompInterpBuf1) precompLayer._precompInterpBuf1 = document.createElement('canvas');
+          const buf0 = precompLayer._precompInterpBuf0;
+          const buf1 = precompLayer._precompInterpBuf1;
+          if (buf0.width !== pw0 || buf0.height !== ph0) { buf0.width = pw0; buf0.height = ph0; buf0._lastRenderKey = null; }
+          if (buf1.width !== pw0 || buf1.height !== ph0) { buf1.width = pw0; buf1.height = ph0; buf1._lastRenderKey = null; }
+
+          const v0 = new Set(visitedPrecomps);
+          const v1 = new Set(visitedPrecomps);
+          const res0 = renderPrecompToCanvas(precompLayer, buf0, f0 / precompFps, pw0, ph0, triggerSource, v0, true) || buf0;
+          const res1 = renderPrecompToCanvas(precompLayer, buf1, (f0 + 1) / precompFps, pw0, ph0, triggerSource, v1, true) || buf1;
+
+          const out = (precompInterp === 'optical_flow' && typeof window.FishToolEngine.interpolateFramesOpticalFlowToCanvas === 'function')
+            ? window.FishToolEngine.interpolateFramesOpticalFlowToCanvas(res0, res1, alpha, pw0, ph0, targetCanvas)
+            : (typeof window.FishToolEngine.blendFramesToCanvas === 'function'
+              ? window.FishToolEngine.blendFramesToCanvas(res0, res1, alpha, pw0, ph0, targetCanvas)
+              : null);
+          if (out) {
+            out._lastRenderKey = interpKey;
+            precompLayer._dirty = false;
+            return out;
+          }
+        }
+      }
+
       visitedPrecomps.add(precompLayer);
       if (precompLayer.id) visitedPrecomps.add(precompLayer.id);
       const pctx = targetCanvas.getContext('2d');
@@ -1038,7 +1106,9 @@
       const baseH = Math.round(Math.abs(precompLayer.mediaHeight || ph || 1080));
       const precompBufferScale = baseW > 0 ? (pw / baseW) : 1;
 
-      const fps = (typeof getProjectFps === 'function') ? getProjectFps() : 60;
+      const fps = (precompLayer.fps && precompLayer.fps > 0)
+        ? precompLayer.fps
+        : ((typeof getProjectFps === 'function') ? getProjectFps() : 60);
       const pps = window.currentPixelsPerSecond || 80;
       let childLayers = precompLayer.layers;
       if (!Array.isArray(childLayers) || childLayers.length === 0) {
@@ -1110,8 +1180,13 @@
       const prevEngineLighting = (window.FishToolEngine && window.FishToolEngine._lightingData) ? window.FishToolEngine._lightingData : null;
       const prevActivePrecomp = window.currentActivePrecomp;
       const prevRenderSec = window._currentRenderSec;
+      const prevCompEnvId = (prevActivePrecomp || currentProjectState)?.environmentMediaId || null;
+      const nextCompEnvId = precompLayer.environmentMediaId || null;
       window.currentActivePrecomp = precompLayer;
       window._currentRenderSec = innerSec;
+      if (nextCompEnvId !== prevCompEnvId && typeof window.syncProjectEnvironmentTexture === 'function') {
+        window.syncProjectEnvironmentTexture();
+      }
       if (window.FishToolEngine && typeof window.FishToolEngine.setLightingData === 'function') {
         const childLighting = getActiveLightsAtPlayhead(innerSec, childLayers);
         window.FishToolEngine.setLightingData(childLighting);
@@ -1291,12 +1366,31 @@
               if (childEl && window.FishBgRemovalEngine && window.FishBgRemovalEngine.isLayerMattingActive(child)) {
                 const sourceKey = (child.mediaId || child.dataUrl || child.id);
                 const fps = (currentProjectState && currentProjectState.fps) || 60;
-                const fIdx = Math.round(res.timeInClip * fps);
-                const cutoutFrame = window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx);
-                if (cutoutFrame) {
-                  childEl = cutoutFrame;
-                } else if (!isExport && !isChildIdleOrLookahead) {
-                  window.FishBgRemovalEngine.processLayer(child);
+                const exactF = res.timeInClip * fps;
+                const fIdx0 = Math.floor(exactF);
+                const fAlpha = exactF - fIdx0;
+                const effInterp = child.speedInterpolation || 'none';
+                const cutout0 = window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx0);
+                const cutout1 = (effInterp !== 'none' && fAlpha > 0.015 && fAlpha < 0.985)
+                  ? window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx0 + 1)
+                  : null;
+                if (cutout0 && cutout1 && window.FishToolEngine && window.FishToolEngine.isReady) {
+                  if (!child._cutoutInterpCanvas) child._cutoutInterpCanvas = document.createElement('canvas');
+                  const cw = cutout0.width || child.mediaWidth || 960;
+                  const ch = cutout0.height || child.mediaHeight || 540;
+                  const interpCutout = (effInterp === 'optical_flow' && typeof window.FishToolEngine.interpolateFramesOpticalFlowToCanvas === 'function')
+                    ? window.FishToolEngine.interpolateFramesOpticalFlowToCanvas(cutout0, cutout1, fAlpha, cw, ch, child._cutoutInterpCanvas)
+                    : (typeof window.FishToolEngine.blendFramesToCanvas === 'function'
+                      ? window.FishToolEngine.blendFramesToCanvas(cutout0, cutout1, fAlpha, cw, ch, child._cutoutInterpCanvas)
+                      : null);
+                  childEl = interpCutout || cutout0;
+                } else {
+                  const cutoutFrame = cutout0 || window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, Math.round(exactF));
+                  if (cutoutFrame) {
+                    childEl = cutoutFrame;
+                  } else if (!isExport && !isChildIdleOrLookahead) {
+                    window.FishBgRemovalEngine.processLayer(child);
+                  }
                 }
               }
             } else if (childEl && window.FishBgRemovalEngine && window.FishBgRemovalEngine.isLayerMattingActive(child)) {
@@ -1510,6 +1604,9 @@
       } finally {
         window.currentActivePrecomp = prevActivePrecomp;
         window._currentRenderSec = prevRenderSec;
+        if (nextCompEnvId !== prevCompEnvId && typeof window.syncProjectEnvironmentTexture === 'function') {
+          window.syncProjectEnvironmentTexture();
+        }
         if (window.FishToolEngine && typeof window.FishToolEngine.setLightingData === 'function') {
           window.FishToolEngine.setLightingData(prevEngineLighting);
         }
@@ -1893,8 +1990,9 @@
       // Defer RAM preview caching until 3D models, material slot textures, and environment map finish loading
       if (!isExport && !isTemplate) {
         const missingSet = window._missing3DMediaIds;
-        if (currentProjectState && currentProjectState.threeDEngine === 'advance' && currentProjectState.environmentMediaId) {
-          const envMissing = missingSet && missingSet.has(currentProjectState.environmentMediaId);
+        const activeCompRdy = currentActivePrecomp || currentProjectState;
+        if (activeCompRdy && activeCompRdy.threeDEngine === 'advance' && activeCompRdy.environmentMediaId) {
+          const envMissing = missingSet && missingSet.has(activeCompRdy.environmentMediaId);
           if (!envMissing && (!window.FishToolEngine || !window.FishToolEngine._hasEnvMap)) {
             hasUnreadyMedia = true;
           }

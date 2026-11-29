@@ -2182,6 +2182,9 @@ window.FishDatabase = (function () {
       delete l._lastRenderedFrame;
       delete l._interpCache;
       delete l._interpCanvas;
+      delete l._precompInterpBuf0;
+      delete l._precompInterpBuf1;
+      delete l._cutoutInterpCanvas;
       delete l._precompCacheProgress;
       delete l._precompCacheComplete;
       delete l._extractProgress;
@@ -2335,6 +2338,7 @@ window.FishDatabase = (function () {
       await ensureReferencedMedia(l.mediaId);
       await ensureReferencedMedia(l.fillMediaId);
       await ensureReferencedMedia(l.modelMediaId);
+      await ensureReferencedMedia(l.environmentMediaId);
       if (Array.isArray(l.materialSlots)) {
         for (var si = 0; si < l.materialSlots.length; si++) {
           var sl = l.materialSlots[si];
@@ -2865,6 +2869,9 @@ window.FishDatabase = (function () {
       delete l._lastRenderedFrame;
       delete l._interpCache;
       delete l._interpCanvas;
+      delete l._precompInterpBuf0;
+      delete l._precompInterpBuf1;
+      delete l._cutoutInterpCanvas;
       delete l._precompCacheProgress;
       delete l._precompCacheComplete;
       delete l._extractProgress;

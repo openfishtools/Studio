@@ -365,8 +365,25 @@
     // Composition Hierarchy Stack, Active Precomp & Multi-Selector Mode already initialized at top
 
 
-    // Global Unified Project FPS Resolver
+    // Active Composition State Resolver (Precomp when inside one, otherwise Main Project)
+    function getActiveCompState() {
+      return (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp)
+        ? currentActivePrecomp
+        : ((typeof currentProjectState !== 'undefined' && currentProjectState) ? currentProjectState : null);
+    }
+    window.getActiveCompState = getActiveCompState;
+
+    // Global Unified Project / Active Comp FPS Resolver
     function getProjectFps() {
+      if (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp && currentActivePrecomp.fps) {
+        const pVal = parseInt(currentActivePrecomp.fps, 10);
+        if (!isNaN(pVal) && pVal > 0) {
+          if (window.currentTimelineFps !== pVal) {
+            window.currentTimelineFps = pVal;
+          }
+          return pVal;
+        }
+      }
       if (typeof currentProjectState !== 'undefined' && currentProjectState && currentProjectState.fps) {
         const val = parseInt(currentProjectState.fps, 10);
         if (!isNaN(val) && val > 0) {
@@ -1397,9 +1414,22 @@
                 _userTrimmed: !!(l._userTrimmed || l.userTrimmed),
                 userTrimmed: !!(l._userTrimmed || l.userTrimmed),
                 hidden: !!l.hidden,
-                motionBlur: !!l.motionBlur,
+                motionBlur: (l.type === 'precomp' && l.motionBlur && typeof l.motionBlur === 'object')
+                  ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.motionBlur) : Object.assign({}, l.motionBlur))
+                  : !!l.motionBlur,
                 is3D: !!l.is3D,
                 collapseTransformations: !!l.collapseTransformations,
+                // Precomposition-specific Composition Settings (Format & Canvas, 3D Engine)
+                aspectRatio: l.type === 'precomp' ? (l.aspectRatio || undefined) : undefined,
+                resolution: l.type === 'precomp' ? (l.resolution || undefined) : undefined,
+                fps: l.type === 'precomp' ? (l.fps || undefined) : undefined,
+                bgColor: l.type === 'precomp' ? (l.bgColor || 'transparent') : undefined,
+                threeDEngine: l.type === 'precomp' ? (l.threeDEngine || undefined) : undefined,
+                ambientOcclusion: l.type === 'precomp' ? (l.ambientOcclusion || undefined) : undefined,
+                shadowQuality: l.type === 'precomp' ? (l.shadowQuality || undefined) : undefined,
+                enableReflection: (l.type === 'precomp' && l.enableReflection !== undefined) ? Boolean(l.enableReflection) : undefined,
+                environmentMediaId: l.type === 'precomp' ? (l.environmentMediaId || undefined) : undefined,
+                environmentName: l.type === 'precomp' ? (l.environmentName || undefined) : undefined,
                 keyframes: l.keyframes ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.keyframes) : (Array.isArray(l.keyframes) ? [] : {})) : undefined,
                 expressions: (l.expressions && typeof l.expressions === 'object' && Object.keys(l.expressions).length > 0) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.expressions) : (Array.isArray(l.expressions) ? [] : {})) : undefined,
                 defaultEasing: (l.defaultEasing || l._defaultEasing) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.defaultEasing || l._defaultEasing) : (Array.isArray(l.defaultEasing || l._defaultEasing) ? [] : {})) : undefined,
@@ -1806,11 +1836,12 @@
 
       const isPrecomp = !!currentActivePrecomp;
       if (titleEl) {
-        titleEl.textContent = isPrecomp ? `Composition Settings (${currentActivePrecomp.name || 'Pre-comp'})` : 'Composition Settings';
+        titleEl.textContent = isPrecomp ? 'Precompose Settings' : 'Project Settings';
       }
-      if (rowUndo) rowUndo.style.display = isPrecomp ? 'none' : '';
-      if (rowIdle) rowIdle.style.display = isPrecomp ? 'none' : '';
-      if (btnSaveOfts) btnSaveOfts.style.display = isPrecomp ? 'none' : '';
+      modal.setAttribute('aria-label', isPrecomp ? 'Precompose Settings Dialog' : 'Project Settings Dialog');
+      if (rowUndo) rowUndo.classList.toggle('settings-precomp-hidden', isPrecomp);
+      if (rowIdle) rowIdle.classList.toggle('settings-precomp-hidden', isPrecomp);
+      if (btnSaveOfts) btnSaveOfts.classList.toggle('settings-precomp-hidden', isPrecomp);
 
       const targetState = isPrecomp ? {
         aspectRatio: currentActivePrecomp.aspectRatio || currentProjectState.aspectRatio || '16:9',
@@ -1818,13 +1849,13 @@
         fps: currentActivePrecomp.fps || currentProjectState.fps || 60,
         defaultDuration: currentActivePrecomp.durationSec || currentProjectState.defaultDuration || 5,
         bgColor: currentActivePrecomp.bgColor || 'transparent',
-        motionBlur: (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object') ? currentActivePrecomp.motionBlur : (currentProjectState.motionBlur || { enabled: false, shutterAngle: 180, shutterPhase: 0, samples: 16 }),
-        threeDEngine: currentProjectState.threeDEngine || 'classic',
-        ambientOcclusion: currentProjectState.ambientOcclusion || 'disabled',
-        shadowQuality: currentProjectState.shadowQuality || 'disabled',
-        enableReflection: Boolean(currentProjectState.enableReflection),
-        environmentMediaId: currentProjectState.environmentMediaId || null,
-        environmentName: currentProjectState.environmentName || ''
+        motionBlur: (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object') ? currentActivePrecomp.motionBlur : { enabled: false, shutterAngle: 180, shutterPhase: -90, samples: 16 },
+        threeDEngine: currentActivePrecomp.threeDEngine || 'classic',
+        ambientOcclusion: currentActivePrecomp.ambientOcclusion || 'disabled',
+        shadowQuality: currentActivePrecomp.shadowQuality || 'disabled',
+        enableReflection: Boolean(currentActivePrecomp.enableReflection),
+        environmentMediaId: currentActivePrecomp.environmentMediaId || null,
+        environmentName: currentActivePrecomp.environmentName || ''
       } : currentProjectState;
 
       // 1. Sync Aspect Ratio Frame selection
@@ -2004,7 +2035,7 @@
 
       const reflToggle = document.getElementById('toggle-enable-reflection');
       if (reflToggle) {
-        const reflOn = Boolean(currentProjectState && currentProjectState.enableReflection);
+        const reflOn = Boolean(targetState && targetState.enableReflection);
         reflToggle.classList.toggle('is-active', reflOn);
         reflToggle.setAttribute('aria-checked', reflOn ? 'true' : 'false');
         if (!reflToggle.dataset.boundReflectionToggle) {
@@ -2025,26 +2056,34 @@
       const catMb = document.getElementById('cat-settings-motion-blur');
       const cat3d = document.getElementById('cat-settings-3d-engine');
       const catAdvanced = document.getElementById('cat-settings-advanced');
+      const isCollapsedPrecomp = Boolean(
+        isPrecomp &&
+        currentActivePrecomp.collapseTransformations &&
+        !(Array.isArray(currentActivePrecomp.layers) && currentActivePrecomp.layers.some(l => l && l.type === 'camera' && !l.hidden))
+      );
 
       if (catCanvas) {
         catCanvas.classList.remove('is-collapsed');
         catCanvas.querySelector('.settings-category-header')?.setAttribute('aria-expanded', 'true');
       }
       if (catMb) {
+        catMb.classList.toggle('settings-precomp-hidden', isCollapsedPrecomp);
         catMb.classList.add('is-collapsed');
         catMb.querySelector('.settings-category-header')?.setAttribute('aria-expanded', 'false');
       }
       if (cat3d) {
+        cat3d.classList.toggle('settings-precomp-hidden', isCollapsedPrecomp);
         cat3d.classList.add('is-collapsed');
         cat3d.querySelector('.settings-category-header')?.setAttribute('aria-expanded', 'false');
       }
       if (catAdvanced) {
-        catAdvanced.style.display = isPrecomp ? 'none' : '';
+        catAdvanced.classList.toggle('settings-precomp-hidden', isPrecomp);
         catAdvanced.classList.add('is-collapsed');
         catAdvanced.querySelector('.settings-category-header')?.setAttribute('aria-expanded', 'false');
       }
       const catTheme = document.getElementById('cat-settings-theme');
       if (catTheme) {
+        catTheme.classList.toggle('settings-precomp-hidden', isPrecomp);
         catTheme.classList.add('is-collapsed');
         catTheme.querySelector('.settings-category-header')?.setAttribute('aria-expanded', 'false');
       }
@@ -2094,7 +2133,7 @@
       if (!modal) return;
       const ratio = modal.querySelector('.aspect-ratio-frame.is-selected')?.dataset.val || '16:9';
       const res = document.getElementById('dropdown-resolution')?.dataset.value || '1080p';
-      const fps = document.getElementById('dropdown-fps')?.dataset.value || '60';
+      const fps = document.getElementById('input-fps')?.value || document.getElementById('settings-input-fps')?.value || document.getElementById('dropdown-fps')?.dataset.value || '60';
       const summaryCanvas = document.getElementById('summary-settings-canvas');
       if (summaryCanvas) {
         summaryCanvas.textContent = `${ratio} • ${res} • ${fps} FPS`;
@@ -2463,19 +2502,24 @@
         currentActivePrecomp.fps = selectedFps;
         currentActivePrecomp.durationSec = selectedDur;
         currentActivePrecomp.bgColor = selectedBg;
-        currentActivePrecomp.motionBlur = currentActivePrecomp.motionBlur || {};
+        currentActivePrecomp.motionBlur = (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object')
+          ? currentActivePrecomp.motionBlur
+          : {};
         currentActivePrecomp.motionBlur.shutterAngle = selectedMbAngle;
         currentActivePrecomp.motionBlur.shutterPhase = selectedMbPhase;
         currentActivePrecomp.motionBlur.samples = selectedMbSamples;
 
-        currentProjectState.threeDEngine = selected3dEngine;
-        currentProjectState.ambientOcclusion = selectedAO;
-        currentProjectState.shadowQuality = selectedShadowQuality;
-        currentProjectState.enableReflection = selectedEnableReflection;
-        currentProjectState.environmentMediaId = selectedEnvMediaId;
-        currentProjectState.environmentName = selectedEnvName;
+        currentActivePrecomp.threeDEngine = selected3dEngine;
+        currentActivePrecomp.ambientOcclusion = selectedAO;
+        currentActivePrecomp.shadowQuality = selectedShadowQuality;
+        currentActivePrecomp.enableReflection = selectedEnableReflection;
+        currentActivePrecomp.environmentMediaId = selectedEnvMediaId;
+        currentActivePrecomp.environmentName = selectedEnvName;
         if (typeof window.syncProjectEnvironmentTexture === 'function') {
           window.syncProjectEnvironmentTexture();
+        }
+        if (typeof window.refreshImported3DModelsGrid === 'function') {
+          window.refreshImported3DModelsGrid();
         }
 
         const baseDims = window.getProjectDimensions(selectedRes, selectedRatio);
@@ -2484,6 +2528,7 @@
         currentActivePrecomp.scaleW = baseDims[0];
         currentActivePrecomp.scaleH = baseDims[1];
         currentActivePrecomp._precompBufferCanvas = null;
+        currentActivePrecomp._dirty = true;
 
         const pps = window.currentPixelsPerSecond || 80;
         currentActivePrecomp.widthPx = Math.round(selectedDur * pps);
@@ -2513,7 +2558,7 @@
         if (window.Modal) {
           window.Modal.close();
         }
-        saveCurrentProjectLayers();
+        await saveCurrentProjectLayers(true);
         return;
       }
 

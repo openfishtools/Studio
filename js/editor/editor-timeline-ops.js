@@ -669,8 +669,8 @@ function initTimelineOperations() {
           const btnSettings = document.getElementById('btn-editor-settings');
           if (btnSettings) {
             const title = currentActivePrecomp
-              ? `Composition Settings (${currentActivePrecomp.name || 'Pre-comp'})`
-              : 'Composition Settings';
+              ? 'Precompose Settings'
+              : 'Project Settings';
             btnSettings.setAttribute('title', title);
             btnSettings.setAttribute('aria-label', title);
           }
@@ -2270,6 +2270,10 @@ function initTimelineOperations() {
           return rotX > 0.001 || rotY > 0.001 || posZ > 0.001 || anchorZ > 0.001 || !!l.is3D || !!l.collapseTransformations || has3DKeyframes;
         });
 
+        const srcComp = currentActivePrecomp || currentProjectState || {};
+        const srcMb = (srcComp.motionBlur && typeof srcComp.motionBlur === 'object')
+          ? { enabled: Boolean(srcComp.motionBlur.enabled), shutterAngle: srcComp.motionBlur.shutterAngle ?? 180, shutterPhase: srcComp.motionBlur.shutterPhase ?? -90, samples: srcComp.motionBlur.samples ?? 16 }
+          : { enabled: false, shutterAngle: 180, shutterPhase: -90, samples: 16 };
         const precompLayer = {
           id: precompId,
           mediaId: mediaId,
@@ -2286,6 +2290,17 @@ function initTimelineOperations() {
           scaleH: compH,
           mediaWidth: compW,
           mediaHeight: compH,
+          aspectRatio: srcComp.aspectRatio || currentProjectState.aspectRatio || '16:9',
+          resolution: srcComp.resolution || currentProjectState.resolution || '1080p',
+          fps: parseInt(srcComp.fps || currentProjectState.fps || 60, 10) || 60,
+          bgColor: 'transparent',
+          motionBlur: srcMb,
+          threeDEngine: srcComp.threeDEngine || 'classic',
+          ambientOcclusion: srcComp.ambientOcclusion || 'disabled',
+          shadowQuality: srcComp.shadowQuality || 'disabled',
+          enableReflection: Boolean(srcComp.enableReflection),
+          environmentMediaId: srcComp.environmentMediaId || null,
+          environmentName: srcComp.environmentName || '',
           _userResized: true,
           normX: Number(((compPosX - compW / 2) / baseW).toFixed(4)),
           normY: Number(((compPosY - compH / 2) / baseH).toFixed(4)),
@@ -3217,11 +3232,23 @@ function initTimelineOperations() {
           seekTimelineToTime(0, true);
         }
 
-        // Switch PreviewCacheManager scope to the precompose without clearing cache
+        // Switch PreviewCacheManager scope & active FPS/Env to the precompose
+        const enterFps = parseInt(targetPrecomp.fps || currentProjectState.fps || 60, 10) || 60;
+        window.currentTimelineFps = enterFps;
+        if (typeof window.setTimelineFps === 'function') window.setTimelineFps(enterFps);
         if (window.PreviewCacheManager) {
           window.PreviewCacheManager.setActiveComp(targetPrecomp.id);
+          window.PreviewCacheManager.setFps(enterFps);
           const parentCompId = compositionStack[compositionStack.length - 1]?.parentPrecomp?.id || 'root';
           window.PreviewCacheManager.adoptRootFrames(targetPrecomp, parentCompId);
+        }
+        const settingsBtnEnter = document.getElementById('btn-editor-settings');
+        if (settingsBtnEnter) {
+          settingsBtnEnter.setAttribute('title', 'Precompose Settings');
+          settingsBtnEnter.setAttribute('aria-label', 'Precompose Settings');
+        }
+        if (typeof window.syncProjectEnvironmentTexture === 'function') {
+          window.syncProjectEnvironmentTexture();
         }
         renderTimelineLayers();
         updateTimelineDuration(true);
@@ -3291,13 +3318,26 @@ function initTimelineOperations() {
           seekTimelineToTime(parentState.playheadSec || 0, true);
         }
 
-        // Restore PreviewCacheManager scope and adopt precomp frames
+        // Restore PreviewCacheManager scope, FPS, Env, and adopt precomp frames
+        const exitFps = parseInt((currentActivePrecomp && currentActivePrecomp.fps) || currentProjectState.fps || 60, 10) || 60;
+        window.currentTimelineFps = exitFps;
+        if (typeof window.setTimelineFps === 'function') window.setTimelineFps(exitFps);
         if (window.PreviewCacheManager) {
           const parentCompId = currentActivePrecomp ? currentActivePrecomp.id : 'root';
           window.PreviewCacheManager.setActiveComp(parentCompId);
+          window.PreviewCacheManager.setFps(exitFps);
           if (exitingPrecomp) {
             window.PreviewCacheManager.adoptPrecompFrames(exitingPrecomp, parentCompId);
           }
+        }
+        const settingsBtnExit = document.getElementById('btn-editor-settings');
+        if (settingsBtnExit) {
+          const lbl = currentActivePrecomp ? 'Precompose Settings' : 'Project Settings';
+          settingsBtnExit.setAttribute('title', lbl);
+          settingsBtnExit.setAttribute('aria-label', lbl);
+        }
+        if (typeof window.syncProjectEnvironmentTexture === 'function') {
+          window.syncProjectEnvironmentTexture();
         }
         renderTimelineLayers();
         updateTimelineDuration(true);
@@ -3305,7 +3345,7 @@ function initTimelineOperations() {
           fitPreviewCanvasBox();
         }
         redrawComposition('exitPrecompose');
-        saveCurrentProjectLayers();
+        saveCurrentProjectLayers(true);
       }
       window.exitPrecompose = exitPrecompose;
       window.enterPrecomp = enterPrecompose;

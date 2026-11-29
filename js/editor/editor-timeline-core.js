@@ -700,7 +700,7 @@
       window.setTimelineFps = function(newFps) {
         currentFps = parseInt(newFps, 10) || 60;
         window.currentTimelineFps = currentFps;
-        if (currentProjectState) currentProjectState.fps = currentFps;
+        if (currentProjectState && !window.currentActivePrecomp) currentProjectState.fps = currentFps;
         if (window.PreviewCacheManager) {
           window.PreviewCacheManager.setFps(currentFps);
         }

@@ -4815,5 +4815,9 @@
   transform: none;
 }
 
+.settings-precomp-hidden {
+  display: none !important;
+}
+
 
 

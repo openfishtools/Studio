@@ -344,9 +344,176 @@
     }
   `;
 
-  // Hardware-Accelerated Bidirectional Optical Flow Frame Interpolation Shader
-  // Coarse-to-fine symmetric motion search + photometric consistency blending (zero-dependency, WebGL1-safe)
-  const OPTICAL_FLOW_FS = `
+  // Hardware-Accelerated Multi-Scale Bidirectional Optical Flow with Forward-Backward Consistency Check
+  // Pass 1 (per pyramid level 1/16 -> 1/8 -> 1/4, Fwd & Bwd): Coarse-to-fine structure-aware motion estimation
+  const OPTICAL_FLOW_PYR_FS = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+    #else
+      precision mediump float;
+    #endif
+    varying vec2 v_uv;
+    uniform sampler2D u_srcTex;
+    uniform sampler2D u_dstTex;
+    uniform sampler2D u_prevFlowTex;
+    uniform float u_hasPrevFlow;
+    uniform vec2 u_searchStep;
+    uniform vec2 u_patchStep;
+    uniform vec2 u_maxFlow;
+    uniform vec2 u_prevTexel;
+
+    // Structure-aware 9-tap color + local-contrast SAD (prevents bright skin matching flat white ceiling)
+    float patchCost(vec2 uv, vec2 v, vec2 ps) {
+      vec2 dst = uv + v;
+      if (dst.x < 0.0 || dst.x > 1.0 || dst.y < 0.0 || dst.y > 1.0) return 99.0;
+
+      vec3 sC = texture2D(u_srcTex, uv).rgb;
+      vec3 dC = texture2D(u_dstTex, dst).rgb;
+      vec3 sR = texture2D(u_srcTex, uv + vec2( ps.x, 0.0)).rgb;
+      vec3 dR = texture2D(u_dstTex, dst + vec2( ps.x, 0.0)).rgb;
+      vec3 sL = texture2D(u_srcTex, uv + vec2(-ps.x, 0.0)).rgb;
+      vec3 dL = texture2D(u_dstTex, dst + vec2(-ps.x, 0.0)).rgb;
+      vec3 sD = texture2D(u_srcTex, uv + vec2(0.0,  ps.y)).rgb;
+      vec3 dD = texture2D(u_dstTex, dst + vec2(0.0,  ps.y)).rgb;
+      vec3 sU = texture2D(u_srcTex, uv + vec2(0.0, -ps.y)).rgb;
+      vec3 dU = texture2D(u_dstTex, dst + vec2(0.0, -ps.y)).rgb;
+
+      // Color SAD
+      vec3 colorErr = abs(sC - dC) * 1.6 + abs(sR - dR) + abs(sL - dL) + abs(sD - dD) + abs(sU - dU);
+      // Gradient / local-structure SAD (invariant to exposure/brightness shifts)
+      vec3 gradErr = abs((sR - sL) - (dR - dL)) + abs((sD - sU) - (dD - dU));
+      // Diagonal taps for better corner locking
+      vec3 sDR = texture2D(u_srcTex, uv + vec2( ps.x,  ps.y)).rgb;
+      vec3 dDR = texture2D(u_dstTex, dst + vec2( ps.x,  ps.y)).rgb;
+      vec3 sUL = texture2D(u_srcTex, uv + vec2(-ps.x, -ps.y)).rgb;
+      vec3 dUL = texture2D(u_dstTex, dst + vec2(-ps.x, -ps.y)).rgb;
+      vec3 sDL = texture2D(u_srcTex, uv + vec2(-ps.x,  ps.y)).rgb;
+      vec3 dDL = texture2D(u_dstTex, dst + vec2(-ps.x,  ps.y)).rgb;
+      vec3 sUR = texture2D(u_srcTex, uv + vec2( ps.x, -ps.y)).rgb;
+      vec3 dUR = texture2D(u_dstTex, dst + vec2( ps.x, -ps.y)).rgb;
+      colorErr += (abs(sDR - dDR) + abs(sUL - dUL) + abs(sDL - dDL) + abs(sUR - dUR)) * 0.7;
+
+      return dot(colorErr + gradErr * 1.15, vec3(0.30, 0.50, 0.20));
+    }
+
+    void main() {
+      vec2 initV = vec2(0.0);
+      if (u_hasPrevFlow > 0.5) {
+        vec2 pf = texture2D(u_prevFlowTex, v_uv).rg * 2.0 - 1.0;
+        initV = pf * u_maxFlow;
+      }
+
+      // Slight preference for initV / zero motion prevents static background drift
+      vec2 bestV = initV;
+      float bestCost = patchCost(v_uv, bestV, u_patchStep) * 0.96;
+
+      // Spatial propagation: test zero-motion + 4 neighbor seeds from previous pyramid level
+      // (recovers thin fingers/hair strands that were sub-pixel at coarser 1/16 level)
+      if (u_hasPrevFlow > 0.5) {
+        float zeroCost = patchCost(v_uv, vec2(0.0), u_patchStep) * 0.98;
+        if (zeroCost < bestCost) {
+          bestCost = zeroCost;
+          bestV = vec2(0.0);
+        }
+        for (int ni = 0; ni < 4; ni++) {
+          vec2 noff = (ni == 0) ? vec2(u_prevTexel.x, 0.0) :
+                      (ni == 1) ? vec2(-u_prevTexel.x, 0.0) :
+                      (ni == 2) ? vec2(0.0, u_prevTexel.y) : vec2(0.0, -u_prevTexel.y);
+          vec2 nSeed = (texture2D(u_prevFlowTex, clamp(v_uv + noff, vec2(0.0), vec2(1.0))).rg * 2.0 - 1.0) * u_maxFlow;
+          float nc = patchCost(v_uv, nSeed, u_patchStep);
+          if (nc < bestCost) {
+            bestCost = nc;
+            bestV = nSeed;
+          }
+        }
+      }
+
+      // 5x5 search around best seed at current pyramid scale
+      vec2 searchCenter = bestV;
+      for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+          if (x == 0 && y == 0) continue;
+          vec2 cand = clamp(searchCenter + vec2(float(x), float(y)) * u_searchStep, -u_maxFlow, u_maxFlow);
+          float c = patchCost(v_uv, cand, u_patchStep);
+          if (c < bestCost) {
+            bestCost = c;
+            bestV = cand;
+          }
+        }
+      }
+
+      // Sub-step 3x3 refinement
+      vec2 subCenter = bestV;
+      vec2 subStep = u_searchStep * 0.45;
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+          if (x == 0 && y == 0) continue;
+          vec2 cand = clamp(subCenter + vec2(float(x), float(y)) * subStep, -u_maxFlow, u_maxFlow);
+          float c = patchCost(v_uv, cand, u_patchStep);
+          if (c < bestCost) {
+            bestCost = c;
+            bestV = cand;
+          }
+        }
+      }
+
+      float avgErr = bestCost / 10.5;
+      float conf = 1.0 - smoothstep(0.12, 0.45, avgErr);
+      vec2 encV = clamp(bestV / max(u_maxFlow, vec2(1e-5)), -1.0, 1.0) * 0.5 + 0.5;
+      gl_FragColor = vec4(encV, conf, 1.0);
+    }
+  `;
+
+  // Pass 2: Edge-aware 5x5 joint bilateral flow smoothing (keeps sharp foreground silhouettes, kills noise)
+  const OPTICAL_FLOW_SMOOTH_FS = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+    #else
+      precision mediump float;
+    #endif
+    varying vec2 v_uv;
+    uniform sampler2D u_flowTex;
+    uniform sampler2D u_guideTex;
+    uniform vec2 u_flowTexel;
+
+    void main() {
+      vec3 guideC = texture2D(u_guideTex, v_uv).rgb;
+      vec3 centerS = texture2D(u_flowTex, v_uv).rgb;
+      vec2 centerF = centerS.rg * 2.0 - 1.0;
+
+      vec2 accFlow = vec2(0.0);
+      float accConf = 0.0;
+      float accW = 0.0;
+
+      for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+          vec2 nuv = clamp(v_uv + vec2(float(x), float(y)) * u_flowTexel, vec2(0.0), vec2(1.0));
+          vec3 ns = texture2D(u_flowTex, nuv).rgb;
+          vec2 nf = ns.rg * 2.0 - 1.0;
+          float nc = ns.b;
+
+          vec3 nGuide = texture2D(u_guideTex, nuv).rgb;
+          float colorDist = length(nGuide - guideC);
+          float spatialW = exp(-float(x * x + y * y) * 0.16);
+          float edgeW = exp(-colorDist * 6.0);
+          float confW = 0.05 + nc * nc;
+          float w = spatialW * edgeW * confW;
+
+          accFlow += nf * w;
+          accConf += nc * w;
+          accW += w;
+        }
+      }
+
+      vec2 finalFlow = (accW > 1e-5) ? (accFlow / accW) : centerF;
+      float finalConf = (accW > 1e-5) ? (accConf / accW) : centerS.b;
+      gl_FragColor = vec4(clamp(finalFlow, -1.0, 1.0) * 0.5 + 0.5, clamp(finalConf, 0.0, 1.0), 1.0);
+    }
+  `;
+
+  // Pass 3: Full-res Edge-Aware Upsampled Bidirectional Warp with 3-Candidate Velocity Selection
+  // Eliminates foreground/background edge halos by testing Fwd (f01), Bwd (-f10), and Static (0) at time alpha
+  const OPTICAL_FLOW_WARP_FS = `
     #ifdef GL_FRAGMENT_PRECISION_HIGH
       precision highp float;
     #else
@@ -355,97 +522,104 @@
     varying vec2 v_uv;
     uniform sampler2D u_tex0;
     uniform sampler2D u_tex1;
+    uniform sampler2D u_flowFwd;
+    uniform sampler2D u_flowBwd;
     uniform float u_alpha;
+    uniform vec2 u_maxFlow;
     uniform vec2 u_texelSize;
-    uniform float u_searchScale;
-
-    float patchCost(vec2 uv, vec2 v, float a, vec2 pStep) {
-      vec2 uv0 = uv - v * a;
-      vec2 uv1 = uv + v * (1.0 - a);
-      vec3 d0 = abs(texture2D(u_tex0, uv0).rgb - texture2D(u_tex1, uv1).rgb);
-      vec3 d1 = abs(texture2D(u_tex0, uv0 + vec2(pStep.x, 0.0)).rgb - texture2D(u_tex1, uv1 + vec2(pStep.x, 0.0)).rgb);
-      vec3 d2 = abs(texture2D(u_tex0, uv0 - vec2(pStep.x, 0.0)).rgb - texture2D(u_tex1, uv1 - vec2(pStep.x, 0.0)).rgb);
-      vec3 d3 = abs(texture2D(u_tex0, uv0 + vec2(0.0, pStep.y)).rgb - texture2D(u_tex1, uv1 + vec2(0.0, pStep.y)).rgb);
-      vec3 d4 = abs(texture2D(u_tex0, uv0 - vec2(0.0, pStep.y)).rgb - texture2D(u_tex1, uv1 - vec2(0.0, pStep.y)).rgb);
-      vec3 sumD = d0 * 1.4 + d1 + d2 + d3 + d4;
-      return dot(sumD, vec3(0.35, 0.45, 0.20));
-    }
 
     void main() {
       float a = clamp(u_alpha, 0.0, 1.0);
-      vec2 px = u_texelSize * u_searchScale;
-      vec2 pStepCoarse = px * 2.5;
-      vec2 pStepFine = px * 1.5;
-
-      // Baseline zero-motion cost (slight zero-motion preference prevents static background jitter)
-      vec2 bestV = vec2(0.0);
-      float zeroCost = patchCost(v_uv, bestV, a, pStepCoarse);
-      float bestCost = zeroCost * 0.96;
-
-      // Stage 1: Coarse 5x5 symmetric motion search
-      vec2 coarseStep = px * 4.5;
-      for (int y = -2; y <= 2; y++) {
-        for (int x = -2; x <= 2; x++) {
-          if (x == 0 && y == 0) continue;
-          vec2 cand = vec2(float(x), float(y)) * coarseStep;
-          float c = patchCost(v_uv, cand, a, pStepCoarse);
-          if (c < bestCost) {
-            bestCost = c;
-            bestV = cand;
-          }
-        }
-      }
-
-      // Stage 2: Fine 5x5 refinement around best coarse vector
-      vec2 fineCenter = bestV;
-      vec2 fineStep = px * 1.25;
-      bestCost = patchCost(v_uv, fineCenter, a, pStepFine);
-      for (int y = -2; y <= 2; y++) {
-        for (int x = -2; x <= 2; x++) {
-          if (x == 0 && y == 0) continue;
-          vec2 cand = fineCenter + vec2(float(x), float(y)) * fineStep;
-          float c = patchCost(v_uv, cand, a, pStepFine);
-          if (c < bestCost) {
-            bestCost = c;
-            bestV = cand;
-          }
-        }
-      }
-
-      // Stage 3: Sub-pixel 3x3 micro-refinement
-      vec2 subCenter = bestV;
-      vec2 subStep = px * 0.45;
-      for (int y = -1; y <= 1; y++) {
-        for (int x = -1; x <= 1; x++) {
-          if (x == 0 && y == 0) continue;
-          vec2 cand = subCenter + vec2(float(x), float(y)) * subStep;
-          float c = patchCost(v_uv, cand, a, pStepFine);
-          if (c < bestCost) {
-            bestCost = c;
-            bestV = cand;
-          }
-        }
-      }
-
-      // Bidirectional warp + photometric consistency confidence fallback for occlusions/cuts
-      vec2 uv0 = clamp(v_uv - bestV * a, vec2(0.0), vec2(1.0));
-      vec2 uv1 = clamp(v_uv + bestV * (1.0 - a), vec2(0.0), vec2(1.0));
-      vec4 w0 = texture2D(u_tex0, uv0);
-      vec4 w1 = texture2D(u_tex1, uv1);
-      vec4 warped = mix(w0, w1, a);
 
       vec4 orig0 = texture2D(u_tex0, v_uv);
       vec4 orig1 = texture2D(u_tex1, v_uv);
       vec4 linearBlend = mix(orig0, orig1, a);
 
-      float warpDiff = length(w0.rgb - w1.rgb);
-      float origDiff = length(orig0.rgb - orig1.rgb);
-      float confidence = 1.0 - smoothstep(0.18, 0.55, warpDiff);
-      // If warped match is worse than static blend (e.g. scene cut), fall back smoothly
-      if (warpDiff > origDiff + 0.08) {
-        confidence *= 0.25;
+      // Edge-aware 8-tap flow lookup (4 axial + 4 diagonal) for razor-sharp diagonal silhouettes
+      vec2 flowStep = u_texelSize * 4.0;
+      vec2 f01 = (texture2D(u_flowFwd, v_uv).rg * 2.0 - 1.0) * u_maxFlow;
+      vec2 f10 = (texture2D(u_flowBwd, v_uv).rg * 2.0 - 1.0) * u_maxFlow;
+
+      float bestGuide0 = 99.0;
+      float bestGuide1 = 99.0;
+      for (int i = 0; i < 8; i++) {
+        vec2 off = (i == 0) ? vec2( flowStep.x, 0.0) :
+                   (i == 1) ? vec2(-flowStep.x, 0.0) :
+                   (i == 2) ? vec2(0.0,  flowStep.y) :
+                   (i == 3) ? vec2(0.0, -flowStep.y) :
+                   (i == 4) ? vec2( flowStep.x,  flowStep.y) :
+                   (i == 5) ? vec2(-flowStep.x,  flowStep.y) :
+                   (i == 6) ? vec2( flowStep.x, -flowStep.y) :
+                              vec2(-flowStep.x, -flowStep.y);
+        vec2 nuv = clamp(v_uv + off, vec2(0.0), vec2(1.0));
+
+        vec2 nf01 = (texture2D(u_flowFwd, nuv).rg * 2.0 - 1.0) * u_maxFlow;
+        vec2 c0_test = clamp(v_uv - nf01 * a, vec2(0.0), vec2(1.0));
+        vec3 col0_test = texture2D(u_tex0, c0_test).rgb;
+        float g0 = length(col0_test - orig0.rgb) * 0.45 +
+                   length(col0_test - texture2D(u_tex1, clamp(v_uv + nf01 * (1.0 - a), vec2(0.0), vec2(1.0))).rgb);
+        if (g0 < bestGuide0) {
+          bestGuide0 = g0;
+          f01 = nf01;
+        }
+
+        vec2 nf10 = (texture2D(u_flowBwd, nuv).rg * 2.0 - 1.0) * u_maxFlow;
+        vec2 c1_test = clamp(v_uv - nf10 * (1.0 - a), vec2(0.0), vec2(1.0));
+        vec3 col1_test = texture2D(u_tex1, c1_test).rgb;
+        float g1 = length(col1_test - orig1.rgb) * 0.45 +
+                   length(col1_test - texture2D(u_tex0, clamp(v_uv + nf10 * a, vec2(0.0), vec2(1.0))).rgb);
+        if (g1 < bestGuide1) {
+          bestGuide1 = g1;
+          f10 = nf10;
+        }
       }
-      gl_FragColor = mix(linearBlend, warped, confidence);
+
+      // 3-Candidate Symmetric Velocity Selection at intermediate time a:
+      // Cand A: V = f01, Cand B: V = -f10, Cand C: V = 0 (static background)
+      vec2 a0uv = clamp(v_uv - f01 * a, vec2(0.0), vec2(1.0));
+      vec2 a1uv = clamp(v_uv + f01 * (1.0 - a), vec2(0.0), vec2(1.0));
+      vec4 a0 = texture2D(u_tex0, a0uv);
+      vec4 a1 = texture2D(u_tex1, a1uv);
+      float errA = length(a0.rgb - a1.rgb);
+
+      vec2 vB = -f10;
+      vec2 b0uv = clamp(v_uv - vB * a, vec2(0.0), vec2(1.0));
+      vec2 b1uv = clamp(v_uv + vB * (1.0 - a), vec2(0.0), vec2(1.0));
+      vec4 b0 = texture2D(u_tex0, b0uv);
+      vec4 b1 = texture2D(u_tex1, b1uv);
+      float errB = length(b0.rgb - b1.rgb);
+
+      // Slight bias (0.95) for static background when truly stationary
+      float errC = length(orig0.rgb - orig1.rgb) * 0.95;
+
+      // Pick the velocity candidate with lowest photometric error
+      vec4 bestWarped = linearBlend;
+      float bestErr = errC;
+      vec2 bestV = vec2(0.0);
+
+      if (errA < bestErr) {
+        bestErr = errA;
+        bestWarped = mix(a0, a1, a);
+        bestV = f01;
+      }
+      if (errB < bestErr) {
+        bestErr = errB;
+        bestWarped = mix(b0, b1, a);
+        bestV = vB;
+      }
+
+      // Forward-Backward consistency check on winning velocity for occlusion protection
+      vec2 bwdCheck = (texture2D(u_flowBwd, clamp(v_uv + bestV, vec2(0.0), vec2(1.0))).rg * 2.0 - 1.0) * u_maxFlow;
+      vec2 invTexel = 1.0 / max(u_texelSize, vec2(1e-5));
+      float fbErr = length((bestV + bwdCheck) * invTexel);
+      float tol = 8.0 + 0.22 * length(bestV * invTexel);
+      float fbTrust = 1.0 - smoothstep(tol, tol * 2.5, fbErr);
+
+      // Photometric trust: if bestWarped still disagrees strongly (>0.35), blend smoothly to avoid tearing
+      float photoTrust = 1.0 - smoothstep(0.24, 0.55, bestErr);
+      float trust = clamp(max(photoTrust, fbTrust * 0.65) * (1.0 - smoothstep(0.45, 0.78, bestErr)), 0.0, 1.0);
+
+      gl_FragColor = mix(linearBlend, bestWarped, trust);
     }
   `;
 
@@ -842,21 +1016,60 @@
             };
           }
 
-          const optFlowFs = this._compileShader(gl.FRAGMENT_SHADER, OPTICAL_FLOW_FS);
-          const optFlowProg = gl.createProgram();
-          gl.attachShader(optFlowProg, rgbVs);
-          gl.attachShader(optFlowProg, optFlowFs);
-          gl.linkProgram(optFlowProg);
-          if (gl.getProgramParameter(optFlowProg, gl.LINK_STATUS)) {
-            this.opticalFlowProgram = optFlowProg;
-            this.optFlowLocations = {
-              pos: gl.getAttribLocation(optFlowProg, 'a_pos'),
-              uv: gl.getAttribLocation(optFlowProg, 'a_uv'),
-              tex0: gl.getUniformLocation(optFlowProg, 'u_tex0'),
-              tex1: gl.getUniformLocation(optFlowProg, 'u_tex1'),
-              alpha: gl.getUniformLocation(optFlowProg, 'u_alpha'),
-              texelSize: gl.getUniformLocation(optFlowProg, 'u_texelSize'),
-              searchScale: gl.getUniformLocation(optFlowProg, 'u_searchScale')
+          const optPyrFs = this._compileShader(gl.FRAGMENT_SHADER, OPTICAL_FLOW_PYR_FS);
+          const optPyrProg = gl.createProgram();
+          gl.attachShader(optPyrProg, rgbVs);
+          gl.attachShader(optPyrProg, optPyrFs);
+          gl.linkProgram(optPyrProg);
+          if (gl.getProgramParameter(optPyrProg, gl.LINK_STATUS)) {
+            this.optFlowPyrProgram = optPyrProg;
+            this.optFlowPyrLoc = {
+              pos: gl.getAttribLocation(optPyrProg, 'a_pos'),
+              uv: gl.getAttribLocation(optPyrProg, 'a_uv'),
+              srcTex: gl.getUniformLocation(optPyrProg, 'u_srcTex'),
+              dstTex: gl.getUniformLocation(optPyrProg, 'u_dstTex'),
+              prevFlowTex: gl.getUniformLocation(optPyrProg, 'u_prevFlowTex'),
+              hasPrevFlow: gl.getUniformLocation(optPyrProg, 'u_hasPrevFlow'),
+              searchStep: gl.getUniformLocation(optPyrProg, 'u_searchStep'),
+              patchStep: gl.getUniformLocation(optPyrProg, 'u_patchStep'),
+              maxFlow: gl.getUniformLocation(optPyrProg, 'u_maxFlow'),
+              prevTexel: gl.getUniformLocation(optPyrProg, 'u_prevTexel')
+            };
+          }
+
+          const optSmoothFs = this._compileShader(gl.FRAGMENT_SHADER, OPTICAL_FLOW_SMOOTH_FS);
+          const optSmoothProg = gl.createProgram();
+          gl.attachShader(optSmoothProg, rgbVs);
+          gl.attachShader(optSmoothProg, optSmoothFs);
+          gl.linkProgram(optSmoothProg);
+          if (gl.getProgramParameter(optSmoothProg, gl.LINK_STATUS)) {
+            this.optFlowSmoothProgram = optSmoothProg;
+            this.optFlowSmoothLoc = {
+              pos: gl.getAttribLocation(optSmoothProg, 'a_pos'),
+              uv: gl.getAttribLocation(optSmoothProg, 'a_uv'),
+              flowTex: gl.getUniformLocation(optSmoothProg, 'u_flowTex'),
+              guideTex: gl.getUniformLocation(optSmoothProg, 'u_guideTex'),
+              flowTexel: gl.getUniformLocation(optSmoothProg, 'u_flowTexel')
+            };
+          }
+
+          const optWarpFs = this._compileShader(gl.FRAGMENT_SHADER, OPTICAL_FLOW_WARP_FS);
+          const optWarpProg = gl.createProgram();
+          gl.attachShader(optWarpProg, rgbVs);
+          gl.attachShader(optWarpProg, optWarpFs);
+          gl.linkProgram(optWarpProg);
+          if (gl.getProgramParameter(optWarpProg, gl.LINK_STATUS)) {
+            this.optFlowWarpProgram = optWarpProg;
+            this.optFlowWarpLoc = {
+              pos: gl.getAttribLocation(optWarpProg, 'a_pos'),
+              uv: gl.getAttribLocation(optWarpProg, 'a_uv'),
+              tex0: gl.getUniformLocation(optWarpProg, 'u_tex0'),
+              tex1: gl.getUniformLocation(optWarpProg, 'u_tex1'),
+              flowFwd: gl.getUniformLocation(optWarpProg, 'u_flowFwd'),
+              flowBwd: gl.getUniformLocation(optWarpProg, 'u_flowBwd'),
+              alpha: gl.getUniformLocation(optWarpProg, 'u_alpha'),
+              maxFlow: gl.getUniformLocation(optWarpProg, 'u_maxFlow'),
+              texelSize: gl.getUniformLocation(optWarpProg, 'u_texelSize')
             };
           }
         } catch (_) {}
@@ -1057,7 +1270,7 @@
         gl.vertexAttrib4f(loc.color, 1.0, 1.0, 1.0, 1.0);
         return false;
       }
-      const ps = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
+      const ps = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
       const isAdvance = Boolean(ps && ps.threeDEngine === 'advance');
       const mat = slot || this._getSlotMaterial(layer, null);
 
@@ -1125,7 +1338,7 @@
         if (loc.materialParams) gl.uniform4f(loc.materialParams, 0.0, 1.0, 0.5, 0.5);
         return;
       }
-      const ps = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
+      const ps = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
       const isAdvance = Boolean(ps && ps.threeDEngine === 'advance');
       const mat = this._getSlotMaterial(layer, slotOverride);
       const acceptsLights = mat.acceptsLights !== false;
@@ -1556,8 +1769,9 @@
           outCanvas.width = bw;
           outCanvas.height = bh;
         }
-        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d', { alpha: false }));
+        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d'));
         if (outCtx) {
+          outCtx.clearRect(0, 0, bw, bh);
           outCtx.drawImage(this.glCanvas, 0, 0, bw, bh);
           outCanvas._contentVersion = (outCanvas._contentVersion || 0) + 1;
           return outCanvas;
@@ -1566,24 +1780,150 @@
       return null;
     }
 
+    _ensureOpticalFlowFbos(gl, bw, bh) {
+      const w2 = Math.max(16, Math.round(bw / 16));
+      const h2 = Math.max(16, Math.round(bh / 16));
+      const w1 = Math.max(32, Math.round(bw / 8));
+      const h1 = Math.max(32, Math.round(bh / 8));
+      const w0 = Math.max(48, Math.round(bw / 4));
+      const h0 = Math.max(48, Math.round(bh / 4));
+
+      if (this._optFlowBW === bw && this._optFlowBH === bh && this._optFlowPyr && this._optFlowFwd && this._optFlowBwd) {
+        return true;
+      }
+      const makeTarget = (existing, tw, th) => {
+        const tex = (existing && existing.tex) || this._createConfiguredTexture(gl);
+        gl.bindTexture(gl.TEXTURE_2D, tex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, tw, th, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+        const fbo = (existing && existing.fbo) || gl.createFramebuffer();
+        gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+        gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        return { fbo, tex, w: tw, h: th };
+      };
+      this._optFlowPyr = [
+        makeTarget(this._optFlowPyr && this._optFlowPyr[0], w2, h2),
+        makeTarget(this._optFlowPyr && this._optFlowPyr[1], w1, h1),
+        makeTarget(this._optFlowPyr && this._optFlowPyr[2], w0, h0)
+      ];
+      this._optFlowTmp = [
+        makeTarget(this._optFlowTmp && this._optFlowTmp[0], w2, h2),
+        makeTarget(this._optFlowTmp && this._optFlowTmp[1], w1, h1),
+        makeTarget(this._optFlowTmp && this._optFlowTmp[2], w0, h0)
+      ];
+      this._optFlowFwd = makeTarget(this._optFlowFwd, w0, h0);
+      this._optFlowBwd = makeTarget(this._optFlowBwd, w0, h0);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      this._optFlowBW = bw;
+      this._optFlowBH = bh;
+      this._optFlowPairF0 = null;
+      this._optFlowPairF1 = null;
+      return true;
+    }
+
+    _computeDirectionalFlowPyramid(gl, srcTex, dstTex, outTarget, bw, bh, maxFlowX, maxFlowY) {
+      const pyr = this._optFlowPyr;
+      const tmp = this._optFlowTmp;
+      // Coarse (1/16) -> Medium (1/8) -> Fine (1/4) with overlapping patch coverage
+      const stepFracs = [0.35, 0.14, 0.05];
+      const patchMults = [8.0, 4.5, 2.5];
+      let prevTex = srcTex;
+
+      for (let lvl = 0; lvl < 3; lvl++) {
+        const rawT = pyr[lvl];
+        const smT = (lvl === 2) ? outTarget : tmp[lvl];
+
+        // 1. Estimate flow at this pyramid level
+        gl.bindFramebuffer(gl.FRAMEBUFFER, rawT.fbo);
+        gl.viewport(0, 0, rawT.w, rawT.h);
+        gl.useProgram(this.optFlowPyrProgram);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
+        gl.enableVertexAttribArray(this.optFlowPyrLoc.pos);
+        gl.vertexAttribPointer(this.optFlowPyrLoc.pos, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fboTexCoordBuffer);
+        gl.enableVertexAttribArray(this.optFlowPyrLoc.uv);
+        gl.vertexAttribPointer(this.optFlowPyrLoc.uv, 2, gl.FLOAT, false, 0, 0);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, srcTex);
+        gl.uniform1i(this.optFlowPyrLoc.srcTex, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, dstTex);
+        gl.uniform1i(this.optFlowPyrLoc.dstTex, 1);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, prevTex);
+        gl.uniform1i(this.optFlowPyrLoc.prevFlowTex, 2);
+
+        gl.uniform1f(this.optFlowPyrLoc.hasPrevFlow, lvl > 0 ? 1.0 : 0.0);
+        gl.uniform2f(this.optFlowPyrLoc.searchStep, maxFlowX * stepFracs[lvl], maxFlowY * stepFracs[lvl]);
+        gl.uniform2f(this.optFlowPyrLoc.patchStep, patchMults[lvl] / bw, patchMults[lvl] / bh);
+        gl.uniform2f(this.optFlowPyrLoc.maxFlow, maxFlowX, maxFlowY);
+        const prevW = lvl > 0 ? pyr[lvl - 1].w : rawT.w;
+        const prevH = lvl > 0 ? pyr[lvl - 1].h : rawT.h;
+        gl.uniform2f(this.optFlowPyrLoc.prevTexel, 1.0 / prevW, 1.0 / prevH);
+        gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+
+        // 2. Edge-aware joint bilateral flow smoothing at this level
+        gl.bindFramebuffer(gl.FRAMEBUFFER, smT.fbo);
+        gl.viewport(0, 0, smT.w, smT.h);
+        gl.useProgram(this.optFlowSmoothProgram);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
+        gl.enableVertexAttribArray(this.optFlowSmoothLoc.pos);
+        gl.vertexAttribPointer(this.optFlowSmoothLoc.pos, 2, gl.FLOAT, false, 0, 0);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fboTexCoordBuffer);
+        gl.enableVertexAttribArray(this.optFlowSmoothLoc.uv);
+        gl.vertexAttribPointer(this.optFlowSmoothLoc.uv, 2, gl.FLOAT, false, 0, 0);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, rawT.tex);
+        gl.uniform1i(this.optFlowSmoothLoc.flowTex, 0);
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, srcTex);
+        gl.uniform1i(this.optFlowSmoothLoc.guideTex, 1);
+        gl.uniform2f(this.optFlowSmoothLoc.flowTexel, 1.0 / smT.w, 1.0 / smT.h);
+        gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+
+        // Second smoothing pass at final 1/4 res eliminates any residual salt-and-pepper flow spikes
+        if (lvl === 2) {
+          gl.bindFramebuffer(gl.FRAMEBUFFER, rawT.fbo);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, smT.tex);
+          gl.uniform1i(this.optFlowSmoothLoc.flowTex, 0);
+          gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+
+          gl.bindFramebuffer(gl.FRAMEBUFFER, smT.fbo);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, rawT.tex);
+          gl.uniform1i(this.optFlowSmoothLoc.flowTex, 0);
+          gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+        }
+
+        prevTex = smT.tex;
+      }
+    }
+
     /**
-     * Motion-compensated Optical Flow frame interpolation on the GPU using reusable textures.
+     * Multi-Scale Bidirectional Optical Flow with Forward-Backward Consistency Occlusion Masking.
+     * Caches the computed (Fwd + Bwd) flow maps per (frame0, frame1) pair so slow-motion reuses flow instantaneously!
      */
     interpolateFramesOpticalFlowToCanvas(frame0, frame1, alpha, w, h, targetCanvas = null) {
-      if (!this.isReady || !this.opticalFlowProgram || !this.gl || !frame0 || !frame1) {
+      if (!this.isReady || !this.optFlowPyrProgram || !this.optFlowSmoothProgram || !this.optFlowWarpProgram || !this.gl || !frame0 || !frame1) {
         return this.blendFramesToCanvas(frame0, frame1, alpha, w, h, targetCanvas);
       }
       const gl = this.gl;
       const bw = Math.max(1, Math.round(w || 960));
       const bh = Math.max(1, Math.round(h || 540));
+      const clampedAlpha = Math.max(0, Math.min(1, alpha));
+      // Balanced motion radius: +/- 44px at 720p, +/- 66px at 1080p (higher 8-bit flow precision)
+      const searchScale = Math.max(1.0, Math.max(bw, bh) / 720.0);
+      const maxFlowPx = 44.0 * searchScale;
+      const maxFlowX = maxFlowPx / bw;
+      const maxFlowY = maxFlowPx / bh;
 
       try {
         if (this.glCanvas.width !== bw || this.glCanvas.height !== bh) {
           this.glCanvas.width = bw;
           this.glCanvas.height = bh;
         }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, bw, bh);
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
 
@@ -1599,8 +1939,6 @@
           this._uploadToTexture(gl, this._blendTex1, frame1, d1.w, d1.h);
         }
 
-        gl.useProgram(this.opticalFlowProgram);
-
         if (!this._fsQuadBuffer) {
           this._fsQuadBuffer = gl.createBuffer();
           gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
@@ -1611,10 +1949,6 @@
             -1.0,  1.0
           ]), gl.STATIC_DRAW);
         }
-        gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
-        gl.enableVertexAttribArray(this.optFlowLocations.pos);
-        gl.vertexAttribPointer(this.optFlowLocations.pos, 2, gl.FLOAT, false, 0, 0);
-
         if (!this._fxTexCoordBuffer) {
           this._fxTexCoordBuffer = gl.createBuffer();
           gl.bindBuffer(gl.ARRAY_BUFFER, this._fxTexCoordBuffer);
@@ -1625,22 +1959,53 @@
             0.0, 0.0
           ]), gl.STATIC_DRAW);
         }
+        if (!this._fboTexCoordBuffer) {
+          this._fboTexCoordBuffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, this._fboTexCoordBuffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+            0.0, 0.0,
+            1.0, 0.0,
+            1.0, 1.0,
+            0.0, 1.0
+          ]), gl.STATIC_DRAW);
+        }
+
+        this._ensureOpticalFlowFbos(gl, bw, bh);
+
+        // Compute Fwd (0->1) and Bwd (1->0) pyramids ONLY when the (frame0, frame1) pair changes
+        if (this._optFlowPairF0 !== frame0 || this._optFlowPairF1 !== frame1) {
+          this._computeDirectionalFlowPyramid(gl, this._blendTex0, this._blendTex1, this._optFlowFwd, bw, bh, maxFlowX, maxFlowY);
+          this._computeDirectionalFlowPyramid(gl, this._blendTex1, this._blendTex0, this._optFlowBwd, bw, bh, maxFlowX, maxFlowY);
+          this._optFlowPairF0 = frame0;
+          this._optFlowPairF1 = frame1;
+        }
+
+        // ── Final Pass: Full-res Occlusion-Aware Bidirectional Warp to glCanvas ──
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.viewport(0, 0, bw, bh);
+        gl.useProgram(this.optFlowWarpProgram);
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
+        gl.enableVertexAttribArray(this.optFlowWarpLoc.pos);
+        gl.vertexAttribPointer(this.optFlowWarpLoc.pos, 2, gl.FLOAT, false, 0, 0);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._fxTexCoordBuffer);
-        gl.enableVertexAttribArray(this.optFlowLocations.uv);
-        gl.vertexAttribPointer(this.optFlowLocations.uv, 2, gl.FLOAT, false, 0, 0);
+        gl.enableVertexAttribArray(this.optFlowWarpLoc.uv);
+        gl.vertexAttribPointer(this.optFlowWarpLoc.uv, 2, gl.FLOAT, false, 0, 0);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.bindTexture(gl.TEXTURE_2D, this._blendTex0);
-        gl.uniform1i(this.optFlowLocations.tex0, 0);
-
+        gl.uniform1i(this.optFlowWarpLoc.tex0, 0);
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, this._blendTex1);
-        gl.uniform1i(this.optFlowLocations.tex1, 1);
-
-        gl.uniform1f(this.optFlowLocations.alpha, Math.max(0, Math.min(1, alpha)));
-        gl.uniform2f(this.optFlowLocations.texelSize, 1.0 / bw, 1.0 / bh);
-        gl.uniform1f(this.optFlowLocations.searchScale, Math.max(1.0, Math.max(bw, bh) / 720.0));
-
+        gl.uniform1i(this.optFlowWarpLoc.tex1, 1);
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, this._optFlowFwd.tex);
+        gl.uniform1i(this.optFlowWarpLoc.flowFwd, 2);
+        gl.activeTexture(gl.TEXTURE3);
+        gl.bindTexture(gl.TEXTURE_2D, this._optFlowBwd.tex);
+        gl.uniform1i(this.optFlowWarpLoc.flowBwd, 3);
+        gl.uniform1f(this.optFlowWarpLoc.alpha, clampedAlpha);
+        gl.uniform2f(this.optFlowWarpLoc.maxFlow, maxFlowX, maxFlowY);
+        gl.uniform2f(this.optFlowWarpLoc.texelSize, 1.0 / bw, 1.0 / bh);
         gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
 
         gl.activeTexture(gl.TEXTURE0);
@@ -1652,8 +2017,9 @@
           outCanvas.width = bw;
           outCanvas.height = bh;
         }
-        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d', { alpha: false }));
+        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d'));
         if (outCtx) {
+          outCtx.clearRect(0, 0, bw, bh);
           outCtx.drawImage(this.glCanvas, 0, 0, bw, bh);
           outCanvas._contentVersion = (outCanvas._contentVersion || 0) + 1;
           return outCanvas;
@@ -4420,7 +4786,7 @@
         || null;
 
       const is3DMesh = !!(boxFx || extrudeFx || pyramidFx || sphereFx || coneFx || cylinderFx || torusFx || modelFx);
-      const psMb = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
+      const psMb = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
       const aoModeMb = (psMb && psMb.threeDEngine === 'advance' && (psMb.ambientOcclusion === 'low' || psMb.ambientOcclusion === 'medium' || psMb.ambientOcclusion === 'high'))
         ? psMb.ambientOcclusion
         : 'disabled';
@@ -4737,7 +5103,7 @@
       this._activeVw = vw;
       this._activeVh = vh;
 
-      const psSceneMb = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
+      const psSceneMb = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
       const aoModeSceneMb = (psSceneMb && psSceneMb.threeDEngine === 'advance' && (psSceneMb.ambientOcclusion === 'low' || psSceneMb.ambientOcclusion === 'medium' || psSceneMb.ambientOcclusion === 'high'))
         ? psSceneMb.ambientOcclusion
         : 'disabled';
@@ -5495,7 +5861,7 @@
       this._activeVh = vh;
 
       // Single buffer clear for all layers in 3D batch
-      const ps = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
+      const ps = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
       const aoMode = (ps && ps.threeDEngine === 'advance' && (ps.ambientOcclusion === 'low' || ps.ambientOcclusion === 'medium' || ps.ambientOcclusion === 'high'))
         ? ps.ambientOcclusion
         : 'disabled';
