@@ -456,8 +456,10 @@
     if (categoriesSet.has('speed') || categoriesSet.has('speedVolume')) {
       payload.data.speed = {
         speed: (layer.speed !== undefined) ? layer.speed : 1.0,
+        speedMode: layer.speedMode || 'speed',
+        timeRemap: layer.timeRemap !== undefined ? layer.timeRemap : undefined,
         speedInterpolation: layer.speedInterpolation || 'none',
-        keyframes: extractKeyframesForProps(layer, ['speed'])
+        keyframes: extractKeyframesForProps(layer, ['speed', 'timeRemap'])
       };
     }
 
@@ -743,6 +745,8 @@
       const d = payload.data.speed || payload.data.speedVolume;
       if (d) {
         if (d.speed !== undefined) targetLayer.speed = d.speed;
+        if (d.speedMode !== undefined) targetLayer.speedMode = d.speedMode;
+        if (d.timeRemap !== undefined) targetLayer.timeRemap = d.timeRemap;
         if (d.speedInterpolation !== undefined) targetLayer.speedInterpolation = d.speedInterpolation;
         if (d.keyframes) applyShiftedKeyframes(targetLayer, d.keyframes, sourceStartSec, sourceDur, targetStartSec, targetDur);
       }

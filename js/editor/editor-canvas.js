@@ -964,7 +964,7 @@
       for (let i = 0; i < layers.length; i++) {
         const c = layers[i];
         if (!c) continue;
-        h = _fnv1aHashStr(h, `${c.id || ''}|${c.type || ''}|${c.hidden ? 1 : 0}|${c.startSec ?? c.startPx ?? 0}|${c.durationSec ?? c.widthPx ?? 0}|${c.sourceOffsetSec || 0}|${c.speed ?? 1}|${c.speedMode || ''}|${c.posX ?? 0}|${c.posY ?? 0}|${c.posZ ?? 0}|${c.scaleW ?? 0}|${c.scaleH ?? 0}|${c.scaleZ ?? 0}|${c.rotX ?? 0}|${c.rotY ?? 0}|${c.rotZ ?? 0}|${c.rotation ?? 0}|${c.opacity ?? 1}|${c.blendMode || ''}|${c.fillColor || ''}|${c.mediaId || ''}|${c.dataUrl || ''}|${c.text || ''}|${c.shapeType || ''}`);
+        h = _fnv1aHashStr(h, `${c.id || ''}|${c.type || ''}|${c.hidden ? 1 : 0}|${c.startSec ?? c.startPx ?? 0}|${c.durationSec ?? c.widthPx ?? 0}|${c.sourceOffsetSec || 0}|${c.speed ?? 1}|${c.speedMode || ''}|${c.speedInterpolation || ''}|${c.posX ?? 0}|${c.posY ?? 0}|${c.posZ ?? 0}|${c.scaleW ?? 0}|${c.scaleH ?? 0}|${c.scaleZ ?? 0}|${c.rotX ?? 0}|${c.rotY ?? 0}|${c.rotZ ?? 0}|${c.rotation ?? 0}|${c.opacity ?? 1}|${c.blendMode || ''}|${c.fillColor || ''}|${c.mediaId || ''}|${c.dataUrl || ''}|${c.text || ''}|${c.shapeType || ''}`);
         if (Array.isArray(c.effects) && c.effects.length > 0) {
           for (let ei = 0; ei < c.effects.length; ei++) {
             const ef = c.effects[ei];

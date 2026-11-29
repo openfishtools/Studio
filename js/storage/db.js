@@ -2181,6 +2181,7 @@ window.FishDatabase = (function () {
       delete l._cachedEndSec;
       delete l._lastRenderedFrame;
       delete l._interpCache;
+      delete l._interpCanvas;
       delete l._precompCacheProgress;
       delete l._precompCacheComplete;
       delete l._extractProgress;
@@ -2863,6 +2864,7 @@ window.FishDatabase = (function () {
       delete l._cachedEndSec;
       delete l._lastRenderedFrame;
       delete l._interpCache;
+      delete l._interpCanvas;
       delete l._precompCacheProgress;
       delete l._precompCacheComplete;
       delete l._extractProgress;

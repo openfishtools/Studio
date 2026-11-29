@@ -198,14 +198,49 @@
             vsm.ensureLoaded(sourceKey, mediaSrc);
           }
           if (vsm.hasStream(sourceKey)) {
+            const interpMode = layer.speedInterpolation || 'none';
+            const wantsInterp = (interpMode === 'blend' || interpMode === 'optical_flow');
             const vsmRes = vsm.getFrameSync(sourceKey, timeInClip, {
               isExport: isExporting,
               noDecode: isIdleCache,
-              speed: layer.speed !== undefined ? layer.speed : 1.0
+              speed: layer.speed !== undefined ? layer.speed : 1.0,
+              interpolate: wantsInterp
             });
             if (vsmRes.frame && vsmRes.exact) {
-              el = vsmRes.frame;
-              layer._lastRenderedFrame = vsmRes.frame;
+              let resolvedFrame = vsmRes.frame;
+              if (wantsInterp && vsmRes.hasPair && vsmRes.frame0 && vsmRes.frame1 && typeof window !== 'undefined' && window.fishtoolEngine && window.fishtoolEngine.isReady) {
+                const alphaKey = Math.round(vsmRes.alpha * 1000);
+                const cache = layer._interpCache;
+                if (cache && cache.mode === interpMode && cache.f0 === vsmRes.frame0 && cache.f1 === vsmRes.frame1 && cache.alphaKey === alphaKey && cache.canvas) {
+                  resolvedFrame = cache.canvas;
+                } else {
+                  const fw = vsmRes.frame0.displayWidth || vsmRes.frame0.width || layer.mediaWidth || 960;
+                  const fh = vsmRes.frame0.displayHeight || vsmRes.frame0.height || layer.mediaHeight || 540;
+                  if (!layer._interpCanvas && typeof document !== 'undefined') {
+                    layer._interpCanvas = document.createElement('canvas');
+                  }
+                  const interpOut = (interpMode === 'optical_flow' && typeof window.fishtoolEngine.interpolateFramesOpticalFlowToCanvas === 'function')
+                    ? window.fishtoolEngine.interpolateFramesOpticalFlowToCanvas(vsmRes.frame0, vsmRes.frame1, vsmRes.alpha, fw, fh, layer._interpCanvas)
+                    : (typeof window.fishtoolEngine.blendFramesToCanvas === 'function'
+                      ? window.fishtoolEngine.blendFramesToCanvas(vsmRes.frame0, vsmRes.frame1, vsmRes.alpha, fw, fh, layer._interpCanvas)
+                      : null);
+                  if (interpOut) {
+                    layer._interpCanvas = interpOut;
+                    if (!layer._interpCache) {
+                      layer._interpCache = { mode: interpMode, f0: vsmRes.frame0, f1: vsmRes.frame1, alphaKey, canvas: interpOut };
+                    } else {
+                      layer._interpCache.mode = interpMode;
+                      layer._interpCache.f0 = vsmRes.frame0;
+                      layer._interpCache.f1 = vsmRes.frame1;
+                      layer._interpCache.alphaKey = alphaKey;
+                      layer._interpCache.canvas = interpOut;
+                    }
+                    resolvedFrame = interpOut;
+                  }
+                }
+              }
+              el = resolvedFrame;
+              layer._lastRenderedFrame = resolvedFrame;
               layer._renderedExactVideoFrame = true;
               hasUnreadyMedia = false;
             } else if (vsmRes.frame && !isIdleCache) {

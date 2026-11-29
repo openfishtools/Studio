@@ -1447,6 +1447,8 @@
                 audioEffects: Array.isArray(l.audioEffects) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.audioEffects) : (Array.isArray(l.audioEffects) ? [] : {})) : undefined,
                 // Speed & Video Interpolation settings
                 speed: l.speed !== undefined ? l.speed : 1.0,
+                speedMode: l.speedMode || undefined,
+                timeRemap: l.timeRemap !== undefined ? l.timeRemap : undefined,
                 speedInterpolation: l.speedInterpolation || 'none',
                 preservePitch: l.preservePitch !== undefined ? l.preservePitch : true,
                 // Light & 3D Material properties

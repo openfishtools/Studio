@@ -62,6 +62,10 @@
       // Pre-allocated scratch result object for zero-GC getFrameSync calls
       this._syncResult = {
         frame: null,
+        frame0: null,
+        frame1: null,
+        alpha: 0,
+        hasPair: false,
         exact: false,
         isProxy: false,
         status: 'unloaded'
@@ -147,6 +151,20 @@
           // Immediately warm up the initial playback window so frame 0 is ready in ~20ms
           const startSec = Math.max(0, streamInfo.lastRequestedSec || 0);
           this._dispatchStreamAhead(streamInfo, startSec, false, 'seek');
+        }
+      } else if (type === 'decoder_fatal') {
+        console.warn(`[VideoStreamManager] WebCodecs decoder unsupported for mediaId=${mediaId}: ${data.error}. Falling back to native <video>.`);
+        const streamInfo = this.streams.get(mediaId);
+        if (streamInfo) {
+          streamInfo.ready = false;
+          streamInfo.failed = true;
+          streamInfo.error = data.error;
+          streamInfo.streaming = false;
+          if (streamInfo.resolveInit) {
+            streamInfo.resolveInit(null);
+            streamInfo.resolveInit = null;
+            streamInfo.rejectInit = null;
+          }
         }
       } else if (type === 'init_error') {
         console.warn(`[VideoStreamManager] Init failed for mediaId=${mediaId}: ${data.error}`);
@@ -538,6 +556,10 @@
     getFrameSync(mediaId, timeSec, opts = {}) {
       const out = this._syncResult;
       out.frame = null;
+      out.frame0 = null;
+      out.frame1 = null;
+      out.alpha = 0;
+      out.hasPair = false;
       out.exact = false;
       out.isProxy = false;
       out.status = 'unloaded';
@@ -618,6 +640,35 @@
         out.exact = true;
         out.isProxy = !!closest.isProxy;
         out.status = 'hit';
+
+        // Bracketing frame pair for Frame Blend / Optical Flow (destination FPS = project FPS)
+        if (opts.interpolate && sorted.length >= 2) {
+          let idx0 = closestIdx;
+          let idx1 = closestIdx;
+          if (closest.pts <= clampedSec && closestIdx + 1 < sorted.length) {
+            idx1 = closestIdx + 1;
+          } else if (closest.pts > clampedSec && closestIdx - 1 >= 0) {
+            idx0 = closestIdx - 1;
+          }
+          if (idx0 !== idx1) {
+            const f0 = sorted[idx0];
+            const f1 = sorted[idx1];
+            const dt = f1.pts - f0.pts;
+            const maxPairGap = Math.max(0.12, frameDur * 2.5);
+            if (f0 && f1 && dt > 0.0005 && dt <= maxPairGap && (!isExport || (!f0.isProxy && !f1.isProxy))) {
+              const rawAlpha = (clampedSec - f0.pts) / dt;
+              if (rawAlpha > 0.015 && rawAlpha < 0.985) {
+                const nowTs = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+                f0.lastUsed = nowTs;
+                f1.lastUsed = nowTs;
+                out.frame0 = f0.bitmap;
+                out.frame1 = f1.bitmap;
+                out.alpha = rawAlpha;
+                out.hasPair = true;
+              }
+            }
+          }
+        }
         return out;
       }
 

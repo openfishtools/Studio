@@ -344,6 +344,111 @@
     }
   `;
 
+  // Hardware-Accelerated Bidirectional Optical Flow Frame Interpolation Shader
+  // Coarse-to-fine symmetric motion search + photometric consistency blending (zero-dependency, WebGL1-safe)
+  const OPTICAL_FLOW_FS = `
+    #ifdef GL_FRAGMENT_PRECISION_HIGH
+      precision highp float;
+    #else
+      precision mediump float;
+    #endif
+    varying vec2 v_uv;
+    uniform sampler2D u_tex0;
+    uniform sampler2D u_tex1;
+    uniform float u_alpha;
+    uniform vec2 u_texelSize;
+    uniform float u_searchScale;
+
+    float patchCost(vec2 uv, vec2 v, float a, vec2 pStep) {
+      vec2 uv0 = uv - v * a;
+      vec2 uv1 = uv + v * (1.0 - a);
+      vec3 d0 = abs(texture2D(u_tex0, uv0).rgb - texture2D(u_tex1, uv1).rgb);
+      vec3 d1 = abs(texture2D(u_tex0, uv0 + vec2(pStep.x, 0.0)).rgb - texture2D(u_tex1, uv1 + vec2(pStep.x, 0.0)).rgb);
+      vec3 d2 = abs(texture2D(u_tex0, uv0 - vec2(pStep.x, 0.0)).rgb - texture2D(u_tex1, uv1 - vec2(pStep.x, 0.0)).rgb);
+      vec3 d3 = abs(texture2D(u_tex0, uv0 + vec2(0.0, pStep.y)).rgb - texture2D(u_tex1, uv1 + vec2(0.0, pStep.y)).rgb);
+      vec3 d4 = abs(texture2D(u_tex0, uv0 - vec2(0.0, pStep.y)).rgb - texture2D(u_tex1, uv1 - vec2(0.0, pStep.y)).rgb);
+      vec3 sumD = d0 * 1.4 + d1 + d2 + d3 + d4;
+      return dot(sumD, vec3(0.35, 0.45, 0.20));
+    }
+
+    void main() {
+      float a = clamp(u_alpha, 0.0, 1.0);
+      vec2 px = u_texelSize * u_searchScale;
+      vec2 pStepCoarse = px * 2.5;
+      vec2 pStepFine = px * 1.5;
+
+      // Baseline zero-motion cost (slight zero-motion preference prevents static background jitter)
+      vec2 bestV = vec2(0.0);
+      float zeroCost = patchCost(v_uv, bestV, a, pStepCoarse);
+      float bestCost = zeroCost * 0.96;
+
+      // Stage 1: Coarse 5x5 symmetric motion search
+      vec2 coarseStep = px * 4.5;
+      for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+          if (x == 0 && y == 0) continue;
+          vec2 cand = vec2(float(x), float(y)) * coarseStep;
+          float c = patchCost(v_uv, cand, a, pStepCoarse);
+          if (c < bestCost) {
+            bestCost = c;
+            bestV = cand;
+          }
+        }
+      }
+
+      // Stage 2: Fine 5x5 refinement around best coarse vector
+      vec2 fineCenter = bestV;
+      vec2 fineStep = px * 1.25;
+      bestCost = patchCost(v_uv, fineCenter, a, pStepFine);
+      for (int y = -2; y <= 2; y++) {
+        for (int x = -2; x <= 2; x++) {
+          if (x == 0 && y == 0) continue;
+          vec2 cand = fineCenter + vec2(float(x), float(y)) * fineStep;
+          float c = patchCost(v_uv, cand, a, pStepFine);
+          if (c < bestCost) {
+            bestCost = c;
+            bestV = cand;
+          }
+        }
+      }
+
+      // Stage 3: Sub-pixel 3x3 micro-refinement
+      vec2 subCenter = bestV;
+      vec2 subStep = px * 0.45;
+      for (int y = -1; y <= 1; y++) {
+        for (int x = -1; x <= 1; x++) {
+          if (x == 0 && y == 0) continue;
+          vec2 cand = subCenter + vec2(float(x), float(y)) * subStep;
+          float c = patchCost(v_uv, cand, a, pStepFine);
+          if (c < bestCost) {
+            bestCost = c;
+            bestV = cand;
+          }
+        }
+      }
+
+      // Bidirectional warp + photometric consistency confidence fallback for occlusions/cuts
+      vec2 uv0 = clamp(v_uv - bestV * a, vec2(0.0), vec2(1.0));
+      vec2 uv1 = clamp(v_uv + bestV * (1.0 - a), vec2(0.0), vec2(1.0));
+      vec4 w0 = texture2D(u_tex0, uv0);
+      vec4 w1 = texture2D(u_tex1, uv1);
+      vec4 warped = mix(w0, w1, a);
+
+      vec4 orig0 = texture2D(u_tex0, v_uv);
+      vec4 orig1 = texture2D(u_tex1, v_uv);
+      vec4 linearBlend = mix(orig0, orig1, a);
+
+      float warpDiff = length(w0.rgb - w1.rgb);
+      float origDiff = length(orig0.rgb - orig1.rgb);
+      float confidence = 1.0 - smoothstep(0.18, 0.55, warpDiff);
+      // If warped match is worse than static blend (e.g. scene cut), fall back smoothly
+      if (warpDiff > origDiff + 0.08) {
+        confidence *= 0.25;
+      }
+      gl_FragColor = mix(linearBlend, warped, confidence);
+    }
+  `;
+
   // WebGL2 Half-Resolution Depth SSAO Shaders (Zero-extension, Zero-halo normal diff)
   const AO_QUAD_VS = `#version 300 es
     precision highp float;
@@ -734,6 +839,24 @@
               tex0: gl.getUniformLocation(blendProg, 'u_tex0'),
               tex1: gl.getUniformLocation(blendProg, 'u_tex1'),
               alpha: gl.getUniformLocation(blendProg, 'u_alpha')
+            };
+          }
+
+          const optFlowFs = this._compileShader(gl.FRAGMENT_SHADER, OPTICAL_FLOW_FS);
+          const optFlowProg = gl.createProgram();
+          gl.attachShader(optFlowProg, rgbVs);
+          gl.attachShader(optFlowProg, optFlowFs);
+          gl.linkProgram(optFlowProg);
+          if (gl.getProgramParameter(optFlowProg, gl.LINK_STATUS)) {
+            this.opticalFlowProgram = optFlowProg;
+            this.optFlowLocations = {
+              pos: gl.getAttribLocation(optFlowProg, 'a_pos'),
+              uv: gl.getAttribLocation(optFlowProg, 'a_uv'),
+              tex0: gl.getUniformLocation(optFlowProg, 'u_tex0'),
+              tex1: gl.getUniformLocation(optFlowProg, 'u_tex1'),
+              alpha: gl.getUniformLocation(optFlowProg, 'u_alpha'),
+              texelSize: gl.getUniformLocation(optFlowProg, 'u_texelSize'),
+              searchScale: gl.getUniformLocation(optFlowProg, 'u_searchScale')
             };
           }
         } catch (_) {}
@@ -1420,6 +1543,101 @@
         gl.uniform1i(this.blendLocations.tex1, 1);
 
         gl.uniform1f(this.blendLocations.alpha, Math.max(0, Math.min(1, alpha)));
+
+        gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.enable(gl.BLEND);
+        gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+
+        const outCanvas = targetCanvas || document.createElement('canvas');
+        if (outCanvas.width !== bw || outCanvas.height !== bh) {
+          outCanvas.width = bw;
+          outCanvas.height = bh;
+        }
+        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d', { alpha: false }));
+        if (outCtx) {
+          outCtx.drawImage(this.glCanvas, 0, 0, bw, bh);
+          outCanvas._contentVersion = (outCanvas._contentVersion || 0) + 1;
+          return outCanvas;
+        }
+      } catch (_) {}
+      return null;
+    }
+
+    /**
+     * Motion-compensated Optical Flow frame interpolation on the GPU using reusable textures.
+     */
+    interpolateFramesOpticalFlowToCanvas(frame0, frame1, alpha, w, h, targetCanvas = null) {
+      if (!this.isReady || !this.opticalFlowProgram || !this.gl || !frame0 || !frame1) {
+        return this.blendFramesToCanvas(frame0, frame1, alpha, w, h, targetCanvas);
+      }
+      const gl = this.gl;
+      const bw = Math.max(1, Math.round(w || 960));
+      const bh = Math.max(1, Math.round(h || 540));
+
+      try {
+        if (this.glCanvas.width !== bw || this.glCanvas.height !== bh) {
+          this.glCanvas.width = bw;
+          this.glCanvas.height = bh;
+        }
+        gl.viewport(0, 0, bw, bh);
+        gl.disable(gl.DEPTH_TEST);
+        gl.disable(gl.BLEND);
+
+        if (!this._blendTex0) this._blendTex0 = this._createConfiguredTexture(gl);
+        if (!this._blendTex1) this._blendTex1 = this._createConfiguredTexture(gl);
+
+        const d0 = this._getElementDimensions(frame0);
+        const d1 = this._getElementDimensions(frame1);
+        if (this._blendTex0._lastUploadedEl !== frame0) {
+          this._uploadToTexture(gl, this._blendTex0, frame0, d0.w, d0.h);
+        }
+        if (this._blendTex1._lastUploadedEl !== frame1) {
+          this._uploadToTexture(gl, this._blendTex1, frame1, d1.w, d1.h);
+        }
+
+        gl.useProgram(this.opticalFlowProgram);
+
+        if (!this._fsQuadBuffer) {
+          this._fsQuadBuffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+            -1.0, -1.0,
+             1.0, -1.0,
+             1.0,  1.0,
+            -1.0,  1.0
+          ]), gl.STATIC_DRAW);
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
+        gl.enableVertexAttribArray(this.optFlowLocations.pos);
+        gl.vertexAttribPointer(this.optFlowLocations.pos, 2, gl.FLOAT, false, 0, 0);
+
+        if (!this._fxTexCoordBuffer) {
+          this._fxTexCoordBuffer = gl.createBuffer();
+          gl.bindBuffer(gl.ARRAY_BUFFER, this._fxTexCoordBuffer);
+          gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([
+            0.0, 1.0,
+            1.0, 1.0,
+            1.0, 0.0,
+            0.0, 0.0
+          ]), gl.STATIC_DRAW);
+        }
+        gl.bindBuffer(gl.ARRAY_BUFFER, this._fxTexCoordBuffer);
+        gl.enableVertexAttribArray(this.optFlowLocations.uv);
+        gl.vertexAttribPointer(this.optFlowLocations.uv, 2, gl.FLOAT, false, 0, 0);
+
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, this._blendTex0);
+        gl.uniform1i(this.optFlowLocations.tex0, 0);
+
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, this._blendTex1);
+        gl.uniform1i(this.optFlowLocations.tex1, 1);
+
+        gl.uniform1f(this.optFlowLocations.alpha, Math.max(0, Math.min(1, alpha)));
+        gl.uniform2f(this.optFlowLocations.texelSize, 1.0 / bw, 1.0 / bh);
+        gl.uniform1f(this.optFlowLocations.searchScale, Math.max(1.0, Math.max(bw, bh) / 720.0));
 
         gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
 

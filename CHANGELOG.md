@@ -5,6 +5,19 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.4] - 2026-11-29
+
+### Added
+- **GPU Bidirectional Optical Flow & Destination Project FPS Frame Interpolation (`js/core/fishtool-engine.js`, `js/media/video-stream-manager.js`, `js/media/videocomp-enggine.js`, `js/media/fish-export-engine.js`)**:
+  - Wired `layer.speedInterpolation` (`blend` and `optical_flow`) into `VideoStreamManager.getFrameSync()` (pre-allocated bracketing pair `frame0`/`frame1`/`alpha`) and `VideoCompEngine.resolveLayerVideoElement()`.
+  - Added WebGL `OPTICAL_FLOW_FS` coarse-to-fine symmetric motion search + sub-pixel bidirectional warp shader (`interpolateFramesOpticalFlowToCanvas()`) with photometric consistency confidence fallback for occlusions and scene cuts.
+  - Lower-FPS source clips (e.g., 30fps) now smoothly interpolate to the project/export destination FPS (e.g., 60fps) across normal 1× playback, slow-motion, Time Remap, RAM preview cache, and MP4 export.
+
+### Fixed
+- **Time Remap Persistence on Save, Reload, Share Preset & Copy/Paste (`js/editor/editor-state.js`, `js/extensions/attributes-clipboard.js`, `js/editor/editor-canvas.js`, `js/storage/db.js`)**:
+  - Included `speedMode` and `timeRemap` in `serializeLayer()` so Time Remap layers no longer revert to `speed` mode after saving, reloading, or sharing `.ofts` presets.
+  - Included `speedMode`, `timeRemap`, and `timeRemap` keyframes in attribute copy/paste, added `speedInterpolation` to the precomp/cache content hash, and cleaned up `_interpCanvas` during project serialization.
+
 ## [0.8.3] - 2026-11-29
 
 ### Fixed

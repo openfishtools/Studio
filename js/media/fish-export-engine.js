@@ -324,9 +324,21 @@
           var key = vsm.getSourceKey(vl);
           if (key && vsm.hasStream(key) && !vsm.isFailed(key)) {
             handledByVsm = true;
-            var syncRes = vsm.getFrameSync(key, clip, { isExport: true });
+            var wantsInterp = (vl.speedInterpolation === 'blend' || vl.speedInterpolation === 'optical_flow');
+            var syncRes = vsm.getFrameSync(key, clip, { isExport: true, interpolate: wantsInterp });
             if (!syncRes.exact) {
               fetches.push(vsm.getFrameAsync(key, clip, { isExport: true }));
+            } else if (wantsInterp && !syncRes.hasPair) {
+              // Ensure bracketing next frame is also decoded for Optical Flow / Frame Blend
+              var streamInfo = vsm.streams && vsm.streams.get(key);
+              var srcFrameDur = 1 / Math.max(15, (streamInfo && streamInfo.fps) || 30);
+              var nextClip = clip + srcFrameDur;
+              if (!streamInfo || !streamInfo.duration || nextClip < streamInfo.duration - 0.002) {
+                var nextSync = vsm.getFrameSync(key, nextClip, { isExport: true });
+                if (!nextSync.exact) {
+                  fetches.push(vsm.getFrameAsync(key, nextClip, { isExport: true }));
+                }
+              }
             }
           }
         }
