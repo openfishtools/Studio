@@ -383,6 +383,7 @@ class VideoStream {
     this.decoder = null;
     this.config = null;
     this._destroyed = false;
+    this._unsupported = false;
 
     // Persistent continuous streaming state (never drops frames between batches!)
     this._cursorIdx = -1;
@@ -407,26 +408,73 @@ class VideoStream {
 
     // Serialized command chain
     this._jobChain = Promise.resolve();
+  }
 
-    if (this.track && this.track.samples.length > 0) {
-      this._initDecoder();
+  async verifyAndInit() {
+    if (typeof VideoDecoder === 'undefined' || !this.track || !this.track.samples || this.track.samples.length === 0) {
+      this._unsupported = true;
+      return false;
     }
+
+    const baseDesc = this.track.description ? { description: this.track.description } : {};
+    const candidates = [
+      Object.assign({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, optimizeForLatency: true }, baseDesc),
+      Object.assign({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height }, baseDesc),
+      Object.assign({ codec: this.track.codec }, baseDesc),
+      Object.assign({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, hardwareAcceleration: 'prefer-software' }, baseDesc)
+    ];
+
+    let chosen = null;
+    if (typeof VideoDecoder.isConfigSupported === 'function') {
+      for (let i = 0; i < candidates.length; i++) {
+        try {
+          const res = await VideoDecoder.isConfigSupported(candidates[i]);
+          if (res && res.supported) {
+            chosen = candidates[i];
+            break;
+          }
+        } catch (_) {}
+      }
+      if (!chosen) {
+        this._unsupported = true;
+        return false;
+      }
+    } else {
+      chosen = candidates[0];
+    }
+
+    this.config = chosen;
+    this._initDecoder();
+    return !!this.decoder && this.decoder.state === 'configured' && !this._unsupported;
+  }
+
+  _handleFatalUnsupported(err) {
+    if (this._unsupported) return;
+    this._unsupported = true;
+    this._cursorIdx = -1;
+    this._seekCursorIdx = -1;
+    try { if (this.decoder && this.decoder.state !== 'closed') this.decoder.close(); } catch (_) {}
+    try { if (this._seekDecoder && this._seekDecoder.state !== 'closed') this._seekDecoder.close(); } catch (_) {}
+    this.decoder = null;
+    this._seekDecoder = null;
+    self.postMessage({ type: 'decoder_fatal', mediaId: this.mediaId, error: String(err) });
   }
 
   _initDecoder() {
-    if (typeof VideoDecoder === 'undefined' || !this.track) {
+    if (this._unsupported || typeof VideoDecoder === 'undefined' || !this.track) {
       return;
     }
 
-    this.config = {
-      codec: this.track.codec,
-      codedWidth: this.track.width,
-      codedHeight: this.track.height,
-      optimizeForLatency: true
-    };
-
-    if (this.track.description) {
-      this.config.description = this.track.description;
+    if (!this.config) {
+      this.config = {
+        codec: this.track.codec,
+        codedWidth: this.track.width,
+        codedHeight: this.track.height,
+        optimizeForLatency: true
+      };
+      if (this.track.description) {
+        this.config.description = this.track.description;
+      }
     }
 
     this.decoder = new VideoDecoder({
@@ -434,24 +482,34 @@ class VideoStream {
       error: (err) => {
         console.warn(`[WebCodecs] Decoder error on media ${this.mediaId}:`, err);
         this._cursorIdx = -1;
+        if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+          this._handleFatalUnsupported(err);
+        }
       }
     });
 
     try {
       this.decoder.configure(this.config);
     } catch (err) {
+      if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+        this._handleFatalUnsupported(err);
+        return;
+      }
       delete this.config.description;
-      try { this.decoder.configure(this.config); } catch (_) {}
+      try { this.decoder.configure(this.config); } catch (e2) {
+        this._handleFatalUnsupported(e2);
+      }
     }
     this._cursorIdx = -1;
   }
 
   _resetDecoder() {
+    if (this._unsupported) return false;
     this._streamGen++;
     this._clearOutQueue();
     if (!this.decoder || this.decoder.state === 'closed') {
       this._initDecoder();
-      return !!this.decoder;
+      return !!this.decoder && !this._unsupported;
     }
     try {
       if (this.decoder.state === 'configured') {
@@ -464,7 +522,7 @@ class VideoStream {
       this._initDecoder();
     }
     this._cursorIdx = -1;
-    return !!this.decoder && this.decoder.state === 'configured';
+    return !!this.decoder && this.decoder.state === 'configured' && !this._unsupported;
   }
 
   _clearOutQueue() {
@@ -700,30 +758,39 @@ class VideoStream {
   }
 
   _initSeekDecoder() {
-    if (typeof VideoDecoder === 'undefined' || !this.track) return false;
+    if (this._unsupported || typeof VideoDecoder === 'undefined' || !this.track) return false;
 
-    const cfg = {
-      codec: this.track.codec,
-      codedWidth: this.track.width,
-      codedHeight: this.track.height,
-      optimizeForLatency: true
-    };
-    if (this.track.description) cfg.description = this.track.description;
+    const cfg = this.config ? Object.assign({}, this.config) : Object.assign(
+      { codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, optimizeForLatency: true },
+      this.track.description ? { description: this.track.description } : {}
+    );
     this._seekConfig = cfg;
 
     this._seekDecoder = new VideoDecoder({
       output: (videoFrame) => this._onSeekFrame(videoFrame),
-      error: () => { this._seekCursorIdx = -1; }
+      error: (err) => {
+        this._seekCursorIdx = -1;
+        if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+          this._handleFatalUnsupported(err);
+        }
+      }
     });
 
     try {
       this._seekDecoder.configure(cfg);
-    } catch (_) {
+    } catch (err) {
+      if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+        this._handleFatalUnsupported(err);
+        return false;
+      }
       delete cfg.description;
-      try { this._seekDecoder.configure(cfg); } catch (__) {}
+      try { this._seekDecoder.configure(cfg); } catch (e2) {
+        this._handleFatalUnsupported(e2);
+        return false;
+      }
     }
     this._seekCursorIdx = -1;
-    return this._seekDecoder.state === 'configured';
+    return this._seekDecoder.state === 'configured' && !this._unsupported;
   }
 
   _clearSeekStash() {
@@ -734,6 +801,7 @@ class VideoStream {
   }
 
   _resetSeekDecoder() {
+    if (this._unsupported) return false;
     this._seekGen++;
     this._clearSeekStash();
     if (!this._seekDecoder || this._seekDecoder.state === 'closed') {
@@ -748,7 +816,7 @@ class VideoStream {
       return this._initSeekDecoder();
     }
     this._seekCursorIdx = -1;
-    return this._seekDecoder.state === 'configured';
+    return this._seekDecoder.state === 'configured' && !this._unsupported;
   }
 
   _onSeekFrame(videoFrame) {
@@ -942,6 +1010,18 @@ self.onmessage = async (e) => {
       }
       const stream = new VideoStream(mediaId, data.buffer);
       if (stream.track && stream.track.samples && stream.track.samples.length > 0) {
+        const supported = await stream.verifyAndInit();
+        if (!supported) {
+          const unsupportedCodec = stream.track.codec || 'unknown';
+          stream.destroy();
+          self.postMessage({
+            type: 'init_error',
+            id: id,
+            mediaId: mediaId,
+            error: `Codec not supported by WebCodecs VideoDecoder (${unsupportedCodec})`
+          });
+          return;
+        }
         streams.set(mediaId, stream);
         const gopSummary = stream.track.gops.map(g => ({
           index: g.index,

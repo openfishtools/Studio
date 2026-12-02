@@ -256,10 +256,21 @@
   let _blurScratchCtx = null;
 
   function initBlurGL() {
+    if (_blurGL && _blurGL.isContextLost && _blurGL.isContextLost()) {
+      _blurGL = null; _blurGLProg = null; _blurGLW = 0; _blurGLH = 0;
+    }
     if (_blurGL && _blurGLProg) return true;
     if (_blurGLFailed || typeof document === 'undefined') return false;
     try {
-      if (!_blurGLCanvas) _blurGLCanvas = document.createElement('canvas');
+      if (!_blurGLCanvas) {
+        _blurGLCanvas = document.createElement('canvas');
+        _blurGLCanvas.addEventListener('webglcontextlost', function(e) {
+          if (e && e.preventDefault) e.preventDefault();
+          _blurGL = null; _blurGLProg = null; _blurGLPosBuf = null; _blurGLUvBuf = null;
+          _blurGLTex0 = null; _blurGLTex1 = null; _blurGLFBO0 = null; _blurGLFBO1 = null;
+          _blurGLW = 0; _blurGLH = 0;
+        }, false);
+      }
       const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true };
       const gl = _blurGLCanvas.getContext('webgl2', opts) ||
                  _blurGLCanvas.getContext('webgl', opts) ||
@@ -938,7 +949,11 @@
       '}'
     ].join('\n'),
     _CHAIN_UNPREMUL_FS: [
+      '#ifdef GL_FRAGMENT_PRECISION_HIGH',
       'precision highp float;',
+      '#else',
+      'precision mediump float;',
+      '#endif',
       'varying vec2 v_uv;',
       'uniform sampler2D u_image;',
       'void main(void) {',
@@ -950,6 +965,9 @@
     _chainGet() {
       const w = (typeof window !== 'undefined') ? window : {};
       if (w.OFT_FX_CHAIN_OFF === true || typeof document === 'undefined') return null;
+      if (this._chain && this._chain.gl && this._chain.gl.isContextLost && this._chain.gl.isContextLost()) {
+        this._chain = null;
+      }
       if (this._chain) return this._chain.ok ? this._chain : null;
       const ch = this._chain = { ok: false };
       try {
@@ -959,6 +977,16 @@
         if (!gl) return null;
         ch.canvas = canvas;
         ch.gl = gl;
+        let maxDim = 4096;
+        try {
+          const mts = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+          const mvd = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+          if (mts > 0) maxDim = Math.min(maxDim, mts);
+          if (mvd && mvd[0] > 0 && mvd[1] > 0) maxDim = Math.min(maxDim, mvd[0], mvd[1]);
+        } catch (_) {}
+        const isMobileGpu = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || ''));
+        if (isMobileGpu) maxDim = Math.min(maxDim, 2048);
+        ch.maxDim = maxDim;
         ch.progs = new Map();
         ch.badFx = new Set();
         const mkBuf = (arr) => { const b = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, b); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW); return b; };
@@ -982,7 +1010,10 @@
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
         gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true); // premultiplied alpha matches premultipliedAlpha:true canvas & prevents white/solarized alpha blow-up
         ch.unpremul = this._chainProgram(ch, '__unpremul', this._CHAIN_UNPREMUL_FS);
-        canvas.addEventListener('webglcontextlost', () => { this._chain = null; }, false);
+        canvas.addEventListener('webglcontextlost', (e) => {
+          if (e && e.preventDefault) e.preventDefault();
+          this._chain = null;
+        }, false);
         ch.ok = !!ch.unpremul;
         return ch.ok ? ch : null;
       } catch (e) {
@@ -1037,6 +1068,10 @@
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
         gl.bindFramebuffer(gl.FRAMEBUFFER, f.fb);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, f.tex, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+          f.w = 0; f.h = 0;
+          throw new Error('chain FBO incomplete');
+        }
         f.w = w; f.h = h;
       }
     },
@@ -1094,18 +1129,23 @@
         ch.srcKey = sk;
       }
 
-      const PW = Math.max(1, Math.round(pipeW * s));
-      const PH = Math.max(1, Math.round(pipeH * s));
+      const maxSide = Math.max(pipeW, pipeH);
+      const effS = (ch.maxDim && maxSide * s > ch.maxDim) ? (ch.maxDim / maxSide) : s;
+      const PW = Math.max(1, Math.round(pipeW * effS));
+      const PH = Math.max(1, Math.round(pipeH * effS));
       const A = ch.fbo[0], B = ch.fbo[1];
       let inputTex = ch.srcTex;
       let out = null;
 
       for (let k = 0; k < steps.length; k++) {
         const st = steps[k];
-        const p = this._chainProgram(ch, st.fx.type, st.def.gpu.fs);
+        const progId = (typeof st.def.gpu.progKey === 'function') ? st.def.gpu.progKey(st.fx) : st.fx.type;
+        const fsSrc = (typeof st.def.gpu.fs === 'function') ? st.def.gpu.fs(st.fx) : st.def.gpu.fs;
+        const p = this._chainProgram(ch, progId, fsSrc);
         if (!p) { ch.badFx.add(st.fx.type); throw new Error('chain program failed: ' + st.fx.type); }
-        const fw = st.size.w * s, fh = st.size.h * s;
+        const fw = st.size.w * effS, fh = st.size.h * effS;
         const rw = Math.max(1, Math.round(fw)), rh = Math.max(1, Math.round(fh));
+        const info = { w: fw, h: fh, rw, rh, sec, unitScale: (st.unitScale || 1) * effS };
         const isLastStep = (k === steps.length - 1);
 
         if (!isLastStep) {
@@ -1116,9 +1156,9 @@
           gl.viewport(0, 0, PW, PH);
           gl.clearColor(0, 0, 0, 0);
           gl.clear(gl.COLOR_BUFFER_BIT);
-          gl.viewport(Math.round(st.rect.x * s), Math.round(st.rect.y * s), rw, rh);
+          gl.viewport(Math.round(st.rect.x * effS), Math.round(st.rect.y * effS), rw, rh);
           gl.useProgram(p.prog);
-          st.def.gpu.setup(gl, p.U, st.fx, layer, { w: fw, h: fh, rw, rh, sec });
+          st.def.gpu.setup(gl, p.U, st.fx, layer, info);
           this._chainDraw(ch, p, inputTex, -1.0);
           inputTex = targetFbo.tex;
         } else {
@@ -1129,7 +1169,7 @@
           gl.clear(gl.COLOR_BUFFER_BIT);
           gl.viewport(0, 0, rw, rh);
           gl.useProgram(p.prog);
-          st.def.gpu.setup(gl, p.U, st.fx, layer, { w: fw, h: fh, rw, rh, sec });
+          st.def.gpu.setup(gl, p.U, st.fx, layer, info);
           this._chainDraw(ch, p, inputTex, 1.0);
           out = { canvas: ch.canvas, oy, rw, rh };
         }
@@ -1232,10 +1272,10 @@
       if (renderEffects.length === 1) {
         const fx = renderEffects[0];
         const def = FishEffectsRegistry.get(fx.type);
-        // Draft: run GPU-capable effect through the chain at half resolution
-        if (chainScale < 1 && this._chainCapable(fx)) {
+        // Run GPU-capable effect through the shared chain (avoids spawning per-effect WebGL contexts)
+        if (this._chainCapable(fx)) {
           try {
-            const r = this._chainRun(el, [{ fx, def, rect: { x: 0, y: 0, w: bw, h: bh }, size: { w: bw, h: bh } }], layer, effectiveSec, bw, bh, chainScale);
+            const r = this._chainRun(el, [{ fx, def, rect: { x: 0, y: 0, w: bw, h: bh }, size: { w: bw, h: bh }, unitScale: normBounds.unitScale }], layer, effectiveSec, bw, bh, chainScale);
             if (r) { ctx.drawImage(r.canvas, 0, r.oy, r.rw, r.rh, bx, by, bw, bh); return; }
           } catch (err) {
             console.warn('[FishEffects] GPU chain failed, using per-effect path:', err);
@@ -1284,7 +1324,7 @@
         if (this._chainCapable(renderEffects[i])) {
           let j = i;
           while (j + 1 <= lastIdx && this._chainCapable(renderEffects[j + 1])) j++;
-          if (j > i || chainScale < 1) {
+          if (j >= i) {
             const steps = [];
             for (let k = i; k <= j; k++) {
               const isFinal = (k === lastIdx);
@@ -1292,7 +1332,8 @@
                 fx: renderEffects[k],
                 def: FishEffectsRegistry.get(renderEffects[k].type),
                 rect: { x: offX, y: offY, w: bw, h: bh },
-                size: isFinal ? { w: finalBounds.w, h: finalBounds.h } : { w: bw, h: bh }
+                size: isFinal ? { w: finalBounds.w, h: finalBounds.h } : { w: bw, h: bh },
+                unitScale: normBounds.unitScale
               });
             }
             let r = null;

@@ -5,6 +5,14 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.7] - 2026-12-02
+
+### Fixed
+- **Cross-Device Black Screen (WebGL Context Exhaustion & Lost-Context Recovery) (`js/plugins/effects.js`, `effects/effects.wasm`, `js/core/fishtool-engine.js`)**:
+  - Routed single-pass GPU effects (`hue-shift`, `saturation-vibrant`, `grad-exposure`, `exposure-gamma`, `sharpen`, `camera-lens-blur`, `brightness-contrast`, `invert`, `mono`, `highlight-shadow`, plus `wave-warp` and `optic-compensation`) through the single shared `FishEffects._chain` WebGL context at all quality levels, reducing active WebGL contexts on heavy multi-effect presets from 9+ down to ≤ 3 (safely below the 8-context mobile Chrome/Safari limit).
+  - Added `isContextLost()`, `webglcontextlost` recovery, `FRAMEBUFFER_COMPLETE` validation, `MAX_TEXTURE_SIZE`/`MAX_VIEWPORT_DIMS` capping (2048px on mobile), and `#ifdef GL_FRAGMENT_PRECISION_HIGH` shader guards across `FishEffects._chain`, `initBlurGL()`, `unsharp-mask`, and single-pass effects.
+  - Fixed `FishToolEngine._resetGpuResourceRefs()`, per-frame `glCanvas` resize thrashing, FBO completeness fallback, and reused precomp buffer texture invalidation during Optical Flow / Frame Blend.
+
 ## [0.8.6] - 2026-11-29
 
 ### Added

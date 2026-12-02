@@ -860,7 +860,57 @@
       this._shadowTex = null;
       this._reflFbo = null;
       this._reflTex = null;
+      this._reflColorTex = null;
+      this._reflDepthTex = null;
+      this._reflW = 0;
+      this._reflH = 0;
+      this._shadowDepthTex = null;
+      this._shadowSize = 0;
+      this._whiteFallbackTex = null;
       this._modelGpuCache = new WeakMap();
+      // Lazily-created resources from the lost context must be dropped too, otherwise they are
+      // reused after webglcontextrestored and every draw silently fails (black output).
+      this.frameBlendProgram = null;
+      this.optFlowPyrProgram = null;
+      this.optFlowSmoothProgram = null;
+      this.optFlowWarpProgram = null;
+      this._blendTex0 = null;
+      this._blendTex1 = null;
+      this._fsQuadBuffer = null;
+      this._fxTexCoordBuffer = null;
+      this._fboTexCoordBuffer = null;
+      this._optFlowPyr = null;
+      this._optFlowTmp = null;
+      this._optFlowFwd = null;
+      this._optFlowBwd = null;
+      this._optFlowBW = 0;
+      this._optFlowBH = 0;
+      this._optFlowPairF0 = null;
+      this._optFlowPairF1 = null;
+      this._pyramidPosBuffer = null;
+      this._pyramidNormBuffer = null;
+      this._pyramidColBuffer = null;
+      this._pyramidUvBuffer = null;
+      this._pyramidIdxBuffer = null;
+      this._pyramidColKey = null;
+      this._spherePosBuffer = null;
+      this._sphereNormBuffer = null;
+      this._sphereUvBuffer = null;
+      this._sphereIdxBuffer = null;
+      this._sphereVao = null;
+      this._sphereColBuffer = null;
+      this._sphereColKey = null;
+      this._aoProg = null;
+      this._aoEmptyVao = null;
+      this._aoSceneFbo = null;
+      this._aoColorTex = null;
+      this._aoDepthTex = null;
+      this._aoRawFbo = null;
+      this._aoRawTex = null;
+      this._aoBlurFbo = null;
+      this._aoBlurTex = null;
+      this._aoFboW = 0;
+      this._aoFboH = 0;
       this.isReady = false;
     }
 
@@ -1690,33 +1740,99 @@
      * Hardware-Accelerated WebGL Frame Blender (5x faster than Canvas2D drawImage alpha blend)
      * Blends frame0 and frame1 with factor alpha on the GPU using reusable textures.
      */
+    /**
+     * Uploads an interpolation source frame into tex only when its content actually changed.
+     * Reused canvases (e.g. precomp interp buffers) keep the same identity across frames, so
+     * identity alone is not enough: also compare _contentVersion / _lastRenderKey.
+     * Returns true when the texture was (re)uploaded.
+     */
+    _uploadInterpFrame(gl, tex, el) {
+      const isCanvas = (el.tagName === 'CANVAS');
+      const ver = isCanvas ? el._contentVersion : undefined;
+      const key = isCanvas ? el._lastRenderKey : undefined;
+      // Canvases without version/key (e.g. per-frame BG-removal cutouts) are immutable: identity is enough.
+      if (tex._lastUploadedEl === el && tex._lastUploadedVer === ver && tex._lastUploadedKey === key) {
+        return false;
+      }
+      const d = this._getElementDimensions(el);
+      if (d.w <= 0 || d.h <= 0) throw new Error('interp frame has no dimensions');
+      this._uploadToTexture(gl, tex, el, d.w, d.h);
+      tex._lastUploadedVer = ver;
+      tex._lastUploadedKey = key;
+      return true;
+    }
+
+    /**
+     * Picks the GL render size for frame interpolation and prepares the default framebuffer.
+     * Renders into the bottom-left sub-rect of glCanvas when it fits, instead of resizing glCanvas
+     * every call (renderLayer resizes it back to comp size each layer, so per-frame resize thrash
+     * reallocated the MSAA+depth+preserved drawing buffer and caused GPU OOM / context loss).
+     * Oversized sources are downscaled to stay within device viewport/texture limits.
+     */
+    _prepareInterpTarget(gl, bw, bh) {
+      const out = this._interpTargetScratch || (this._interpTargetScratch = { rw: 0, rh: 0, srcY: 0 });
+      if (!this._interpMaxDim) {
+        let maxDim = 4096;
+        try {
+          const vp = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+          const mts = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+          if (vp && vp[0] > 0 && vp[1] > 0) maxDim = Math.min(maxDim, vp[0], vp[1]);
+          if (mts > 0) maxDim = Math.min(maxDim, mts);
+        } catch (_) {}
+        const isMobileGpu = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || ''));
+        if (isMobileGpu) maxDim = Math.min(maxDim, 2048);
+        this._interpMaxDim = maxDim;
+      }
+      const k = Math.min(1, this._interpMaxDim / Math.max(bw, bh));
+      const rw = Math.max(1, Math.floor(bw * k));
+      const rh = Math.max(1, Math.floor(bh * k));
+      const cw = this.glCanvas.width;
+      const ch = this.glCanvas.height;
+      const bufOk = (gl.drawingBufferWidth === cw && gl.drawingBufferHeight === ch);
+      if (!bufOk || rw > cw || rh > ch) {
+        this.glCanvas.width = rw;
+        this.glCanvas.height = rh;
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, rw, rh);
+      out.rw = rw;
+      out.rh = rh;
+      // GL origin is bottom-left; canvas rows are top-down.
+      out.srcY = this.glCanvas.height - rh;
+      return out;
+    }
+
+    _copyInterpToCanvas(target, bw, bh, targetCanvas) {
+      const outCanvas = targetCanvas || document.createElement('canvas');
+      if (outCanvas.width !== bw || outCanvas.height !== bh) {
+        outCanvas.width = bw;
+        outCanvas.height = bh;
+      }
+      const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d'));
+      if (!outCtx) return null;
+      outCtx.clearRect(0, 0, bw, bh);
+      outCtx.drawImage(this.glCanvas, 0, target.srcY, target.rw, target.rh, 0, 0, bw, bh);
+      outCanvas._contentVersion = (outCanvas._contentVersion || 0) + 1;
+      return outCanvas;
+    }
+
     blendFramesToCanvas(frame0, frame1, alpha, w, h, targetCanvas = null) {
       if (!this.isReady || !this.frameBlendProgram || !this.gl || !frame0 || !frame1) return null;
       const gl = this.gl;
+      if (this._contextLost || (typeof gl.isContextLost === 'function' && gl.isContextLost())) return null;
       const bw = Math.max(1, Math.round(w || 960));
       const bh = Math.max(1, Math.round(h || 540));
 
       try {
-        if (this.glCanvas.width !== bw || this.glCanvas.height !== bh) {
-          this.glCanvas.width = bw;
-          this.glCanvas.height = bh;
-        }
-        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, bw, bh);
+        const target = this._prepareInterpTarget(gl, bw, bh);
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
 
         if (!this._blendTex0) this._blendTex0 = this._createConfiguredTexture(gl);
         if (!this._blendTex1) this._blendTex1 = this._createConfiguredTexture(gl);
 
-        const d0 = this._getElementDimensions(frame0);
-        const d1 = this._getElementDimensions(frame1);
-        if (this._blendTex0._lastUploadedEl !== frame0) {
-          this._uploadToTexture(gl, this._blendTex0, frame0, d0.w, d0.h);
-        }
-        if (this._blendTex1._lastUploadedEl !== frame1) {
-          this._uploadToTexture(gl, this._blendTex1, frame1, d1.w, d1.h);
-        }
+        this._uploadInterpFrame(gl, this._blendTex0, frame0);
+        this._uploadInterpFrame(gl, this._blendTex1, frame1);
 
         gl.useProgram(this.frameBlendProgram);
 
@@ -1764,18 +1880,7 @@
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-        const outCanvas = targetCanvas || document.createElement('canvas');
-        if (outCanvas.width !== bw || outCanvas.height !== bh) {
-          outCanvas.width = bw;
-          outCanvas.height = bh;
-        }
-        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d'));
-        if (outCtx) {
-          outCtx.clearRect(0, 0, bw, bh);
-          outCtx.drawImage(this.glCanvas, 0, 0, bw, bh);
-          outCanvas._contentVersion = (outCanvas._contentVersion || 0) + 1;
-          return outCanvas;
-        }
+        return this._copyInterpToCanvas(target, bw, bh, targetCanvas);
       } catch (_) {}
       return null;
     }
@@ -1791,6 +1896,7 @@
       if (this._optFlowBW === bw && this._optFlowBH === bh && this._optFlowPyr && this._optFlowFwd && this._optFlowBwd) {
         return true;
       }
+      let allComplete = true;
       const makeTarget = (existing, tw, th) => {
         const tex = (existing && existing.tex) || this._createConfiguredTexture(gl);
         gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1798,6 +1904,7 @@
         const fbo = (existing && existing.fbo) || gl.createFramebuffer();
         gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
         gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) allComplete = false;
         return { fbo, tex, w: tw, h: th };
       };
       this._optFlowPyr = [
@@ -1813,10 +1920,16 @@
       this._optFlowFwd = makeTarget(this._optFlowFwd, w0, h0);
       this._optFlowBwd = makeTarget(this._optFlowBwd, w0, h0);
       gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      this._optFlowBW = bw;
-      this._optFlowBH = bh;
       this._optFlowPairF0 = null;
       this._optFlowPairF1 = null;
+      if (!allComplete) {
+        // Keep size unset so the next call retries; caller falls back to Frame Blend.
+        this._optFlowBW = 0;
+        this._optFlowBH = 0;
+        return false;
+      }
+      this._optFlowBW = bw;
+      this._optFlowBH = bh;
       return true;
     }
 
@@ -1910,34 +2023,28 @@
         return this.blendFramesToCanvas(frame0, frame1, alpha, w, h, targetCanvas);
       }
       const gl = this.gl;
+      if (this._contextLost || (typeof gl.isContextLost === 'function' && gl.isContextLost())) return null;
       const bw = Math.max(1, Math.round(w || 960));
       const bh = Math.max(1, Math.round(h || 540));
       const clampedAlpha = Math.max(0, Math.min(1, alpha));
-      // Balanced motion radius: +/- 44px at 720p, +/- 66px at 1080p (higher 8-bit flow precision)
-      const searchScale = Math.max(1.0, Math.max(bw, bh) / 720.0);
-      const maxFlowPx = 44.0 * searchScale;
-      const maxFlowX = maxFlowPx / bw;
-      const maxFlowY = maxFlowPx / bh;
 
       try {
-        if (this.glCanvas.width !== bw || this.glCanvas.height !== bh) {
-          this.glCanvas.width = bw;
-          this.glCanvas.height = bh;
-        }
+        const target = this._prepareInterpTarget(gl, bw, bh);
+        const rw = target.rw;
+        const rh = target.rh;
+        // Balanced motion radius: +/- 44px at 720p, +/- 66px at 1080p (higher 8-bit flow precision)
+        const searchScale = Math.max(1.0, Math.max(rw, rh) / 720.0);
+        const maxFlowPx = 44.0 * searchScale;
+        const maxFlowX = maxFlowPx / rw;
+        const maxFlowY = maxFlowPx / rh;
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.BLEND);
 
         if (!this._blendTex0) this._blendTex0 = this._createConfiguredTexture(gl);
         if (!this._blendTex1) this._blendTex1 = this._createConfiguredTexture(gl);
 
-        const d0 = this._getElementDimensions(frame0);
-        const d1 = this._getElementDimensions(frame1);
-        if (this._blendTex0._lastUploadedEl !== frame0) {
-          this._uploadToTexture(gl, this._blendTex0, frame0, d0.w, d0.h);
-        }
-        if (this._blendTex1._lastUploadedEl !== frame1) {
-          this._uploadToTexture(gl, this._blendTex1, frame1, d1.w, d1.h);
-        }
+        const up0 = this._uploadInterpFrame(gl, this._blendTex0, frame0);
+        const up1 = this._uploadInterpFrame(gl, this._blendTex1, frame1);
 
         if (!this._fsQuadBuffer) {
           this._fsQuadBuffer = gl.createBuffer();
@@ -1970,19 +2077,21 @@
           ]), gl.STATIC_DRAW);
         }
 
-        this._ensureOpticalFlowFbos(gl, bw, bh);
+        if (!this._ensureOpticalFlowFbos(gl, rw, rh)) {
+          return this.blendFramesToCanvas(frame0, frame1, alpha, w, h, targetCanvas);
+        }
 
-        // Compute Fwd (0->1) and Bwd (1->0) pyramids ONLY when the (frame0, frame1) pair changes
-        if (this._optFlowPairF0 !== frame0 || this._optFlowPairF1 !== frame1) {
-          this._computeDirectionalFlowPyramid(gl, this._blendTex0, this._blendTex1, this._optFlowFwd, bw, bh, maxFlowX, maxFlowY);
-          this._computeDirectionalFlowPyramid(gl, this._blendTex1, this._blendTex0, this._optFlowBwd, bw, bh, maxFlowX, maxFlowY);
+        // Compute Fwd (0->1) and Bwd (1->0) pyramids ONLY when the (frame0, frame1) pair or its content changes
+        if (up0 || up1 || this._optFlowPairF0 !== frame0 || this._optFlowPairF1 !== frame1) {
+          this._computeDirectionalFlowPyramid(gl, this._blendTex0, this._blendTex1, this._optFlowFwd, rw, rh, maxFlowX, maxFlowY);
+          this._computeDirectionalFlowPyramid(gl, this._blendTex1, this._blendTex0, this._optFlowBwd, rw, rh, maxFlowX, maxFlowY);
           this._optFlowPairF0 = frame0;
           this._optFlowPairF1 = frame1;
         }
 
         // ── Final Pass: Full-res Occlusion-Aware Bidirectional Warp to glCanvas ──
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-        gl.viewport(0, 0, bw, bh);
+        gl.viewport(0, 0, rw, rh);
         gl.useProgram(this.optFlowWarpProgram);
         gl.bindBuffer(gl.ARRAY_BUFFER, this._fsQuadBuffer);
         gl.enableVertexAttribArray(this.optFlowWarpLoc.pos);
@@ -2005,25 +2114,14 @@
         gl.uniform1i(this.optFlowWarpLoc.flowBwd, 3);
         gl.uniform1f(this.optFlowWarpLoc.alpha, clampedAlpha);
         gl.uniform2f(this.optFlowWarpLoc.maxFlow, maxFlowX, maxFlowY);
-        gl.uniform2f(this.optFlowWarpLoc.texelSize, 1.0 / bw, 1.0 / bh);
+        gl.uniform2f(this.optFlowWarpLoc.texelSize, 1.0 / rw, 1.0 / rh);
         gl.drawArrays(gl.TRIANGLE_FAN, 0, 4);
 
         gl.activeTexture(gl.TEXTURE0);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
-        const outCanvas = targetCanvas || document.createElement('canvas');
-        if (outCanvas.width !== bw || outCanvas.height !== bh) {
-          outCanvas.width = bw;
-          outCanvas.height = bh;
-        }
-        const outCtx = outCanvas._cachedBlendCtx || (outCanvas._cachedBlendCtx = outCanvas.getContext('2d'));
-        if (outCtx) {
-          outCtx.clearRect(0, 0, bw, bh);
-          outCtx.drawImage(this.glCanvas, 0, 0, bw, bh);
-          outCanvas._contentVersion = (outCanvas._contentVersion || 0) + 1;
-          return outCanvas;
-        }
+        return this._copyInterpToCanvas(target, bw, bh, targetCanvas);
       } catch (_) {}
       return null;
     }
