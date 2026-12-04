@@ -2196,10 +2196,15 @@
         }
       }
 
-      // Modular effects are compiled and loaded directly from effects/effects.wasm via effects/loader.js
+      // Modular effects are open source plain JS files loaded by effects/loader.js.
+      // Pre-warm GPU effects (shaders, textures, buffers) registered in FishEffectsRegistry.
       async function autoFetchAndLoadEffects() {
-        if (typeof window.prewarmWasmEffects === 'function') {
-          try { await window.prewarmWasmEffects(); } catch (_) {}
+        if (!window.FishEffectsRegistry || typeof window.FishEffectsRegistry.getAll !== 'function') return;
+        const all = window.FishEffectsRegistry.getAll();
+        for (let i = 0; i < all.length; i++) {
+          if (all[i] && typeof all[i].prewarm === 'function') {
+            try { all[i].prewarm(); } catch (_) {}
+          }
         }
       }
       window.autoFetchAndLoadEffects = autoFetchAndLoadEffects;

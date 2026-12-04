@@ -126,7 +126,7 @@
   <div class="thumb-gen-shell">
     <div class="thumb-gen-card">
       <h1 class="thumb-gen-title">Effect Thumbnail Generator</h1>
-      <p class="thumb-gen-sub">Renders live 128x128 PNG previews using the real Studio WASM effects engine.</p>
+      <p class="thumb-gen-sub">Renders live 128x128 PNG previews using the real Studio effects engine.</p>
 
       <div class="thumb-gen-row">
         <label for="sel-effect">Effect</label>
@@ -179,7 +179,7 @@
   </div>
 
   <script src="js/plugins/effects.js"></script>
-  <script src="effects/loader.js?v=wasm"></script>
+  <script src="effects/loader.js?v=0.8.8"></script>
   <script>
     (function () {
       'use strict';
@@ -354,10 +354,10 @@
 
       async function boot() {
         await loadOriginalCat();
-        if (typeof window.prewarmWasmEffects === 'function') {
-          try { await window.prewarmWasmEffects(); } catch (_) {}
-        }
-        // Poll briefly in case async WASM fetch is still unpacking
+        // Pre-warm GPU effects
+        const reg0 = window.FishEffectsRegistry;
+        if (reg0) reg0.getAll().forEach(d => { if (d && typeof d.prewarm === 'function') { try { d.prewarm(); } catch (_) {} } });
+        // Poll briefly in case effect scripts are still registering
         const reg = window.FishEffectsRegistry;
         for (let tries = 0; tries < 40 && reg && reg.getAll().length === 0; tries++) {
           await new Promise(r => setTimeout(r, 50));

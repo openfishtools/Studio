@@ -3565,18 +3565,18 @@
         redrawComposition('initProjectLoaded');
       }
 
-      // Pre-warm WASM effects engine during loading overlay so editing is instantaneous
+      // Pre-warm GPU effects during loading overlay so editing is instantaneous
       const loadingSubEl = document.getElementById('editor-loading-sub');
       if (loadingSubEl) {
-        loadingSubEl.textContent = 'Pre-warming WASM effects engine...';
+        loadingSubEl.textContent = 'Pre-warming effects engine...';
       }
-      if (typeof window.prewarmWasmEffects === 'function') {
+      if (typeof window.autoFetchAndLoadEffects === 'function') {
         try {
-          await window.prewarmWasmEffects();
+          await window.autoFetchAndLoadEffects();
         } catch (_) {}
       }
 
-      // Dismiss loading screen overlay cleanly as soon as initial project layout, canvas and WASM effects are ready
+      // Dismiss loading screen overlay cleanly as soon as initial project layout, canvas and effects are ready
       if (typeof window._dismissLoadingOverlay === 'function') {
         window._dismissLoadingOverlay();
       }

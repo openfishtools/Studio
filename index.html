@@ -53,7 +53,7 @@
         <h1 class="brand-title">FishTools</h1>
         <div class="brand-subtitle-row">
           <span class="brand-subtitle">Studio</span>
-          <span class="badge-pre-alpha" id="studio-version-badge">0.8.7</span>
+          <span class="badge-pre-alpha" id="studio-version-badge">0.8.8</span>
         </div>
 
         <!-- Desktop Folders Shelf in Photo 2 area -->
@@ -771,7 +771,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.8.7</span>
+          <span class="welcome-badge">v0.8.8</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -807,11 +807,47 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.8.8 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.8.8</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 4, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Effects Are Finally Open Source (`effects/*.js`, `effects/fluid_fish.js`, `effects/loader.js`, `scripts/sync-effects.js`)</span>
+                  <span class="changelog-item-desc">All 70 built-in effects are now released as plain, readable JavaScript files in `effects/` instead of being compiled and encrypted into `effects/effects.wasm`. Anyone can read, modify, fork, and contribute effects directly. `Fluid Fish` was ported from the Rust/WASM mesh solver to a pure JavaScript 28x28 mesh solver (Morph &amp; Genie) with pre-allocated buffers, with no behavior change.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Simplified Effects Pipeline (`effects/loader.js`, `scripts/sync-effects.js`, `js/plugins/effects.js`, `js/editor/editor-effects.js`, `js/editor/editor-state.js`, `editor.html`, `desktop.html`, `tools/effect-thumb-generator.html`)</span>
+                  <span class="changelog-item-desc">`effects/loader.js` is back to a lightweight auto-loader (live `/api/effects` scan, `effects/manifest.json`, embedded fallback list). `npm run sync:effects` no longer needs Rust/`cargo` or a separate `wasm` crate. Effects are pre-warmed through the registry on project load.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Docs (`README.md`, `CONTRIBUTING.md`)</span>
+                  <span class="changelog-item-desc">Updated to describe open source effects and removed the old fork/watermark policy.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">WASM Effects Bundle, Domain Guard &amp; Watermark (`effects/effects.wasm`, `effects/backup/`, `assets/watermark.svg`, `js/plugins/effects.js`)</span>
+                  <span class="changelog-item-desc">Removed the encrypted `effects.wasm` bundle, the domain verification, and the anti-tamper watermark. Forks and self-hosted deployments now get all effects without watermarks.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.8.7 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.8.7</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 2, 2026</span>
               </div>
               <div class="welcome-changelog-item">

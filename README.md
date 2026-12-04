@@ -6,7 +6,7 @@
 
   **Browser-based motion graphics and video editing application.**
 
-  [![Version: 0.5.133](https://img.shields.io/badge/version-0.5.133-9DFF00.svg)](version.json)
+  [![Version: 0.8.8](https://img.shields.io/badge/version-0.8.8-9DFF00.svg)](version.json)
   [![Category: Web App](https://img.shields.io/badge/category-Web_App-blue.svg)](#)
   [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%203.0-blue.svg)](LICENSE)
   [![Node.js](https://img.shields.io/badge/node-%3E%3D18.0.0-blue.svg)](https://nodejs.org/)
@@ -23,7 +23,7 @@
 
 > **Pembaruan lisensi:** mulai dari **v0.5.133**, FishTools Studio dilisensikan di bawah **[GNU AGPLv3](LICENSE)**, bukan lagi MIT. Perangkat lunak bebas & open source dengan perlindungan *network copyleft* (siapapun yang memodifikasi dan men-deploy di web wajib membuka seluruh kode sumbernya). Versi sebelum v0.5.133 tetap MIT. Lihat [Lisensi](#lisensi).
 >
-> **Kebijakan Fork & Deployment Web:** Jika Anda melakukan *fork* repositori ini dan men-deploy-nya sendiri di web, seluruh efek bawaan (`effects.wasm`) terikat pada domain resmi dan akan menampilkan watermark anti-tamper jika diakses di luar domain resmi. Anda harus membuat ulang (*remake*) efek secara manual jika ingin menggunakan efek kustom sendiri pada deployment mandiri. Jika ingin mengakses dan menggunakan efek-efek ini secara penuh dan resmi tanpa watermark, akseslah melalui domain resmi: **[studio.cutefish.my.id](https://studio.cutefish.my.id)**.
+> **Efek kini open source!** Mulai dari **v0.8.8**, seluruh efek bawaan (70 efek) dirilis sebagai berkas JavaScript biasa di `effects/*.js`, tidak lagi dikompilasi ke `effects.wasm`. Tidak ada lagi pengunci domain maupun watermark: silakan *fork*, deploy sendiri, pelajari, ubah, dan kontribusikan efek Anda. Lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Ringkasan
 OpenFishTools Studio adalah aplikasi grafis gerak (motion graphics) dan penyunting video non-linear berbasis web yang dibangun menggunakan teknologi web murni (*vanilla*). Menyediakan editor non-linear (NLE) dengan *compositing* layer, animasi *keyframe* pada multi-track timeline, sistem plugin efek visual modular, dan rendering video berbasis akselerasi perangkat keras langsung di sisi klien (*client-side*).
@@ -78,7 +78,7 @@ OpenFishTools Studio adalah aplikasi grafis gerak (motion graphics) dan penyunti
 │   ├── components/  # Komponen UI modular (modal.css, drawer.css, popover.css, dll.)
 │   ├── panels/      # Panel khusus (transform-controller.css, effects-rack.css, dll.)
 │   └── fixes/       # Perbaikan kompatibilitas peramban (safari.css)
-├── effects/         # Plugin efek visual mandiri (FishEffectsRegistry, effects.wasm)
+├── effects/         # Plugin efek visual open source (JavaScript murni, FishEffectsRegistry)
 ├── Extension/       # Kartu ekstensi modular format .jsx (actions, toolbox, dll.)
 ├── fticons/         # Ikon vektor dan glif font kustom
 ├── js/              # Modul fungsional terstruktur berdasarkan domain
@@ -163,7 +163,7 @@ Teks yang mengikat secara hukum adalah file [`LICENSE`](LICENSE); ringkasan ini 
 
 > **License update:** starting from **v0.5.133**, FishTools Studio is licensed under **[GNU AGPLv3](LICENSE)** instead of MIT. Free and open-source software protected by *network copyleft* (anyone who modifies and hosts it on the web must release the complete source code). Versions before v0.5.133 stay under MIT. See [License](#license).
 >
-> **Fork & Web Deployment Policy:** If you fork this repository and deploy it on the web, all built-in effects (`effects.wasm`) are tied to the official domain and will display an anti-tamper watermark if accessed outside authorized domains. You will need to manually remake your own effects if you wish to use custom effects on standalone deployments. To access and use these effects officially without any watermark, please access the platform through the official domain: **[studio.cutefish.my.id](https://studio.cutefish.my.id)**.
+> **Effects are finally open source!** Starting from **v0.8.8**, all 70 built-in effects are released as plain JavaScript files in `effects/*.js` instead of being compiled into `effects.wasm`. No more domain lock or watermark: fork it, self-host it, read it, modify it, and contribute your own effects. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Overview
 OpenFishTools Studio is a browser-based motion graphics and video editing application built with vanilla web technologies. It provides a non-linear editor (NLE) with layer compositing, multi-track timeline keyframing, an extensible visual effect registry, and client-side hardware-accelerated video rendering.
@@ -218,7 +218,7 @@ OpenFishTools Studio is a browser-based motion graphics and video editing applic
 │   ├── components/  # Modular UI components (modal.css, drawer.css, popover.css, etc.)
 │   ├── panels/      # Tool panels (transform-controller.css, effects-rack.css, etc.)
 │   └── fixes/       # Browser compatibility patches (safari.css)
-├── effects/         # Modular visual effect plugins (FishEffectsRegistry, effects.wasm)
+├── effects/         # Open source visual effect plugins (plain JavaScript, FishEffectsRegistry)
 ├── Extension/       # Standalone .jsx extension cards (actions, toolbox, etc.)
 ├── fticons/         # Custom vector icon font glyphs and assets
 ├── js/              # Domain-categorized application subsystems
@@ -281,8 +281,8 @@ Autonomous coding agents (Cursor, GitHub Copilot, Cline, Windsurf, OpenCode) sho
 ### License & Fork Policy
 This project is licensed under the [GNU Affero General Public License v3 (AGPL-3.0)](LICENSE). Official page: <https://www.gnu.org/licenses/agpl-3.0.html>.
 
-> **Important Fork & Web Deployment Policy:**  
-> If you fork this repository and deploy it to the web, the built-in effects engine (`effects.wasm`) is bound to the official domain and will display an anti-tamper watermark if accessed outside of it. You must manually remake the effects if you wish to run custom effects on your own deployment. To access and use these effects officially and fully without watermarks, visit the official domain: **[studio.cutefish.my.id](https://studio.cutefish.my.id)**.
+> **Open Source Effects:**  
+> All built-in effects are plain JavaScript files in `effects/*.js` (no `effects.wasm`, no domain lock, no watermark). You can fork and deploy them on your own domain; just keep the AGPL-3.0 obligations below. The official instance is at **[studio.cutefish.my.id](https://studio.cutefish.my.id)**.
 
 #### Summary
 | Y/N | Description |

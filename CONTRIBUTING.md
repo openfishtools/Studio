@@ -15,12 +15,11 @@ Contributions from both human developers and autonomous AI coding agents are wel
 
 ## 2. Modular Visual Effect Plugins (`effects/`)
 
-### Apakah Efek Masih Menggunakan JavaScript?
-**Ya, 100% masih JavaScript.** Seluruh efek visual di OpenFishTools Studio ditulis dalam JavaScript murni menggunakan Canvas 2D atau WebGL shader. Anda **tidak perlu** menguasai Rust atau mengompilasi WebAssembly untuk membuat efek baru.
+### Efek Sekarang Open Source (JavaScript Murni)
+Seluruh efek bawaan kini berupa berkas JavaScript biasa di `effects/*.js` (tidak ada lagi `effects.wasm`, pengunci domain, atau watermark). Anda **tidak perlu** Rust atau WebAssembly untuk membuat efek.
 
-### Peran `effects.wasm` vs Efek JavaScript
-* **`effects.wasm` (Official Core Bundle)**: Modul binary bawaan yang membundel 64 efek inti resmi untuk rilis produksi dan verifikasi domain.
-* **Efek Kontributor / Kustom (`effects/<effect_id>.js`)**: Kontributor dapat menambahkan efek baru sebagai berkas JavaScript biasa. `effects/loader.js` secara otomatis memuat efek kustom Anda berdampingan dengan core WASM. Maintainer yang nantinya akan memasukkan efek yang disetujui ke dalam bundle WASM rilis resmi.
+### Menambahkan Efek
+* Efek apa pun cukup berupa satu berkas `effects/<effect_id>.js` yang memanggil `FishEffectsRegistry.register({...})`. `effects/loader.js` memuatnya otomatis.
 
 ### Alur & Contoh Membuat Efek Sendiri
 

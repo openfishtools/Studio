@@ -11,101 +11,6 @@
   // 1. Registry for modular effects plugins
   const registry = new Map();
 
-  // ─── Universal WASM Anti-Piracy Security Guard ─────────────────────────
-  let wasmGuardInstance = null;
-  let wasmGuardExports = null;
-  let wasmGuardLoadingPromise = null;
-  let wasmWatermarkImg = null;
-  let isWasmAuthorized = true;
-
-  async function ensureWasmGuard() {
-    if (wasmGuardExports) return wasmGuardExports;
-    if (typeof window !== 'undefined' && window.__FISH_WASM__) {
-      wasmGuardInstance = window.__FISH_WASM__.instance;
-      wasmGuardExports = window.__FISH_WASM__.exports;
-      isWasmAuthorized = window.__FISH_WASM__.isAuthorized;
-      wasmWatermarkImg = window.__FISH_WASM__.watermarkImg;
-      return wasmGuardExports;
-    }
-    if (wasmGuardLoadingPromise) return wasmGuardLoadingPromise;
-
-    wasmGuardLoadingPromise = (async () => {
-      try {
-        const wasmCandidates = [
-          'effects/effects.wasm',
-          '/effects/effects.wasm'
-        ];
-
-        let res = null;
-        for (const u of wasmCandidates) {
-          try {
-            const r = await fetch(u);
-            if (r.ok) { res = r; break; }
-          } catch (_) {}
-        }
-
-        if (!res || !res.ok) {
-          throw new Error('Core WASM security module missing or blocked (' + (res ? res.status : 404) + ')');
-        }
-
-        const bytes = await res.arrayBuffer();
-        const { instance } = await WebAssembly.instantiate(bytes);
-        wasmGuardInstance = instance;
-        wasmGuardExports = instance.exports;
-
-        // Strict Domain Verification via WASM Binary
-        const isFileProto = typeof window !== 'undefined' && window.location && window.location.protocol === 'file:';
-        const host = (typeof window !== 'undefined' && window.location && window.location.hostname) || (isFileProto ? 'file://' : '');
-        const isDevOrTunnel = host.endsWith('.trycloudflare.com') ||
-          host.endsWith('.local') ||
-          host.endsWith('.ngrok.io') ||
-          host.endsWith('.ngrok-free.app') ||
-          host.startsWith('192.168.') ||
-          host.startsWith('10.') ||
-          host.startsWith('172.') ||
-          host === 'localhost' ||
-          host === '127.0.0.1';
-
-        const enc = new TextEncoder();
-        const hostBytes = enc.encode(host);
-        const mem = new Uint8Array(wasmGuardExports.memory.buffer);
-        const tempPtr = 10000;
-        mem.set(hostBytes, tempPtr);
-        wasmGuardExports.verify_domain(tempPtr, hostBytes.length);
-        isWasmAuthorized = isDevOrTunnel || wasmGuardExports.is_authorized() === 1;
-
-        if (!isWasmAuthorized) {
-          try {
-            const svgPtr = wasmGuardExports.get_watermark_svg_ptr();
-            const svgLen = wasmGuardExports.get_watermark_svg_len();
-            const svgSlice = new Uint8Array(wasmGuardExports.memory.buffer, svgPtr, svgLen);
-            const svgText = new TextDecoder().decode(svgSlice);
-            const blob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
-            wasmWatermarkImg = new Image();
-            wasmWatermarkImg.onload = () => {
-              if (typeof window !== 'undefined' && typeof window.redrawComposition === 'function') {
-                window.redrawComposition('wasmWatermarkLoaded');
-              }
-            };
-            wasmWatermarkImg.src = URL.createObjectURL(blob);
-          } catch (_) {}
-        }
-
-        return wasmGuardExports;
-      } catch (err) {
-        console.warn('[FishEffects] Universal WASM Guard init error:', err);
-        throw err;
-      }
-    })();
-
-    return wasmGuardLoadingPromise;
-  }
-
-  // Pre-load universal WASM guard in background (skip fetch on file: where loader.js loads synchronously)
-  if (typeof window !== 'undefined' && (!window.location || window.location.protocol !== 'file:')) {
-    ensureWasmGuard().catch(() => {});
-  }
-
   const FishEffectsRegistry = {
     /**
      * Register a new modular effect plugin definition
@@ -123,24 +28,6 @@
             originalRender.call(this, ctx, el, layer, bounds, fx, sec, opt);
           } catch (e) {
             console.warn('[Effect Render Error]', def.id, e);
-          }
-
-          if (typeof window !== 'undefined' && window.__FISH_WASM__) {
-            isWasmAuthorized = window.__FISH_WASM__.isAuthorized;
-            wasmWatermarkImg = window.__FISH_WASM__.watermarkImg;
-          }
-
-          // Poison Pill: If domain is unauthorized, burn embedded vector watermark onto frame
-          if (!isWasmAuthorized && wasmWatermarkImg && wasmWatermarkImg.complete && ctx) {
-            try {
-              const targetCanvas = ctx.canvas;
-              const compW = Math.max(1, targetCanvas ? targetCanvas.width : (bounds && bounds.w ? bounds.w : 1920));
-              const compH = Math.max(1, targetCanvas ? targetCanvas.height : (bounds && bounds.h ? bounds.h : 1080));
-              ctx.save();
-              ctx.setTransform(1, 0, 0, 1, 0, 0);
-              ctx.drawImage(wasmWatermarkImg, 0, 0, compW, compH);
-              ctx.restore();
-            } catch (_) {}
           }
         };
       }
@@ -1382,19 +1269,6 @@
         if (!isLast) {
           currentSource = buf.canvas;
         }
-      }
-
-      // Poison Pill Final Pass: Stamp watermark if unauthorized
-      if (!isWasmAuthorized && wasmWatermarkImg && wasmWatermarkImg.complete && ctx && renderEffects.length > 0) {
-        try {
-          const targetCanvas = ctx.canvas;
-          const compW = Math.max(1, targetCanvas ? targetCanvas.width : 1920);
-          const compH = Math.max(1, targetCanvas ? targetCanvas.height : 1080);
-          ctx.save();
-          ctx.setTransform(1, 0, 0, 1, 0, 0);
-          ctx.drawImage(wasmWatermarkImg, 0, 0, compW, compH);
-          ctx.restore();
-        } catch (_) {}
       }
     },
 

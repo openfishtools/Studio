@@ -43,11 +43,12 @@ wrangler.jsonc
 ehthumbs.db
 Thumbs.db
 
-# Backups & Raw Uncompiled Effect Scripts
-effects/backup/
+# Backups
 backup/
 *.backup
 *.bak
+*.tmp
+*.tmp.*
 
 # Raw Icon Assets & Uncompiled Test Fonts
 fticons/raw icons/

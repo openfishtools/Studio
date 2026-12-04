@@ -5,6 +5,18 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.8] - 2026-12-04
+
+### Added
+- **Effects Are Finally Open Source (`effects/*.js`, `effects/fluid_fish.js`, `effects/loader.js`, `scripts/sync-effects.js`)**: All 70 built-in effects are now released as plain, readable JavaScript files in `effects/` instead of being compiled and encrypted into `effects/effects.wasm`. Anyone can read, modify, fork, and contribute effects directly. `Fluid Fish` was ported from the Rust/WASM mesh solver to a pure JavaScript 28x28 mesh solver (Morph & Genie) with pre-allocated buffers, with no behavior change.
+
+### Improved
+- **Simplified Effects Pipeline (`effects/loader.js`, `scripts/sync-effects.js`, `js/plugins/effects.js`, `js/editor/editor-effects.js`, `js/editor/editor-state.js`, `editor.html`, `desktop.html`, `tools/effect-thumb-generator.html`)**: `effects/loader.js` is back to a lightweight auto-loader (live `/api/effects` scan, `effects/manifest.json`, embedded fallback list). `npm run sync:effects` no longer needs Rust/`cargo` or a separate `wasm` crate. Effects are pre-warmed through the registry on project load.
+- **Docs (`README.md`, `CONTRIBUTING.md`)**: Updated to describe open source effects and removed the old fork/watermark policy.
+
+### Removed
+- **WASM Effects Bundle, Domain Guard & Watermark (`effects/effects.wasm`, `effects/backup/`, `assets/watermark.svg`, `js/plugins/effects.js`)**: Removed the encrypted `effects.wasm` bundle, the domain verification, and the anti-tamper watermark. Forks and self-hosted deployments now get all effects without watermarks.
+
 ## [0.8.7] - 2026-12-02
 
 ### Fixed
