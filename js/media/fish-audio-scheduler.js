@@ -258,6 +258,22 @@
       }
     }
 
+    getCachedBuffer(layerOrKey) {
+      const key = (typeof layerOrKey === 'string') ? layerOrKey : this.mediaKey(layerOrKey);
+      if (!key) return null;
+      const rec = this.buffers.get(key);
+      if (rec && rec.buffer) {
+        rec.lastUsed = perfNow();
+        return rec.buffer;
+      }
+      return null;
+    }
+
+    evalClipTimeAt(item, rootSec) {
+      const kin = this._evalKinematics(item, rootSec);
+      return kin ? kin.clipTime : 0;
+    }
+
     prefetch(layers) {
       if (!this.isEnabled()) return;
       const items = this._flatten(layers);

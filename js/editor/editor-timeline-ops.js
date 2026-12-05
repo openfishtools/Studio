@@ -1000,6 +1000,12 @@ function initTimelineOperations() {
             } else if (typeof syncTransformControllerValues === 'function') {
               syncTransformControllerValues();
             }
+            if (typeof window.syncEdit3DInspector === 'function') {
+              window.syncEdit3DInspector(firstLayer);
+            }
+            if (typeof window.syncTextControllerUI === 'function') {
+              window.syncTextControllerUI();
+            }
             if (typeof renderTimelineLayers === 'function') {
               renderTimelineLayers();
             }
@@ -4362,12 +4368,18 @@ function initTimelineOperations() {
           const revZones = revInfo.zones;
           const isConvertingAudio = !!layer._convertingAudio;
           const convertPct = Math.max(0, Math.min(100, Math.round(Number(layer._convertProgress) || 0)));
+          const _tpAnim = (clipType === 'text' && layer.textProps) ? layer.textProps : null;
+          const hasTextAnim = !!(_tpAnim && (
+            (_tpAnim.animIn || _tpAnim.animation || 'none') !== 'none' ||
+            (_tpAnim.animMid || 'none') !== 'none' ||
+            (_tpAnim.animOut || 'none') !== 'none'
+          ));
           const lane = document.createElement('div');
           lane.className = 'timeline-track-lane';
           lane.dataset.layerId = layer.id;
           lane.innerHTML = `
             <div class="track-content-lane">
-              <div class="timeline-clip-block clip-${clipType} ${isConvertingAudio ? 'is-converting-audio' : ''} ${isSelected ? 'is-selected' : ''} ${isHidden ? 'is-hidden' : ''} ${isReverse ? 'is-reverse' : ''}" 
+              <div class="timeline-clip-block clip-${clipType} ${hasTextAnim ? 'has-text-anim' : ''} ${isConvertingAudio ? 'is-converting-audio' : ''} ${isSelected ? 'is-selected' : ''} ${isHidden ? 'is-hidden' : ''} ${isReverse ? 'is-reverse' : ''}" 
                    style="left: ${layer.startPx || 0}px; width: ${layer.widthPx || 320}px;" 
                    title="${layer.name}${isReverse ? ' (Reverse ' + layer.speed + 'x)' : (revZones.length > 0 ? ' (Partial Reverse)' : '')}${isHidden ? ' (Hidden)' : ''}" 
                    data-layer-id="${layer.id}"
@@ -4391,20 +4403,27 @@ function initTimelineOperations() {
                     const pps = window.currentPixelsPerSecond || 80;
                     const tp = layer.textProps || {};
                     const animInDur = Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8);
+                    const animMidDur = Math.max(0.2, Number(tp.animMidDuration) || 1.5);
                     const animOutDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
                     const clipW = layer.widthPx || 320;
                     const hasIn = (tp.animIn || tp.animation || 'none') !== 'none';
+                    const hasMid = (tp.animMid || 'none') !== 'none';
                     const hasOut = (tp.animOut || 'none') !== 'none';
 
                     const inPx = Math.min(clipW * 0.48, Math.round(animInDur * pps));
                     const outPx = Math.min(clipW * 0.48, Math.round(animOutDur * pps));
-                    const inMarkerLeft = Math.max(34, inPx - 42);
-                    const outMarkerRight = Math.max(2, outPx - 48);
+                    const minEdgeInset = (isDesktop && isSelected) ? 20 : 6;
+                    const inMarkerLeft = Math.max(minEdgeInset, inPx - 38);
+                    const outMarkerRight = Math.max(minEdgeInset, outPx - 42);
+                    const midTypeUpper = String(tp.animMid || 'mid').toUpperCase();
 
                     return `
                       ${hasIn ? `
                         <div class="text-anim-zone zone-in" style="width: ${inPx}px;" title="IN Animation: ${(tp.animIn || tp.animation || 'none').toUpperCase()} (${animInDur.toFixed(2)}s)"></div>
                         <div class="text-anim-marker marker-in" style="left: ${inMarkerLeft}px;" data-layer-id="${layer.id}" title="IN: ${animInDur.toFixed(2)}s (Drag to adjust)">IN ${animInDur.toFixed(1)}s</div>
+                      ` : ''}
+                      ${hasMid ? `
+                        <div class="text-anim-marker marker-mid" data-layer-id="${layer.id}" title="MIDDLE: ${midTypeUpper} (${animMidDur.toFixed(2)}s)">MID ${animMidDur.toFixed(1)}s</div>
                       ` : ''}
                       ${hasOut ? `
                         <div class="text-anim-zone zone-out" style="width: ${outPx}px;" title="OUT Animation: ${(tp.animOut || 'none').toUpperCase()} (${animOutDur.toFixed(2)}s)"></div>
@@ -4428,9 +4447,9 @@ function initTimelineOperations() {
               renderAudioClipWaveform(layer, clipEl);
             }
 
-            // Interactive Drag for Text IN / OUT Animation Markers (Only in selection mode)
+            // Interactive Drag for Text IN / OUT Animation Markers (Middle badge stays static)
             if (clipType === 'text') {
-              clipEl.querySelectorAll('.text-anim-marker').forEach(marker => {
+              clipEl.querySelectorAll('.text-anim-marker.marker-in, .text-anim-marker.marker-out').forEach(marker => {
                 marker.addEventListener('pointerdown', (e) => {
                   const isSelected = clipEl.classList.contains('is-selected') || (window.selectedLayerId === layer.id);
                   if (!isSelected) return;
@@ -4464,7 +4483,8 @@ function initTimelineOperations() {
                       marker.textContent = `IN ${newDur.toFixed(1)}s`;
                       marker.title = `IN: ${newDur.toFixed(2)}s (Drag to adjust)`;
                       const newPx = Math.min(clipW * 0.48, Math.round(newDur * pps));
-                      marker.style.left = `${Math.max(34, newPx - 42)}px`;
+                      const minEdgeInset = isDesktop ? 20 : 6;
+                      marker.style.left = `${Math.max(minEdgeInset, newPx - 38)}px`;
                       const zoneIn = clipEl.querySelector('.text-anim-zone.zone-in');
                       if (zoneIn) zoneIn.style.width = `${newPx}px`;
 
@@ -4472,6 +4492,9 @@ function initTimelineOperations() {
                       if (valBadge) valBadge.textContent = `${newDur.toFixed(2)}s`;
                       const badgeJog = document.getElementById('badge-text-anim-in-dur');
                       if (badgeJog) badgeJog.textContent = `${newDur.toFixed(2)}s`;
+                      document.querySelectorAll('[data-text-badge="animInDuration"]').forEach(el => {
+                        el.textContent = `${newDur.toFixed(2)}s`;
+                      });
                     } else {
                       // Dragging OUT marker leftward increases duration, rightward decreases
                       const deltaSec = -dx / pps;
@@ -4481,7 +4504,8 @@ function initTimelineOperations() {
                       marker.textContent = `OUT ${newDur.toFixed(1)}s`;
                       marker.title = `OUT: ${newDur.toFixed(2)}s (Drag to adjust)`;
                       const newPx = Math.min(clipW * 0.48, Math.round(newDur * pps));
-                      marker.style.right = `${Math.max(2, newPx - 48)}px`;
+                      const minEdgeInset = isDesktop ? 20 : 6;
+                      marker.style.right = `${Math.max(minEdgeInset, newPx - 42)}px`;
                       const zoneOut = clipEl.querySelector('.text-anim-zone.zone-out');
                       if (zoneOut) zoneOut.style.width = `${newPx}px`;
 
@@ -4489,6 +4513,9 @@ function initTimelineOperations() {
                       if (valBadge) valBadge.textContent = `${newDur.toFixed(2)}s`;
                       const badgeJog = document.getElementById('badge-text-anim-out-dur');
                       if (badgeJog) badgeJog.textContent = `${newDur.toFixed(2)}s`;
+                      document.querySelectorAll('[data-text-badge="animOutDuration"]').forEach(el => {
+                        el.textContent = `${newDur.toFixed(2)}s`;
+                      });
                     }
 
                     layer._textBufferCanvas = null;

@@ -6,6 +6,7 @@
   // WebGL hardware acceleration pipeline state cached at module level
   let _glCanvas = null;
   let _gl = null;
+  let _glGen = -1;
   let _glProg = null;
   let _glUniforms = null;
   let _posBuf = null;
@@ -73,31 +74,30 @@
   ].join('\n');
 
   function initWebGL() {
-    if (typeof document === 'undefined') return false;
-    if (_gl && _gl.isContextLost && _gl.isContextLost()) {
-      _gl = null;
-      _glProg = null;
-      _glFailed = false;
+    if (typeof document === 'undefined' || _glFailed) return false;
+    const shared = (window && window.FishEffects && typeof window.FishEffects.getSharedGL === 'function')
+      ? window.FishEffects.getSharedGL({ flipY: false, premultiplyUnpack: true })
+      : null;
+
+    if (shared) {
+      if (_gl === shared.gl && _glGen === shared.gen && _glProg) return true;
+      _glCanvas = shared.canvas;
+      _gl = shared.gl;
+      _glGen = shared.gen;
+      _glProg = null; _lastEl = null; _lastSrc = '';
+    } else {
+      if (_gl && _gl.isContextLost && _gl.isContextLost()) {
+        _gl = null; _glProg = null; _glFailed = false; _lastEl = null; _lastSrc = '';
+      }
+      if (_gl && _glProg) return true;
     }
-    if (_gl && _glProg) return true;
-    if (_glFailed) return false;
 
     try {
-      if (!_glCanvas) {
-        _glCanvas = document.createElement('canvas');
-      }
-      const opts = {
-        alpha: true,
-        depth: false,
-        stencil: false,
-        antialias: false, // full-viewport quad: MSAA has no visible effect, only resolve cost
-        premultipliedAlpha: true,
-        preserveDrawingBuffer: false
-      };
-      _gl = _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
-      if (!_gl) {
-        _glFailed = true;
-        return false;
+      if (!shared) {
+        if (!_glCanvas) _glCanvas = document.createElement('canvas');
+        const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
+        _gl = _glCanvas.getContext('webgl2', opts) || _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
+        if (!_gl) { _glFailed = true; return false; }
       }
       _gl.pixelStorei(_gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true);
 

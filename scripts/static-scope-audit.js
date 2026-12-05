@@ -52,7 +52,7 @@ const BUILTIN_GLOBALS = new Set([
 const KNOWN_GLOBALS = BUILTIN_GLOBALS;
 
 function getAllProjectJsFiles() {
-  const dirs = ['js', 'Extension', 'effects', 'scripts', 'element', 'shapes', 'text', 'functions'];
+  const dirs = ['js', 'Extension', 'effects', 'scripts', 'element', 'shapes', 'text', 'functions', 'tools'];
   const excludes = ['vendor', 'node_modules', '.git', '.min.js', 'jszip.min.js'];
   const files = [];
 
@@ -73,7 +73,7 @@ function getAllProjectJsFiles() {
   }
 
   dirs.forEach(walkDir);
-  ['server.js', 'sw.js', '_worker.js'].forEach(f => {
+  ['server.js', '_worker.js'].forEach(f => {
     const p = path.join(STUDIO_ROOT, f);
     if (fs.existsSync(p)) files.push(p);
   });
@@ -694,7 +694,7 @@ if (require.main === module) {
     lines.forEach(collectFiles);
   } else if (rawArgs.length === 0) {
     ['js', 'effects', 'scripts', 'element', 'shapes', 'text', 'functions'].forEach(collectFiles);
-    ['server.js', 'sw.js', '_worker.js'].forEach(f => {
+    ['server.js', '_worker.js'].forEach(f => {
       if (fs.existsSync(f)) targetFiles.push(f);
     });
   } else {

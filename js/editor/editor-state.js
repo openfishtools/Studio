@@ -9,14 +9,16 @@
   }
   window.clamp = clamp;
 
-// Resolution Matrix for All Supported Aspect Ratios
+// Canonical Resolution Matrix (Single Source of Truth across Canvas Preview & Export Engine)
     let _resMap = {
-      '4K':   { '16:9': [3840, 2160], '9:16': [2160, 3840], '1:1': [2160, 2160], '4:3': [2880, 2160], '21:9': [5120, 2160] },
-      '2K':   { '16:9': [2560, 1440], '9:16': [1440, 2560], '1:1': [1440, 1440], '4:3': [1920, 1440], '21:9': [3440, 1440] },
-      '1080p':{ '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080], '4:3': [1440, 1080], '21:9': [2560, 1080] },
-      '720p': { '16:9': [1280, 720],  '9:16': [720, 1280],  '1:1': [720, 720],   '4:3': [960, 720],   '21:9': [1680, 720] },
-      '480p': { '16:9': [854, 480],   '9:16': [480, 854],   '1:1': [480, 480],   '4:3': [640, 480],   '21:9': [1120, 480] }
+      '4K':    { '16:9': [3840, 2160], '9:16': [2160, 3840], '1:1': [2160, 2160], '4:3': [2880, 2160], '3:4': [2160, 2880], '21:9': [5120, 2160] },
+      '2K':    { '16:9': [2560, 1440], '9:16': [1440, 2560], '1:1': [1440, 1440], '4:3': [1920, 1440], '3:4': [1440, 1920], '21:9': [3440, 1440] },
+      '1080p': { '16:9': [1920, 1080], '9:16': [1080, 1920], '1:1': [1080, 1080], '4:3': [1440, 1080], '3:4': [1080, 1440], '21:9': [2560, 1080] },
+      '720p':  { '16:9': [1280, 720],  '9:16': [720, 1280],  '1:1': [720, 720],   '4:3': [960, 720],   '3:4': [720, 960],   '21:9': [1680, 720]  },
+      '480p':  { '16:9': [854, 480],   '9:16': [480, 854],   '1:1': [480, 480],   '4:3': [640, 480],   '3:4': [480, 640],   '21:9': [1120, 480]  },
+      '360p':  { '16:9': [640, 360],   '9:16': [360, 640],   '1:1': [360, 360],   '4:3': [480, 360],   '3:4': [360, 480],   '21:9': [840, 360]   }
     };
+    window.RES_MAP = _resMap;
     window.resMap = _resMap;
     window.getProjectDimensions = function(res, aspect) {
       if (aspect === 'Custom' || (typeof res === 'string' && res.includes('x'))) {
@@ -281,7 +283,9 @@
         if (l && l.type === 'precomp' && Array.isArray(l.layers)) {
           const child = findLayerById(id, l.layers);
           if (child) {
-            if (!child._parentPrecomp) child._parentPrecomp = l;
+            if (!child._parentPrecomp) {
+              Object.defineProperty(child, '_parentPrecomp', { value: l, enumerable: false, configurable: true, writable: true });
+            }
             if (!child._parentPrecompId) child._parentPrecompId = l.id;
             return child;
           }
@@ -312,25 +316,40 @@
     function attachRecursiveFind(arr) {
       if (!Array.isArray(arr)) return;
       if (!arr._hasRecursiveFind) {
-        Object.defineProperty(arr, '_hasRecursiveFind', { value: true, configurable: true });
-        const origFind = arr.find;
-        arr.find = function(predicate, thisArg) {
-          const res = origFind.call(this, predicate, thisArg);
-          if (res !== undefined) return res;
-          for (let i = 0; i < this.length; i++) {
-            const l = this[i];
-            if (l && l.type === 'precomp' && Array.isArray(l.layers)) {
-              attachRecursiveFind(l.layers);
-              const childRes = l.layers.find(predicate, thisArg);
-              if (childRes !== undefined) {
-                if (!childRes._parentPrecomp) childRes._parentPrecomp = l;
-                if (!childRes._parentPrecompId) childRes._parentPrecompId = l.id;
-                return childRes;
+        Object.defineProperty(arr, '_hasRecursiveFind', { value: true, enumerable: false, configurable: true });
+        const origFind = Array.prototype.find;
+        Object.defineProperty(arr, 'find', {
+          enumerable: false,
+          configurable: true,
+          writable: true,
+          value: function recursiveLayerFind(predicate, thisArg) {
+            const res = origFind.call(this, predicate, thisArg);
+            if (res !== undefined) return res;
+            const visited = new Set([this]);
+            const searchNested = (list) => {
+              for (let i = 0; i < list.length; i++) {
+                const l = list[i];
+                if (l && l.type === 'precomp' && Array.isArray(l.layers) && !visited.has(l.layers)) {
+                  visited.add(l.layers);
+                  const direct = origFind.call(l.layers, predicate, thisArg);
+                  if (direct !== undefined) {
+                    if (direct && typeof direct === 'object') {
+                      if (!direct._parentPrecomp) {
+                        Object.defineProperty(direct, '_parentPrecomp', { value: l, enumerable: false, configurable: true, writable: true });
+                      }
+                      if (!direct._parentPrecompId) direct._parentPrecompId = l.id;
+                    }
+                    return direct;
+                  }
+                  const deep = searchNested(l.layers);
+                  if (deep !== undefined) return deep;
+                }
               }
-            }
+              return undefined;
+            };
+            return searchNested(this);
           }
-          return undefined;
-        };
+        });
       }
     }
     window.attachRecursiveFind = attachRecursiveFind;
@@ -608,12 +627,144 @@
         }
       },
 
-      _cloneLayersForSnapshot(layers, visited = new Set()) {
+      // Zero-allocation dual 32-bit FNV-1a streaming hasher for fast Undo/Redo fingerprinting & structural sharing
+      _hashMixStr(st, str) {
+        let h1 = st.h1;
+        let h2 = st.h2;
+        const s = String(str);
+        for (let i = 0; i < s.length; i++) {
+          const c = s.charCodeAt(i);
+          h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+          h2 = Math.imul(h2 ^ ((c << 1) | 1), 0x85ebca6b) >>> 0;
+        }
+        st.h1 = h1;
+        st.h2 = h2;
+      },
+
+      _hashMixNum(st, num) {
+        const n = Number(num);
+        const bits = Number.isFinite(n) ? Math.round(n * 10000) : 0x7fffffff;
+        st.h1 = Math.imul(st.h1 ^ (bits & 0xffffffff), 0x01000193) >>> 0;
+        st.h2 = Math.imul(st.h2 ^ (((bits / 4294967296) | 0) ^ 0x9e3779b9), 0x85ebca6b) >>> 0;
+      },
+
+      _hashAny(st, val, depth = 0) {
+        if (depth > 8 || val === undefined || typeof val === 'function') {
+          this._hashMixNum(st, 0);
+          return;
+        }
+        if (val === null) {
+          this._hashMixNum(st, 1);
+          return;
+        }
+        const t = typeof val;
+        if (t === 'number') {
+          this._hashMixNum(st, val);
+          return;
+        }
+        if (t === 'boolean') {
+          this._hashMixNum(st, val ? 3 : 2);
+          return;
+        }
+        if (t === 'string') {
+          this._hashMixStr(st, val);
+          return;
+        }
+        if (Array.isArray(val)) {
+          this._hashMixNum(st, val.length + 17);
+          for (let i = 0; i < val.length; i++) {
+            this._hashAny(st, val[i], depth + 1);
+          }
+          return;
+        }
+        if (t === 'object') {
+          if ((typeof Element !== 'undefined' && val instanceof Element) ||
+              (typeof Node !== 'undefined' && val instanceof Node)) {
+            return;
+          }
+          const keys = Object.keys(val);
+          this._hashMixNum(st, keys.length + 31);
+          for (let i = 0; i < keys.length; i++) {
+            const k = keys[i];
+            if (k.startsWith('_') && k !== '_userResized' && k !== '_defaultEasing') continue;
+            this._hashMixStr(st, k);
+            this._hashAny(st, val[k], depth + 1);
+          }
+        }
+      },
+
+      _computeLayerSignature(l) {
+        if (!l || typeof l !== 'object') return '0:0';
+        const st = { h1: 0x811c9dc5, h2: 0x27d4eb2d };
+        this._hashMixStr(st, l.id || '');
+        this._hashMixStr(st, l.name || '');
+        this._hashMixStr(st, l.type || '');
+        this._hashMixNum(st, l.startSec);
+        this._hashMixNum(st, l.durationSec);
+        this._hashMixNum(st, l.sourceOffsetSec || 0);
+        this._hashMixNum(st, l.speed !== undefined ? l.speed : 1);
+        this._hashMixStr(st, l.speedMode || '');
+        this._hashMixNum(st, l.posX);
+        this._hashMixNum(st, l.posY);
+        this._hashMixNum(st, l.posZ || 0);
+        this._hashMixNum(st, l.anchorX || 0);
+        this._hashMixNum(st, l.anchorY || 0);
+        this._hashMixNum(st, l.scaleW);
+        this._hashMixNum(st, l.scaleH);
+        this._hashMixNum(st, l.scaleZ || 0);
+        this._hashMixNum(st, l.transformScaleZ || 1);
+        this._hashMixNum(st, l.rotation);
+        this._hashMixNum(st, l.rotX || 0);
+        this._hashMixNum(st, l.rotY || 0);
+        this._hashMixNum(st, l.rotZ || 0);
+        this._hashMixNum(st, l.skewX || l.skew || 0);
+        this._hashMixNum(st, l.skewY || 0);
+        this._hashMixNum(st, l.opacity);
+        this._hashMixNum(st, l.volume !== undefined ? l.volume : 1);
+        this._hashMixNum(st, (l.hidden ? 1 : 0) | (l.locked ? 2 : 0) | (l.isMuted ? 4 : 0) | (l.is3D ? 8 : 0) | (l.motionBlur ? 16 : 0) | (l.collapseTransformations ? 32 : 0) | (l.scaleLinked !== false ? 64 : 0));
+        this._hashMixStr(st, l.blendMode || '');
+        this._hashMixStr(st, l.parentId || '');
+        this._hashMixStr(st, l.text || '');
+        this._hashMixStr(st, l.fillColor || l.color || '');
+        this._hashMixStr(st, l.mediaId || '');
+        this._hashMixStr(st, l.fillMediaId || '');
+        this._hashMixNum(st, l.roundness || 0);
+        if (l.keyframes) this._hashAny(st, l.keyframes, 1);
+        if (l.effects) this._hashAny(st, l.effects, 1);
+        if (l.audioEffects) this._hashAny(st, l.audioEffects, 1);
+        if (l.expressions) this._hashAny(st, l.expressions, 1);
+        if (l.shapeProps) this._hashAny(st, l.shapeProps, 1);
+        if (l.textProps) this._hashAny(st, l.textProps, 1);
+        if (l.defaultEasing || l._defaultEasing) this._hashAny(st, l.defaultEasing || l._defaultEasing, 1);
+        if (Array.isArray(l.layers)) {
+          this._hashMixNum(st, l.layers.length + 97);
+          for (let i = 0; i < l.layers.length; i++) {
+            this._hashMixStr(st, this._computeLayerSignature(l.layers[i]));
+          }
+        }
+        return st.h1.toString(36) + ':' + st.h2.toString(36);
+      },
+
+      _cloneLayersForSnapshot(layers, visited = new Set(), prevLayerMap = null) {
         if (!layers || !layers.length) return [];
+        const prevSnapshot = (!prevLayerMap && this.index >= 0 && this.index < this.stack.length) ? this.stack[this.index] : null;
+        if (!prevLayerMap && prevSnapshot && prevSnapshot._layerById instanceof Map) {
+          prevLayerMap = prevSnapshot._layerById;
+        }
         return layers.map(l => {
           if (!l || visited.has(l) || (l.id && visited.has(l.id))) return null;
           if (l.id) visited.add(l.id);
           visited.add(l);
+
+          const sig = this._computeLayerSignature(l);
+          // Structural sharing: reuse immutable snapshot clone if this exact layer has not changed since previous snapshot
+          if (prevLayerMap && l.id && prevLayerMap.has(l.id)) {
+            const prevClone = prevLayerMap.get(l.id);
+            if (prevClone && prevClone._undoSig === sig) {
+              return prevClone;
+            }
+          }
+
           const c = {};
           for (const k in l) {
             if (typeof k === 'string' && k.startsWith('_') && k !== '_userResized' && k !== '_defaultEasing') continue;
@@ -624,62 +775,48 @@
           if (l.defaultEasing) c.defaultEasing = this._safeClone(l.defaultEasing);
           if (l._defaultEasing) c._defaultEasing = this._safeClone(l._defaultEasing);
           if (l.effects) c.effects = this._safeClone(l.effects);
+          if (l.audioEffects) c.audioEffects = this._safeClone(l.audioEffects);
           if (l.shapeProps) c.shapeProps = this._safeClone(l.shapeProps);
+          if (l.textProps) c.textProps = this._safeClone(l.textProps);
           if (l.parentBind) c.parentBind = this._safeClone(l.parentBind);
-          if (Array.isArray(l.layers)) c.layers = this._cloneLayersForSnapshot(l.layers, visited);
+          if (Array.isArray(l.layers)) {
+            const nestedPrevMap = (prevLayerMap && l.id && prevLayerMap.has(l.id) && prevLayerMap.get(l.id)._childById)
+              ? prevLayerMap.get(l.id)._childById
+              : null;
+            c.layers = this._cloneLayersForSnapshot(l.layers, visited, nestedPrevMap);
+            const childMap = new Map();
+            for (let ci = 0; ci < c.layers.length; ci++) {
+              if (c.layers[ci] && c.layers[ci].id) childMap.set(c.layers[ci].id, c.layers[ci]);
+            }
+            Object.defineProperty(c, '_childById', { value: childMap, enumerable: false, configurable: true });
+          }
+          Object.defineProperty(c, '_undoSig', { value: sig, enumerable: false, configurable: true });
           return c;
         }).filter(Boolean);
       },
 
       _computeFingerprint(layers, beatmarks, markerNames = {}) {
         try {
-          const lSig = (layers || []).filter(l => l && typeof l === 'object').map(l => {
-            let kfCount = 0;
-            let kfSig = '';
-            if (l.keyframes) {
-              for (const p in l.keyframes) {
-                if (Array.isArray(l.keyframes[p])) {
-                  kfCount += l.keyframes[p].length;
-                  kfSig += p + ':' + l.keyframes[p].map(k => {
-                    let vStr = '';
-                    try { vStr = JSON.stringify(k.value); } catch(_) { vStr = 'err'; }
-                    let cfgStr = '';
-                    try { cfgStr = k.easingConfig ? JSON.stringify(k.easingConfig) : ''; } catch(_) {}
-                    return `${k.time}:${vStr}:${(k.easing || []).join(',')}:${cfgStr}`;
-                  }).join('|') + ';';
-                }
-              }
-            }
-            let exprSig = '';
-            try { exprSig = (l.expressions && typeof l.expressions === 'object') ? JSON.stringify(l.expressions) : ''; } catch(_) {}
-            let defEasSig = '';
-            const defEas = l.defaultEasing || l._defaultEasing;
-            if (defEas) {
-              for (const dp in defEas) {
-                if (Array.isArray(defEas[dp])) defEasSig += dp + ':' + defEas[dp].join(',') + ';';
-              }
-            }
-            const fxSig = (Array.isArray(l.effects) ? l.effects : []).map(f => {
-              if (!f || typeof f !== 'object') return '';
-              let s = f.id || f.type || '';
-              for (const k in f) {
-                if (!k.startsWith('_') && typeof f[k] !== 'function') s += ',' + k + ':' + f[k];
-              }
-              return s;
-            }).join(';');
-            let childSig = '';
-            if (Array.isArray(l.layers)) {
-              childSig = this._computeFingerprint(l.layers, [], {});
-            }
-            return `${l.id}:${l.name || ''}:${l.startSec}:${l.durationSec}:${l.posX}:${l.posY}:${l.posZ || 0}:${l.anchorX || 0}:${l.anchorY || 0}:${l.scaleW}:${l.scaleH}:${l.rotation}:${l.rotZ || 0}:${l.skew || 0}:${l.opacity}:${l.volume !== undefined ? l.volume : 1}:${l.hidden ? 1 : 0}:${l.locked ? 1 : 0}:${l.blendMode || ''}:${l.parentId || ''}:${l.scaleLinked !== false ? 1 : 0}:${l.motionBlur ? 1 : 0}:${l.is3D ? 1 : 0}:${l.collapseTransformations ? 1 : 0}:${l.roundness || 0}:${kfCount}:${kfSig}:${fxSig}:${exprSig}:${defEasSig}:${childSig}`;
-          }).join(';');
-          const bSig = (Array.isArray(beatmarks) ? beatmarks : []).join(',');
-          let mSig = '';
-          try { mSig = (markerNames && typeof markerNames === 'object' && Object.keys(markerNames).length > 0) ? JSON.stringify(markerNames) : ''; } catch(_) {}
-          return `${lSig}|${bSig}|${mSig}`;
+          const st = { h1: 0x811c9dc5, h2: 0x27d4eb2d };
+          const list = Array.isArray(layers) ? layers : [];
+          this._hashMixNum(st, list.length);
+          for (let i = 0; i < list.length; i++) {
+            const l = list[i];
+            if (!l || typeof l !== 'object') continue;
+            this._hashMixStr(st, this._computeLayerSignature(l));
+          }
+          const bList = Array.isArray(beatmarks) ? beatmarks : [];
+          this._hashMixNum(st, bList.length);
+          for (let b = 0; b < bList.length; b++) {
+            this._hashMixNum(st, bList[b]);
+          }
+          if (markerNames && typeof markerNames === 'object') {
+            this._hashAny(st, markerNames, 1);
+          }
+          return st.h1.toString(36) + ':' + st.h2.toString(36);
         } catch (e) {
           console.warn('[UndoRedo] Fingerprint error:', e);
-          return Date.now().toString(); // Fallback fingerprint
+          return Date.now().toString();
         }
       },
 
@@ -764,17 +901,23 @@
           }
 
           const layersCopy = this._cloneLayersForSnapshot(currentProjectState.layers || []);
+          const layerById = new Map();
+          for (let li = 0; li < layersCopy.length; li++) {
+            if (layersCopy[li] && layersCopy[li].id) layerById.set(layersCopy[li].id, layersCopy[li]);
+          }
 
           // Cut off redo branch
           this.stack = this.stack.slice(0, this.index + 1);
 
-          this.stack.push({
+          const snapRecord = {
             layers: layersCopy,
             beatmarks: beatmarksCopy,
             markerNames: markerNamesCopy,
             compScopeId,
             fingerprint
-          });
+          };
+          Object.defineProperty(snapRecord, '_layerById', { value: layerById, enumerable: false, configurable: true });
+          this.stack.push(snapRecord);
 
           // Enforce max undo limit (dropping oldest)
           if (this.stack.length > this.maxSteps + 1) {
@@ -1450,6 +1593,7 @@
                 isSolid: !!l.isSolid,
                 transformScaleX: (typeof l.transformScaleX === 'number' && !isNaN(l.transformScaleX)) ? l.transformScaleX : 1.0,
                 transformScaleY: (typeof l.transformScaleY === 'number' && !isNaN(l.transformScaleY)) ? l.transformScaleY : 1.0,
+                transformScaleZ: (typeof l.transformScaleZ === 'number' && !isNaN(l.transformScaleZ)) ? l.transformScaleZ : undefined,
                 // Shape & Roundness settings
                 shapeType: l.shapeType || undefined,
                 shapeProps: l.shapeProps ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.shapeProps) : (Array.isArray(l.shapeProps) ? [] : {})) : undefined,
@@ -2107,7 +2251,8 @@
         if (tabletViewVal) tabletViewVal.textContent = isTabletSplitActive ? 'Enabled' : 'Disabled';
         if (tabletViewDd && !tabletViewDd._tabletChangeBound) {
           tabletViewDd._tabletChangeBound = true;
-          tabletViewDd.addEventListener('click', (e) => {
+          const tabletMenu = tabletViewDd.querySelector('.custom-dropdown-menu') || tabletViewDd;
+          tabletMenu.addEventListener('click', (e) => {
             const item = e.target.closest('.custom-dropdown-item');
             if (item) {
               const val = item.dataset.val !== 'false';
@@ -2167,49 +2312,63 @@
       const curTheme = localStorage.getItem('oft_theme') || 'default';
       const summaryTheme = document.getElementById('summary-settings-theme');
       if (summaryTheme) {
-        const themeNames = {
-          'default': 'Matcha Tea',
-          'sakura-milk': 'Sakura Milk',
-          'lemon-soda': 'Lemon Soda',
-          'sky-candy': 'Sky Candy',
-          'mint-pop': 'Mint Pop',
-          'peach-glow': 'Peach Glow'
-        };
-        summaryTheme.textContent = themeNames[curTheme] || 'Matcha Tea';
+        const foundTheme = EDITOR_STUDIO_THEMES.find(t => t.id === curTheme) || EDITOR_STUDIO_THEMES[0];
+        summaryTheme.textContent = foundTheme.name;
       }
     }
     window.updateProjectSettingsSummaries = updateProjectSettingsSummaries;
 
+    const EDITOR_STUDIO_THEMES = [
+      { id: 'default', name: 'Studio Sage' },
+      { id: 'amoled', name: 'AMOLED' },
+      { id: 'amoled-matcha', name: 'AMOLED Matcha' },
+      { id: 'graphite', name: 'Graphite' },
+      { id: 'matcha-tea', name: 'Matcha Tea' },
+      { id: 'mint-pop', name: 'Mint Pop' },
+      { id: 'sky-candy', name: 'Sky Candy' },
+      { id: 'lavender-night', name: 'Lavender' },
+      { id: 'sakura-milk', name: 'Sakura Milk' },
+      { id: 'crimson-noir', name: 'Crimson' },
+      { id: 'peach-glow', name: 'Peach Glow' },
+      { id: 'lemon-soda', name: 'Lemon Soda' }
+    ];
+
     function renderEditorThemePicker() {
       const grid = document.getElementById('editor-settings-theme-grid');
       if (!grid) return;
-      const themes = [
-        { id: 'default', name: 'Matcha Tea', desc: 'Default Brand', color: '#aef380', checkFill: '#12170e' },
-        { id: 'sakura-milk', name: 'Sakura Milk', desc: 'Pastel Pink', color: '#ffb3d1', checkFill: '#2a121a' },
-        { id: 'lemon-soda', name: 'Lemon Soda', desc: 'Bright Citrus', color: '#ffe45e', checkFill: '#241d05' },
-        { id: 'sky-candy', name: 'Sky Candy', desc: 'Soft Cyan', color: '#8ee6ff', checkFill: '#0a1a22' },
-        { id: 'mint-pop', name: 'Mint Pop', desc: 'Fresh Mint', color: '#7dfcc8', checkFill: '#0a2018' },
-        { id: 'peach-glow', name: 'Peach Glow', desc: 'Warm Peach', color: '#ffc49b', checkFill: '#2a1a0e' }
-      ];
       const cur = localStorage.getItem('oft_theme') || 'default';
-      grid.innerHTML = themes.map(t => {
+      grid.innerHTML = EDITOR_STUDIO_THEMES.map(t => {
         const isSel = t.id === cur;
         return `
-          <button type="button" class="theme-card-item ${isSel ? 'is-selected' : ''}" data-theme-val="${t.id}" title="${t.name}">
-            <div class="theme-card-color-dot" style="background-color: ${t.color};">
-              <svg class="theme-card-check" viewBox="0 0 24 24" width="14" height="14" fill="${t.checkFill}">
-                <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
-              </svg>
-            </div>
-            <div class="theme-card-meta">
-              <span class="theme-card-name">${t.name}</span>
-              <span class="theme-card-desc">${t.desc}</span>
-            </div>
+          <button type="button" class="theme-card-item ${isSel ? 'is-selected' : ''}" data-theme-val="${t.id}" title="${t.name}" aria-label="${t.name}" role="option" aria-selected="${isSel ? 'true' : 'false'}">
+            <span class="theme-palette-strips" aria-hidden="true">
+              <span class="theme-swatch-bg"></span>
+              <span class="theme-swatch-surface"></span>
+              <span class="theme-swatch-accent">
+                <svg class="theme-card-check" viewBox="0 0 24 24" width="13" height="13">
+                  <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+                </svg>
+              </span>
+            </span>
           </button>
         `;
       }).join('');
 
+      const summaryTheme = document.getElementById('summary-settings-theme');
+
       grid.querySelectorAll('.theme-card-item').forEach(btn => {
+        btn.addEventListener('mouseenter', () => {
+          if (!summaryTheme) return;
+          const val = btn.getAttribute('data-theme-val');
+          const hovered = EDITOR_STUDIO_THEMES.find(x => x.id === val);
+          if (hovered) summaryTheme.textContent = hovered.name;
+        });
+        btn.addEventListener('mouseleave', () => {
+          if (!summaryTheme) return;
+          const activeId = localStorage.getItem('oft_theme') || 'default';
+          const activeTheme = EDITOR_STUDIO_THEMES.find(x => x.id === activeId) || EDITOR_STUDIO_THEMES[0];
+          summaryTheme.textContent = activeTheme.name;
+        });
         btn.addEventListener('click', (e) => {
           e.stopPropagation();
           const val = btn.getAttribute('data-theme-val');
@@ -2233,12 +2392,25 @@
             document.documentElement.removeAttribute('data-theme');
           }
           grid.querySelectorAll('.theme-card-item').forEach(c => {
-            c.classList.toggle('is-selected', c.getAttribute('data-theme-val') === val);
+            const selected = c.getAttribute('data-theme-val') === val;
+            c.classList.toggle('is-selected', selected);
+            c.setAttribute('aria-selected', selected ? 'true' : 'false');
           });
-          const summaryTheme = document.getElementById('summary-settings-theme');
           if (summaryTheme) {
-            const found = themes.find(x => x.id === val);
-            summaryTheme.textContent = found ? found.name : 'Matcha Tea';
+            const found = EDITOR_STUDIO_THEMES.find(x => x.id === val) || EDITOR_STUDIO_THEMES[0];
+            summaryTheme.textContent = found.name;
+          }
+          if (window.PreviewCacheManager) {
+            window.PreviewCacheManager._cachedPrimaryColor = null;
+            if (typeof window.PreviewCacheManager.renderRuler === 'function') {
+              window.PreviewCacheManager.renderRuler();
+            }
+          }
+          if (window.CanvasOverlay && typeof window.CanvasOverlay.scheduleRedraw === 'function') {
+            window.CanvasOverlay.scheduleRedraw();
+          }
+          if (typeof redrawComposition === 'function') {
+            redrawComposition('themeChange');
           }
           window.dispatchEvent(new CustomEvent('theme-changed', { detail: { theme: val } }));
         });
@@ -2345,11 +2517,11 @@
         }
       }
       if (label) label.textContent = v + '%';
-      // Migrate legacy accent ids to Matcha Tea once.
+      // Validate stored theme id against supported palette list.
       try {
         const cur = localStorage.getItem('oft_theme') || 'default';
-        const ok = ['default', 'sakura-milk', 'lemon-soda', 'sky-candy', 'mint-pop', 'peach-glow'];
-        if (ok.indexOf(cur) === -1) {
+        const isKnown = EDITOR_STUDIO_THEMES.some(t => t.id === cur);
+        if (!isKnown) {
           localStorage.setItem('oft_theme', 'default');
           document.documentElement.removeAttribute('data-theme');
         }
@@ -2548,6 +2720,12 @@
         if (typeof fitPreviewCanvasBox === 'function') {
           fitPreviewCanvasBox();
         }
+        if (typeof window.syncInspectorState === 'function') {
+          window.syncInspectorState();
+        }
+        if (typeof window.syncTextControllerUI === 'function') {
+          window.syncTextControllerUI();
+        }
         if (typeof redrawComposition === 'function') {
           redrawComposition('savePrecompSettings');
           redrawComposition('engineChange');
@@ -2650,6 +2828,9 @@
         }
         if (typeof window.syncInspectorState === 'function') {
           window.syncInspectorState();
+        }
+        if (typeof window.syncTextControllerUI === 'function') {
+          window.syncTextControllerUI();
         }
         if (typeof redrawComposition === 'function') {
           redrawComposition('saveProjectSettings');
@@ -3075,12 +3256,20 @@
         }, 1000);
       }
 
-      let currentProject = fastProject;
-      if (idParam && window.FishDatabase) {
-        try {
-          const dbProj = await window.FishDatabase.getProject(idParam);
+      const dbProjectPromise = (idParam && window.FishDatabase)
+        ? window.FishDatabase.getProject(idParam).catch(() => null)
+        : Promise.resolve(null);
+
+      try {
+        // Ensure all editor subsystem scripts (up to desktop.js / extension-manager.js) have executed
+        if (document.readyState === 'loading') {
+          await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
+        }
+
+        let currentProject = fastProject;
+        if (idParam && window.FishDatabase) {
+          const dbProj = await dbProjectPromise;
           if (dbProj) currentProject = dbProj;
-        } catch (_) {}
         // Fallback 1: check active project backup in localStorage
         if (!currentProject && idParam) {
           try {
@@ -3294,16 +3483,8 @@
         l._cachedEndSec = l.startSec + l.durationSec;
       });
 
-      // Background media pre-warming: pre-load and decode all project image media elements so scrubbing/playback has 0ms initial seek latency
-      setTimeout(() => {
-        if (Array.isArray(currentProjectState.layers)) {
-          currentProjectState.layers.forEach(l => {
-            if (l && (l.type === 'image' || l.type === 'video')) {
-              getOrLoadLayerMedia(l);
-            }
-          });
-        }
-      }, 100);
+      // Media pre-warming is deferred until hydrateMediaFromPool() restores fresh IndexedDB Blob URLs
+      // so we avoid premature 404/blob errors and duplicate VideoStreamManager initializations.
 
       // Ensure valid project ID for media persistence
       if (!currentProjectState.id && window.FishDatabase) {
@@ -3544,29 +3725,17 @@
         window.updateTimelinePosition(window.timelinePanX || 0, true);
       }
 
-      // Automatically sanitize 3D effects for existing project layers
-      if (Array.isArray(currentProjectState.layers)) {
-        currentProjectState.layers.forEach(l => {
-          if (typeof sanitizeLayer3DEffects === 'function') {
-            sanitizeLayer3DEffects(l);
-          }
-        });
-      }
-
-      // Initialize Undo/Redo Engine
-      const savedMaxUndo = parseInt(localStorage.getItem('oft_max_undo') || '30', 10) || 30;
-      currentProjectState.maxUndo = savedMaxUndo;
-      if (window.UndoRedoManager) {
-        window.UndoRedoManager.init(savedMaxUndo);
-        window.UndoRedoManager.recordSnapshot();
-      }
-
-      if (typeof redrawComposition === 'function') {
-        redrawComposition('initProjectLoaded');
-      }
-
-      // Pre-warm GPU effects during loading overlay so editing is instantaneous
+      // Sanitize 3D effects, load modular effects & pre-warm GPU shaders, hydrate media/3D/fonts, and paint initial frame
       const loadingSubEl = document.getElementById('editor-loading-sub');
+
+      if (document.readyState !== 'complete') {
+        if (loadingSubEl) loadingSubEl.textContent = 'Loading workspace & stylesheets...';
+        await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+      }
+      if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+        try { await document.fonts.ready; } catch (_) {}
+      }
+
       if (loadingSubEl) {
         loadingSubEl.textContent = 'Pre-warming effects engine...';
       }
@@ -3574,17 +3743,86 @@
         try {
           await window.autoFetchAndLoadEffects();
         } catch (_) {}
+      } else if (window.FishEffectsReady && typeof window.FishEffectsReady.then === 'function') {
+        try {
+          await window.FishEffectsReady;
+        } catch (_) {}
       }
 
-      // Dismiss loading screen overlay cleanly as soon as initial project layout, canvas and effects are ready
-      if (typeof window._dismissLoadingOverlay === 'function') {
-        window._dismissLoadingOverlay();
-      }
+      // Sanitize 3D effects across all project layers after effects registry & editor-effects are ready
+      const sanitizeAllLayers3D = (list) => {
+        if (!Array.isArray(list)) return;
+        for (let i = 0; i < list.length; i++) {
+          const l = list[i];
+          if (!l) continue;
+          if (typeof sanitizeLayer3DEffects === 'function') sanitizeLayer3DEffects(l);
+          if (Array.isArray(l.layers)) sanitizeAllLayers3D(l.layers);
+        }
+      };
+      sanitizeAllLayers3D(currentProjectState.layers);
 
-      // Non-blocking layer media hydration from IndexedDB Media Pool
+      if (loadingSubEl) {
+        loadingSubEl.textContent = 'Loading project media & assets...';
+      }
       if (typeof hydrateMediaFromPool === 'function') {
-        hydrateMediaFromPool();
+        await hydrateMediaFromPool();
       }
+      if (typeof window.refreshImported3DModelsGrid === 'function') {
+        try { await window.refreshImported3DModelsGrid(); } catch (_) {}
+      }
+      if (typeof window.syncAddLightButtons === 'function') {
+        window.syncAddLightButtons();
+      }
+      if (typeof window.syncProjectEnvironmentTexture === 'function') {
+        try { await window.syncProjectEnvironmentTexture(); } catch (_) {}
+      }
+
+      // Pre-decode any PBR material slot textures referenced by 3D layers
+      const warmMaterialSlotTextures = (list) => {
+        if (!Array.isArray(list) || typeof window.getMaterialMediaImage !== 'function') return;
+        for (let i = 0; i < list.length; i++) {
+          const l = list[i];
+          if (!l) continue;
+          if (Array.isArray(l.materialSlots)) {
+            for (let s = 0; s < l.materialSlots.length; s++) {
+              const slot = l.materialSlots[s];
+              if (slot && slot.mediaId) window.getMaterialMediaImage(slot.mediaId);
+            }
+          }
+          if (Array.isArray(l.layers)) warmMaterialSlotTextures(l.layers);
+        }
+      };
+      warmMaterialSlotTextures(currentProjectState.layers);
+      if (typeof window.waitPending3DMaterialTextures === 'function') {
+        try { await window.waitPending3DMaterialTextures(); } catch (_) {}
+      }
+
+      // Initialize Undo/Redo Engine with fully hydrated layer dimensions & durations
+      const savedMaxUndo = parseInt(localStorage.getItem('oft_max_undo') || '30', 10) || 30;
+      currentProjectState.maxUndo = savedMaxUndo;
+      if (window.UndoRedoManager) {
+        window.UndoRedoManager.init(savedMaxUndo);
+        window.UndoRedoManager.recordSnapshot();
+      }
+
+      // Finalize timeline, desktop split layout, and initial canvas render, then flush paint before dismissing overlay
+      if (typeof window.renderTimelineLayers === 'function') {
+        window.renderTimelineLayers();
+      }
+      if (typeof window.renderTimelineBeatmarks === 'function') {
+        window.renderTimelineBeatmarks();
+      }
+      if (typeof window.updateTimelinePosition === 'function') {
+        window.updateTimelinePosition(window.timelinePanX || 0, true);
+      }
+      if (typeof window.syncDesktopLayout === 'function') {
+        window.syncDesktopLayout();
+      }
+      if (typeof redrawComposition === 'function') {
+        redrawComposition('initProjectLoaded');
+      }
+
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
       // Auto-open Template Editor for imported projects or templates
       const isTemplateParam = params.get('template') === '1';
@@ -3623,16 +3861,24 @@
           }
         } catch (_) {}
       }
+      } finally {
+        if (typeof window._dismissLoadingOverlay === 'function') {
+          window._dismissLoadingOverlay();
+        }
+      }
     })();
 
-    // MP4 ISO BMFF Binary Box Parser (Fast timescale, duration, and FPS extraction from mvhd/trak/mdhd/stts)
-    function parseMp4Metadata(buffer) {
+    // MP4 ISO BMFF Binary Box Parser (Fast timescale, duration, dimensions, and FPS extraction from moov/mvhd/trak/tkhd/mdhd/stts)
+    function parseMp4Metadata(buffer, isMoovPayloadOnly = false) {
       if (!buffer || buffer.byteLength < 16) return null;
       const view = new DataView(buffer);
       const len = buffer.byteLength;
       let timescale = null;
       let duration = null;
       let fps = null;
+      let width = 0;
+      let height = 0;
+      let rotation = 0;
 
       function findBox(start, end, targetType) {
         let p = start;
@@ -3644,10 +3890,10 @@
             view.getUint8(p + 6),
             view.getUint8(p + 7)
           );
-          const boxSize = size === 1 ? Number(view.getBigUint64(p + 8)) : (size === 0 ? end - p : size);
-          if (boxSize < 8) break;
+          const boxSize = size === 1 ? (p + 16 <= end ? Number(view.getBigUint64(p + 8)) : 0) : (size === 0 ? end - p : size);
+          const headerSize = size === 1 ? 16 : 8;
+          if (boxSize < headerSize) break;
           if (type === targetType) {
-            const headerSize = size === 1 ? 16 : 8;
             return { start: p + headerSize, end: Math.min(end, p + boxSize), size: boxSize };
           }
           p += boxSize;
@@ -3656,7 +3902,7 @@
       }
 
       try {
-        const moov = findBox(0, len, 'moov');
+        const moov = isMoovPayloadOnly ? { start: 0, end: len, size: len } : findBox(0, len, 'moov');
         if (!moov) return null;
 
         const mvhd = findBox(moov.start, moov.end, 'mvhd');
@@ -3687,8 +3933,49 @@
           if (!trak) break;
           trakP = trak.end;
 
+          let trakW = 0;
+          let trakH = 0;
+          let trakRot = 0;
+          const tkhd = findBox(trak.start, trak.end, 'tkhd');
+          if (tkhd) {
+            const tkVer = view.getUint8(tkhd.start);
+            const matOffset = tkVer === 1 ? tkhd.start + 52 : tkhd.start + 40;
+            const dimOffset = tkVer === 1 ? tkhd.start + 88 : tkhd.start + 76;
+            if (matOffset + 36 <= tkhd.end) {
+              const a = view.getInt32(matOffset) / 65536;
+              const b = view.getInt32(matOffset + 4) / 65536;
+              const deg = ((Math.round((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360;
+              const snapped = (Math.round(deg / 90) * 90) % 360;
+              trakRot = (snapped === 90 || snapped === 180 || snapped === 270) ? snapped : 0;
+            }
+            if (dimOffset + 8 <= tkhd.end) {
+              trakW = Math.round(view.getUint32(dimOffset) / 65536);
+              trakH = Math.round(view.getUint32(dimOffset + 4) / 65536);
+            }
+          }
+
           const mdia = findBox(trak.start, trak.end, 'mdia');
           if (mdia) {
+            const hdlr = findBox(mdia.start, mdia.end, 'hdlr');
+            let isVideoTrack = false;
+            if (hdlr && hdlr.start + 12 <= hdlr.end) {
+              const handlerType = String.fromCharCode(
+                view.getUint8(hdlr.start + 8),
+                view.getUint8(hdlr.start + 9),
+                view.getUint8(hdlr.start + 10),
+                view.getUint8(hdlr.start + 11)
+              );
+              isVideoTrack = handlerType === 'vide';
+            }
+            if (isVideoTrack) {
+              rotation = trakRot;
+              if (trakW > 0 && trakH > 0) {
+                const swap = (trakRot === 90 || trakRot === 270);
+                width = swap ? trakH : trakW;
+                height = swap ? trakW : trakH;
+              }
+            }
+
             const mdhd = findBox(mdia.start, mdia.end, 'mdhd');
             let trakTimescale = 0;
             let trakDuration = 0;
@@ -3711,14 +3998,25 @@
             }
 
             const minf = findBox(mdia.start, mdia.end, 'minf');
-            if (minf) {
+            if (minf && (isVideoTrack || !hdlr)) {
               const stbl = findBox(minf.start, minf.end, 'stbl');
               if (stbl) {
+                if ((!width || !height)) {
+                  const stsd = findBox(stbl.start, stbl.end, 'stsd');
+                  if (stsd && stsd.start + 44 <= stsd.end) {
+                    const stsdW = view.getUint16(stsd.start + 8 + 32);
+                    const stsdH = view.getUint16(stsd.start + 8 + 34);
+                    if (stsdW > 0 && stsdH > 0) {
+                      const swap = (trakRot === 90 || trakRot === 270);
+                      width = swap ? stsdH : stsdW;
+                      height = swap ? stsdW : stsdH;
+                    }
+                  }
+                }
                 const stts = findBox(stbl.start, stbl.end, 'stts');
                 if (stts && stts.start + 16 <= stts.end) {
                   const entryCount = view.getUint32(stts.start + 4);
                   if (entryCount > 0) {
-                    const sampleCount = view.getUint32(stts.start + 8);
                     const sampleDelta = view.getUint32(stts.start + 12);
                     const effectiveTimescale = trakTimescale || timescale;
                     if (effectiveTimescale > 0 && sampleDelta > 0) {
@@ -3732,7 +4030,7 @@
               }
             }
           }
-          if (fps) break;
+          if (fps && width > 0 && height > 0) break;
         }
       } catch (_) {}
 
@@ -3747,9 +4045,44 @@
         fps = Math.round(fps);
       }
 
-      return { duration, fps, timescale };
+      return { duration, fps, timescale, width, height, rotation };
     }
     window.parseMp4Metadata = parseMp4Metadata;
+
+    // Locate MP4/MOV moov atom at any offset in multi-GB files by walking 16-byte box headers
+    async function extractMp4MetadataFromBlob(file) {
+      if (!file || typeof file.slice !== 'function' || file.size < 16) return null;
+      try {
+        let pos = 0;
+        let guard = 0;
+        const maxBoxes = 64;
+        while (pos + 8 <= file.size && guard++ < maxBoxes) {
+          const hdrBuf = await file.slice(pos, Math.min(file.size, pos + 16)).arrayBuffer();
+          if (hdrBuf.byteLength < 8) break;
+          const hv = new DataView(hdrBuf);
+          const rawSize = hv.getUint32(0);
+          const boxType = String.fromCharCode(hv.getUint8(4), hv.getUint8(5), hv.getUint8(6), hv.getUint8(7));
+          let boxSize = rawSize;
+          let headerLen = 8;
+          if (rawSize === 1) {
+            if (hdrBuf.byteLength < 16) break;
+            boxSize = Number(hv.getBigUint64(8));
+            headerLen = 16;
+          } else if (rawSize === 0) {
+            boxSize = file.size - pos;
+          }
+          if (boxSize < headerLen) break;
+          if (boxType === 'moov') {
+            const payloadStart = pos + headerLen;
+            const payloadEnd = Math.min(file.size, pos + Math.min(boxSize, 16 * 1024 * 1024));
+            const moovBuf = await file.slice(payloadStart, payloadEnd).arrayBuffer();
+            return parseMp4Metadata(moovBuf, true);
+          }
+          pos += boxSize;
+        }
+      } catch (_) {}
+      return null;
+    }
 
     // Comprehensive Video Metadata Inspector (Instant Duration, Native FPS, Dims, Poster)
     function inspectVideoMetadata(file, dataUrl) {
@@ -3760,21 +4093,15 @@
         let height = 0;
         let thumbUrl = '';
 
-        // 1. Fast binary MP4 header parsing if file/blob available (<1ms)
+        // 1. Fast binary MP4/MOV box walk via 16-byte slices (<1ms even on multi-GB files with tail moov)
         if (file && file.size > 16) {
-          try {
-            const headChunk = await file.slice(0, Math.min(file.size, 512 * 1024)).arrayBuffer();
-            let meta = parseMp4Metadata(headChunk);
-            if ((!meta || !meta.duration) && file.size > 512 * 1024) {
-              const tailStart = Math.max(0, file.size - 512 * 1024);
-              const tailChunk = await file.slice(tailStart, file.size).arrayBuffer();
-              meta = parseMp4Metadata(tailChunk) || meta;
-            }
-            if (meta) {
-              if (meta.duration && meta.duration > 0) detectedDuration = meta.duration;
-              if (meta.fps && meta.fps > 0) detectedFps = meta.fps;
-            }
-          } catch (_) {}
+          const meta = await extractMp4MetadataFromBlob(file);
+          if (meta) {
+            if (meta.duration && meta.duration > 0) detectedDuration = meta.duration;
+            if (meta.fps && meta.fps > 0) detectedFps = meta.fps;
+            if (meta.width > 0) width = meta.width;
+            if (meta.height > 0) height = meta.height;
+          }
         }
 
         // 2. Offscreen hardware-accelerated video element for exact dimensions and thumbnail grab
@@ -3804,7 +4131,8 @@
           if (timeoutTimer) clearTimeout(timeoutTimer);
           try {
             video.pause();
-            video.src = '';
+            video.removeAttribute('src');
+            video.load();
           } catch (_) {}
           if (video.parentNode) {
             try { video.parentNode.removeChild(video); } catch (_) {}
@@ -3952,6 +4280,13 @@
       // 7. Release all layer media elements and empty DOM video mount pool
       if (window.layerMediaCache) {
         for (const [key, media] of window.layerMediaCache.entries()) {
+          if (media && media.videoEl && media.videoEl !== media.el) {
+            try { media.videoEl.pause(); media.videoEl.removeAttribute('src'); media.videoEl.load(); } catch (_) {}
+            if (media.videoEl.parentNode) {
+              try { media.videoEl.parentNode.removeChild(media.videoEl); } catch (_) {}
+            }
+            media.videoEl = null;
+          }
           if (media && media.el) {
             if (typeof media.el.pause === 'function') {
               try { media.el.pause(); } catch (_) {}
@@ -4033,12 +4368,52 @@
     }
     window.captureVideoThumbnail = captureVideoThumbnail;
 
-    // Non-blocking layer media hydration from IndexedDB Media Pool
+    // Full layer media hydration & decoding from IndexedDB Media Pool
     async function hydrateMediaFromPool() {
-      if (!currentProjectState || !currentProjectState.id || !window.FishDatabase) return;
+      if (!currentProjectState) return;
       try {
-        const projectMedias = await window.FishDatabase.getProjectMedia(currentProjectState.id);
-        if (Array.isArray(projectMedias) && projectMedias.length > 0) {
+        let projectMedias = [];
+        if (currentProjectState.id && window.FishDatabase) {
+          try {
+            const res = await window.FishDatabase.getProjectMedia(currentProjectState.id);
+            if (Array.isArray(res)) projectMedias = res;
+          } catch (_) {}
+        }
+
+        window._activeMediaMap = window._activeMediaMap || new Map();
+        if (projectMedias.length > 0) {
+          for (let i = 0; i < projectMedias.length; i++) {
+            const m = projectMedias[i];
+            if (!m) continue;
+            if (!m.dataUrl && m.buffer) {
+              try {
+                m.blob = new Blob([m.buffer], { type: m.mimeType || '' });
+                const blobUrl = URL.createObjectURL(m.blob);
+                m.dataUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
+              } catch (_) {}
+            } else if (!m.dataUrl && m.blob) {
+              try {
+                const blobUrl = URL.createObjectURL(m.blob);
+                m.dataUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
+              } catch (_) {}
+            }
+            if (!m.thumbUrl && m.thumbBlob) {
+              try {
+                const blobUrl = URL.createObjectURL(m.thumbBlob);
+                m.thumbUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
+              } catch (_) {}
+            } else if (!m.thumbUrl && m.thumbBuffer) {
+              try {
+                m.thumbBlob = new Blob([m.thumbBuffer], { type: 'image/jpeg' });
+                const blobUrl = URL.createObjectURL(m.thumbBlob);
+                m.thumbUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
+              } catch (_) {}
+            }
+            if (m.id && (m.dataUrl || m.type === '3d_model' || m.type === 'precomp')) {
+              window._activeMediaMap.set(m.id, m);
+            }
+          }
+
           const mediaMap = new Map(projectMedias.map(m => [m.id, m]));
           const hydrateLayer = (l) => {
             if (!l) return;
@@ -4049,35 +4424,8 @@
               if (m) l.mediaId = m.id;
             }
             if (m) {
-              if (!m.dataUrl && m.buffer) {
-                try {
-                  m.blob = new Blob([m.buffer], { type: m.mimeType || '' });
-                  const blobUrl = URL.createObjectURL(m.blob);
-                  m.dataUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
-                } catch (_) {}
-              }
-              if (m.dataUrl) {
-                l.dataUrl = m.dataUrl;
-              } else if (m.blob) {
-                try {
-                  const blobUrl = URL.createObjectURL(m.blob);
-                  l.dataUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
-                } catch (_) {}
-              }
-              if (m.thumbUrl) {
-                l.thumbUrl = m.thumbUrl;
-              } else if (m.thumbBlob) {
-                try {
-                  const blobUrl = URL.createObjectURL(m.thumbBlob);
-                  l.thumbUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
-                } catch (_) {}
-              } else if (m.thumbBuffer) {
-                try {
-                  m.thumbBlob = new Blob([m.thumbBuffer], { type: 'image/jpeg' });
-                  const blobUrl = URL.createObjectURL(m.thumbBlob);
-                  l.thumbUrl = (typeof window.trackStudioObjectUrl === 'function') ? window.trackStudioObjectUrl(blobUrl) : blobUrl;
-                } catch (_) {}
-              }
+              if (m.dataUrl) l.dataUrl = m.dataUrl;
+              if (m.thumbUrl) l.thumbUrl = m.thumbUrl;
               if (!l.mediaDuration && m.duration) l.mediaDuration = m.duration;
               if (!l.mediaWidth && m.width) l.mediaWidth = m.width;
               if (!l.mediaHeight && m.height) l.mediaHeight = m.height;
@@ -4122,10 +4470,6 @@
               delete l._fillBufferCanvas;
               if (l._shapeBufferCanvas) l._shapeBufferCanvas._lastShapeKey = null;
             }
-            if (l.type === 'video' && window.VideoStreamManager && window.VideoStreamManager.isSupported && (l.dataUrl || (m && m.blob))) {
-              const streamKey = window.VideoStreamManager.getSourceKey(l);
-              if (streamKey) window.VideoStreamManager.ensureLoaded(streamKey, (m && m.blob) || l.dataUrl);
-            }
             if (Array.isArray(l.layers)) {
               l.layers.forEach(hydrateLayer);
             }
@@ -4133,16 +4477,153 @@
           if (Array.isArray(currentProjectState.layers)) {
             currentProjectState.layers.forEach(hydrateLayer);
           }
-          if (window.layerMediaCache) window.layerMediaCache.clear();
-          if (typeof saveCurrentProjectLayers === 'function' && Array.isArray(currentProjectState.layers) && currentProjectState.layers.length > 0) {
-            saveCurrentProjectLayers();
+          if (window.layerMediaCache) {
+            for (const [k, v] of window.layerMediaCache.entries()) {
+              if (!v || (v.el && !v.el.getAttribute('src') && !v.el.src)) {
+                window.layerMediaCache.delete(k);
+              }
+            }
           }
-          if (typeof redrawComposition === 'function') {
-            redrawComposition('mediaHydrated');
+        }
+
+        // Wait for all layer media elements (images, shape media fills, audio metadata/waveforms, video streams & playhead frame)
+        const waitImageReady = (img) => {
+          if (!img || !img.src) return Promise.resolve();
+          if (img.complete) {
+            return (img.naturalWidth > 0 && typeof img.decode === 'function')
+              ? img.decode().catch(() => {})
+              : Promise.resolve();
           }
-          if (typeof window.renderTimelineLayers === 'function') {
-            window.renderTimelineLayers();
+          return new Promise(resolve => {
+            const done = () => {
+              img.removeEventListener('load', onLoad);
+              img.removeEventListener('error', onErr);
+              resolve();
+            };
+            const onLoad = () => {
+              if (img.naturalWidth > 0 && typeof img.decode === 'function') {
+                img.decode().catch(() => {}).then(done);
+              } else {
+                done();
+              }
+            };
+            const onErr = () => done();
+            img.addEventListener('load', onLoad, { once: true });
+            img.addEventListener('error', onErr, { once: true });
+          });
+        };
+
+        const waitMediaMetadata = (el) => {
+          if (!el || !el.src || el.readyState >= 1) return Promise.resolve();
+          return new Promise(resolve => {
+            const done = () => {
+              el.removeEventListener('loadedmetadata', done);
+              el.removeEventListener('error', done);
+              resolve();
+            };
+            el.addEventListener('loadedmetadata', done, { once: true });
+            el.addEventListener('error', done, { once: true });
+          });
+        };
+
+        const assetPromises = [];
+        const mountAndCollectLayerAssets = (layers) => {
+          if (!Array.isArray(layers)) return;
+          for (let i = 0; i < layers.length; i++) {
+            const l = layers[i];
+            if (!l) continue;
+            if ((l.type === 'image' || l.type === 'video' || l.type === 'audio') && l.dataUrl && typeof getOrLoadLayerMedia === 'function') {
+              const entry = getOrLoadLayerMedia(l);
+              if (entry) {
+                if (l.type === 'image' && entry.el) {
+                  assetPromises.push(waitImageReady(entry.el));
+                } else if (l.type === 'video') {
+                  if (entry.poster) assetPromises.push(waitImageReady(entry.poster));
+                  if (entry.el) assetPromises.push(waitMediaMetadata(entry.el));
+                } else if (l.type === 'audio' && entry.el) {
+                  assetPromises.push(waitMediaMetadata(entry.el));
+                }
+              }
+            }
+            if (l.type === 'audio' && (l.dataUrl || l.mediaId) && typeof window.getAudioPeaksForLayer === 'function') {
+              assetPromises.push(window.getAudioPeaksForLayer(l, 800).catch(() => {}));
+            }
+            if (l.type === 'shape' && l.fillType === 'media') {
+              const mediaUrl = l.fillMediaUrl || l.dataUrl || l.thumbUrl || '';
+              if (mediaUrl) {
+                if (!l._fillMediaImg || l._fillMediaImg.src !== mediaUrl) {
+                  const fillImg = new Image();
+                  if (!mediaUrl.startsWith('blob:')) fillImg.crossOrigin = 'anonymous';
+                  fillImg.src = mediaUrl;
+                  l._fillMediaImg = fillImg;
+                }
+                assetPromises.push(waitImageReady(l._fillMediaImg));
+              }
+            }
+            if (Array.isArray(l.layers)) {
+              mountAndCollectLayerAssets(l.layers);
+            }
           }
+        };
+
+        if (Array.isArray(currentProjectState.layers)) {
+          mountAndCollectLayerAssets(currentProjectState.layers);
+        }
+
+        if (window.VideoStreamManager && typeof window.VideoStreamManager.ensureLayersLoaded === 'function' && Array.isArray(currentProjectState.layers)) {
+          await window.VideoStreamManager.ensureLayersLoaded(currentProjectState.layers);
+          const vsm = window.VideoStreamManager;
+          if (vsm.isSupported) {
+            const pps = window.currentPixelsPerSecond || 80;
+            const initSec = Math.abs(window.timelinePanX || 0) / pps;
+            const framePromises = [];
+            const queuePlayheadFrames = (layers, compSec) => {
+              if (!Array.isArray(layers)) return;
+              for (let i = 0; i < layers.length; i++) {
+                const vl = layers[i];
+                if (!vl || vl.hidden) continue;
+                const start = vl.startSec !== undefined ? vl.startSec : ((vl.startPx || 0) / pps);
+                const dur = vl.durationSec !== undefined ? vl.durationSec : ((vl.widthPx || 400) / pps);
+                if (compSec < start || compSec >= start + dur) continue;
+                const eff = (typeof window.getLayerEffectivePropsAtTime === 'function') ? window.getLayerEffectivePropsAtTime(vl, compSec) : vl;
+                const spd = (eff && eff.speed !== undefined) ? eff.speed : (vl.speed !== undefined && vl.speed > 0 ? vl.speed : 1);
+                let clipTime = 0;
+                if (window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function') {
+                  clipTime = window.VideoCompEngine.computeLayerClipTime(vl, compSec, start, spd, vl.sourceOffsetSec || 0);
+                } else {
+                  clipTime = Math.max(0, (vl.sourceOffsetSec || 0) + (compSec - start) * spd);
+                }
+                if (vl.type === 'video') {
+                  const key = vsm.getSourceKey(vl);
+                  if (key && vsm.hasStream(key)) {
+                    framePromises.push(vsm.getFrameAsync(key, clipTime).catch(() => null));
+                  }
+                } else if (vl.type === 'precomp' && Array.isArray(vl.layers)) {
+                  queuePlayheadFrames(vl.layers, clipTime);
+                }
+              }
+            };
+            queuePlayheadFrames(currentProjectState.layers, initSec);
+            if (framePromises.length > 0) await Promise.all(framePromises);
+          }
+        }
+
+        if (assetPromises.length > 0) {
+          await Promise.all(assetPromises);
+        }
+
+        if (typeof window.renderMediaGrid === 'function') {
+          await window.renderMediaGrid(true);
+        }
+
+        if (typeof saveCurrentProjectLayers === 'function' && Array.isArray(currentProjectState.layers) && currentProjectState.layers.length > 0) {
+          saveCurrentProjectLayers();
+        }
+        if (typeof redrawComposition === 'function') {
+          redrawComposition('mediaHydrated');
+        }
+        if (typeof window.renderTimelineLayers === 'function') {
+          window.renderTimelineLayers();
         }
       } catch (e) {
         console.warn('Hydrating layers from media pool warning:', e);

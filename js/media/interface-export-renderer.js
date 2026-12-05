@@ -185,47 +185,117 @@
     return 1.0;
   }
 
-  function resolveThemePalette() {
-    var cs = (typeof window !== 'undefined' && typeof getComputedStyle === 'function' && document && document.documentElement)
-      ? getComputedStyle(document.documentElement)
+  var VALID_THEME_IDS = [
+    'default', 'amoled', 'amoled-matcha', 'graphite', 'matcha-tea', 'mint-pop',
+    'sky-candy', 'lavender-night', 'sakura-milk', 'crimson-noir', 'peach-glow', 'lemon-soda'
+  ];
+
+  function syncDocumentThemeFromStorage() {
+    if (typeof document === 'undefined' || !document.documentElement) return 'default';
+    var root = document.documentElement;
+    var saved = null;
+    try {
+      if (typeof localStorage !== 'undefined' && localStorage) {
+        saved = localStorage.getItem('oft_theme');
+      }
+    } catch (_) {}
+    var curAttr = root.getAttribute('data-theme');
+    if (saved && VALID_THEME_IDS.indexOf(saved) !== -1) {
+      if (saved === 'default') {
+        if (curAttr) root.removeAttribute('data-theme');
+        return 'default';
+      }
+      if (curAttr !== saved) {
+        root.setAttribute('data-theme', saved);
+      }
+      return saved;
+    }
+    return curAttr || 'default';
+  }
+
+  function resolveThemePalette(themeOverride) {
+    var activeThemeId = syncDocumentThemeFromStorage();
+    var probeEl = null;
+    var targetEl = (typeof document !== 'undefined' && document.documentElement) ? document.documentElement : null;
+
+    if (themeOverride && typeof themeOverride === 'string' && typeof document !== 'undefined' && document.body) {
+      activeThemeId = themeOverride;
+      if (themeOverride === 'default' && targetEl && !targetEl.getAttribute('data-theme')) {
+        probeEl = null;
+      } else {
+        probeEl = document.createElement('div');
+        probeEl.style.cssText = 'position:fixed;left:-9999px;top:-9999px;visibility:hidden;pointer-events:none;';
+        if (themeOverride !== 'default') {
+          probeEl.setAttribute('data-theme', themeOverride);
+        }
+        document.body.appendChild(probeEl);
+        targetEl = probeEl;
+      }
+    }
+
+    var cs = (typeof window !== 'undefined' && typeof getComputedStyle === 'function' && targetEl)
+      ? getComputedStyle(targetEl)
       : null;
 
-    var palette = {
-      bgCanvas:        readCssVar(cs, '--bg-canvas', '#151b10'),
-      bgPanel:         readCssVar(cs, '--bg-panel', '#212a1a'),
-      bgPanelInner:    readCssVar(cs, '--bg-panel-inner', '#1b2315'),
-      bgTimeline:      readCssVar(cs, '--bg-timeline', '#181f13'),
-      bgPreview:       readCssVar(cs, '--bg-preview', '#0f140b'),
-      borderDefault:   readCssVar(cs, '--border-default', '#2f3c24'),
-      borderSubtle:    readCssVar(cs, '--border-subtle', '#26311d'),
-      gridLineThin:    readCssVar(cs, '--grid-line-thin', 'rgba(199, 220, 156, 0.16)'),
-      colorPrimary:    readCssVar(cs, '--color-primary', '#c7dc9c'),
-      colorPrimaryHov: readCssVar(cs, '--color-primary-hover', '#d8e9b5'),
-      colorAccent:     readCssVar(cs, '--color-accent', '#9cb477'),
-      textPrimary:     readCssVar(cs, '--text-primary', '#e6f0d2'),
-      textSecondary:   readCssVar(cs, '--text-secondary', '#9fb08a'),
-      textMuted:       readCssVar(cs, '--text-muted', '#738560'),
-      trackVideo:      readCssVar(cs, '--track-video', '#c7dc9c'),
-      trackVideoDark:  readCssVar(cs, '--track-video-dark', '#6e8254'),
-      trackImage:      readCssVar(cs, '--track-image', '#d8e9b5'),
-      trackImageDark:  readCssVar(cs, '--track-image-dark', '#6e8254'),
-      trackAudio:      readCssVar(cs, '--track-audio', '#b3ca89'),
-      trackAudioDark:  readCssVar(cs, '--track-audio-dark', '#6e8254'),
-      trackAdj:        readCssVar(cs, '--track-adj', '#9cb477'),
-      trackAdjDark:    readCssVar(cs, '--track-adj-dark', '#4c5d39'),
-      trackColor:      readCssVar(cs, '--track-color', '#e4f0ca'),
-      trackColorDark:  readCssVar(cs, '--track-color-dark', '#748c5a'),
-      trackText:       readCssVar(cs, '--track-text', '#d5e6b1'),
-      trackTextDark:   readCssVar(cs, '--track-text-dark', '#6e8254'),
-      fontBrand:       readCssVar(cs, '--font-brand', 'sans-serif'),
-      fontMono:        readCssVar(cs, '--font-mono', 'monospace')
-    };
+    try {
+      var borderPanel = readCssVar(cs, '--border-panel', '#313d27');
+      var borderSubtle = readCssVar(cs, '--border-subtle', 'rgba(199, 220, 156, 0.26)');
+      var palette = {
+        themeId:         activeThemeId || 'default',
+        bgCanvas:        readCssVar(cs, '--bg-canvas', '#151b10'),
+        bgDashboard:     readCssVar(cs, '--bg-dashboard', '#1b2315'),
+        bgPanel:         readCssVar(cs, '--bg-panel', '#212a1a'),
+        bgPanelHover:    readCssVar(cs, '--bg-panel-hover', '#2b3622'),
+        bgPanelInner:    readCssVar(cs, '--bg-panel-inner', '#1b2315'),
+        bgTimeline:      readCssVar(cs, '--bg-timeline', '#181f13'),
+        bgPreview:       readCssVar(cs, '--bg-preview', '#0f140b'),
+        borderPanel:     borderPanel,
+        borderDefault:   borderPanel,
+        borderSubtle:    borderSubtle,
+        borderFocus:     readCssVar(cs, '--border-focus', '#c7dc9c'),
+        gridLineThin:    readCssVar(cs, '--grid-line-thin', 'rgba(199, 220, 156, 0.22)'),
+        gridLineMajor:   readCssVar(cs, '--grid-line-major', 'rgba(199, 220, 156, 0.50)'),
+        colorPrimary:    readCssVar(cs, '--color-primary', '#c7dc9c'),
+        colorPrimaryHov: readCssVar(cs, '--color-primary-hover', '#d8e9b5'),
+        colorPrimaryAct: readCssVar(cs, '--color-primary-active', '#9cb477'),
+        colorAccent:     readCssVar(cs, '--color-accent', '#9cb477'),
+        colorAccentSub:  readCssVar(cs, '--color-accent-subtle', '#6e8254'),
+        accentSubtle:    readCssVar(cs, '--accent-subtle', 'rgba(199, 220, 156, 0.18)'),
+        textPrimary:     readCssVar(cs, '--text-primary', '#c7dc9c'),
+        textSecondary:   readCssVar(cs, '--text-secondary', '#e2eecc'),
+        textMuted:       readCssVar(cs, '--text-muted', '#b4c49c'),
+        textDim:         readCssVar(cs, '--text-dim', '#7f9463'),
+        kfDefaultBg:     readCssVar(cs, '--kf-default-bg', '#151b10'),
+        kfDefaultBorder: readCssVar(cs, '--kf-default-border', '#a5b39a'),
+        kfActiveBg:      readCssVar(cs, '--kf-active-bg', '#9cb477'),
+        kfActiveBorder:  readCssVar(cs, '--kf-active-border', '#0f140b'),
+        kfSelectedBg:    readCssVar(cs, '--kf-selected-bg', '#ffffff'),
+        trackVideo:      readCssVar(cs, '--track-video', '#c7dc9c'),
+        trackVideoDark:  readCssVar(cs, '--track-video-dark', '#6e8254'),
+        trackImage:      readCssVar(cs, '--track-image', '#d8e9b5'),
+        trackImageDark:  readCssVar(cs, '--track-image-dark', '#6e8254'),
+        trackAudio:      readCssVar(cs, '--track-audio', '#b3ca89'),
+        trackAudioDark:  readCssVar(cs, '--track-audio-dark', '#6e8254'),
+        trackAdj:        readCssVar(cs, '--track-adj', '#9cb477'),
+        trackAdjDark:    readCssVar(cs, '--track-adj-dark', '#4c5d39'),
+        trackColor:      readCssVar(cs, '--track-color', '#e4f0ca'),
+        trackColorDark:  readCssVar(cs, '--track-color-dark', '#748c5a'),
+        trackText:       readCssVar(cs, '--track-text', '#d5e6b1'),
+        trackTextDark:   readCssVar(cs, '--track-text-dark', '#6e8254'),
+        fontBrand:       readCssVar(cs, '--font-brand', 'sans-serif'),
+        fontMono:        readCssVar(cs, '--font-mono', 'monospace')
+      };
 
-    var bgLum = parseColorLuminance(palette.bgCanvas);
-    palette.isLightTheme = bgLum > 0.55;
-    palette.darkInk = palette.isLightTheme ? palette.textPrimary : palette.bgCanvas;
-    palette.lightInk = palette.isLightTheme ? palette.bgCanvas : palette.textPrimary;
-    return palette;
+      var bgLum = parseColorLuminance(palette.bgCanvas);
+      palette.isLightTheme = bgLum > 0.55;
+      palette.darkInk = palette.isLightTheme ? palette.textPrimary : palette.bgCanvas;
+      palette.lightInk = palette.isLightTheme ? palette.bgCanvas : palette.textSecondary;
+      return palette;
+    } finally {
+      if (probeEl && probeEl.parentNode) {
+        probeEl.parentNode.removeChild(probeEl);
+      }
+    }
   }
 
   function resolveLayerTypeTag(layer) {
@@ -624,6 +694,45 @@
     return 1.0;
   }
 
+  function parseLayerTextAnimMeta(layer) {
+    if (!layer || layer.type !== 'text' || !layer.textParams || typeof layer.textParams !== 'object') {
+      return null;
+    }
+    var tp = layer.textParams;
+    var hasIn = (tp.animIn || tp.animation || 'none') !== 'none';
+    var hasMid = (tp.animMid || 'none') !== 'none';
+    var hasOut = (tp.animOut || 'none') !== 'none';
+    if (!hasIn && !hasMid && !hasOut) return null;
+    var inDur = Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8);
+    var midDur = Math.max(0.2, Number(tp.animMidDuration) || 1.5);
+    var outDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
+    return {
+      hasIn: hasIn,
+      hasMid: hasMid,
+      hasOut: hasOut,
+      inDur: inDur,
+      midDur: midDur,
+      outDur: outDur,
+      inLabel: 'IN ' + inDur.toFixed(1) + 's',
+      midLabel: 'MID ' + midDur.toFixed(1) + 's',
+      outLabel: 'OUT ' + outDur.toFixed(1) + 's'
+    };
+  }
+
+  function applyPaletteToParsedLayers(parsedLayers, palette) {
+    if (!Array.isArray(parsedLayers) || !palette) return;
+    for (var i = 0; i < parsedLayers.length; i++) {
+      var item = parsedLayers[i];
+      var col = getTrackColorsForType(item.type, palette);
+      var fillLum = parseColorLuminance(col.fill);
+      var dimLum = parseColorLuminance(col.dim);
+      item.fillColor = col.fill;
+      item.dimColor = col.dim;
+      item.fillTextColor = fillLum > 0.52 ? palette.darkInk : palette.lightInk;
+      item.dimTextColor = dimLum > 0.52 ? palette.darkInk : palette.lightInk;
+    }
+  }
+
   function createSession(config) {
     config = config || {};
     var ps = config.projectState || window.currentProjectState || {};
@@ -635,7 +744,8 @@
     var compH = config.compH || outH;
     var fps = parseInt(ps.fps || config.fps || 60, 10);
     var ppsBase = window.currentPixelsPerSecond || 80;
-    var palette = resolveThemePalette();
+    var themeOverride = config.theme || null;
+    var palette = resolveThemePalette(themeOverride);
     var glyphs = resolveFticonGlyphs();
     var highlightActive = config.highlightActive !== false;
     var beatmarks = parseProjectBeatmarks(ps, fps);
@@ -683,7 +793,8 @@
         dimColor: col.dim,
         fillTextColor: fillLum > 0.52 ? palette.darkInk : palette.lightInk,
         dimTextColor: dimLum > 0.52 ? palette.darkInk : palette.lightInk,
-        keyframes: extractLayerKeyframes(l)
+        keyframes: extractLayerKeyframes(l),
+        textAnim: parseLayerTextAnimMeta(l)
       });
     }
 
@@ -828,6 +939,7 @@
       mbShutterPhase: mbShutterPhase,
       mbSamples: mbSamples,
       mbSampleCanvas: mbSampleCanvas,
+      themeOverride: themeOverride,
       palette: palette,
       glyphs: glyphs,
       svgPaths: svgPaths,
@@ -1138,8 +1250,8 @@
     // 2. Top Header Bar (.editor-header)
     ctx.fillStyle = p.bgPanel;
     ctx.fillRect(0, session.headerY, w, session.headerH);
-    ctx.fillStyle = p.borderDefault;
-    ctx.fillRect(0, session.headerY + session.headerH - Math.max(1, Math.round(s * 0.5)), w, Math.max(1, Math.round(s * 0.5)));
+    ctx.fillStyle = p.borderSubtle;
+    ctx.fillRect(0, session.headerY + session.headerH - Math.max(1, Math.round(s * 0.6)), w, Math.max(1, Math.round(s * 0.6)));
 
     var headerMidY = session.headerY + session.headerH * 0.5;
     ctx.textBaseline = 'middle';
@@ -1150,10 +1262,10 @@
     ctx.textAlign = 'left';
     ctx.fillText(session.layers.length + ' Layer', session.pad, headerMidY);
 
-    // Right: Composition Resolution + FPS (e.g. "1080×1920 · 60 FPS")
+    // Right: Composition Resolution + FPS (e.g. "1080x1920 . 60 FPS")
     var specText = session.compW + '\u00d7' + session.compH + ' \u00b7 ' + safeFps + ' FPS';
     ctx.font = '600 ' + Math.round(12 * s) + 'px ' + p.fontMono;
-    ctx.fillStyle = p.textSecondary;
+    ctx.fillStyle = p.textMuted;
     ctx.textAlign = 'right';
     ctx.fillText(specText, w - session.pad, headerMidY);
 
@@ -1161,23 +1273,26 @@
     ctx.fillStyle = p.bgPreview;
     ctx.fillRect(session.previewX, session.previewY, session.previewAreaW, session.previewAreaH);
 
-    // 4. Controller Bar (.editor-controller — bottom of Left Pane in Landscape, or middle in Portrait)
+    // 4. Controller Bar (.editor-controller > .ctrl-buttons-row, full rounded-top outline in Portrait & Landscape)
     var trX = session.transportX;
     var trW = session.transportW;
+    var ctrlLw = Math.max(1, Math.round(s * 0.75));
+    var ctrlHalf = ctrlLw * 0.5;
+    var ctrlRad = Math.round(12 * s);
     ctx.fillStyle = p.bgPanel;
-    if (session.layout === 'mobile') {
-      drawTopRoundedRectPath(ctx, trX, session.transportY, trW, session.transportH, Math.round(14 * s));
-      ctx.fill();
-      ctx.strokeStyle = p.borderDefault;
-      ctx.lineWidth = Math.max(1, Math.round(s * 0.6));
-      ctx.stroke();
-      ctx.fillStyle = p.borderSubtle;
-      ctx.fillRect(trX, session.transportY + session.transportH - Math.max(1, Math.round(s * 0.5)), trW, Math.max(1, Math.round(s * 0.5)));
-    } else {
-      ctx.fillRect(trX, session.transportY, trW, session.transportH);
-      ctx.fillStyle = p.borderDefault;
-      ctx.fillRect(trX, session.transportY, trW, Math.max(1, Math.round(s * 0.6)));
-    }
+    drawTopRoundedRectPath(ctx, trX, session.transportY, trW, session.transportH, ctrlRad);
+    ctx.fill();
+    ctx.strokeStyle = p.borderSubtle;
+    ctx.lineWidth = ctrlLw;
+    drawTopRoundedRectPath(
+      ctx,
+      trX + ctrlHalf,
+      session.transportY + ctrlHalf,
+      Math.max(2, trW - ctrlLw),
+      Math.max(2, session.transportH - ctrlLw),
+      Math.max(2, ctrlRad - ctrlHalf)
+    );
+    ctx.stroke();
 
     var trMidY = session.transportY + session.transportH * 0.5;
     var tbIconSz = Math.round(18 * s);
@@ -1186,8 +1301,8 @@
     var c0 = trX + session.pad + colSpan * 0.5;
     var endDur = Math.max(0.5, totalDur || 5);
     var isPlayingNow = (frameIndex > 1) && (t < endDur - (0.75 / safeFps));
-    drawFticon(ctx, g.undo,     c0,               trMidY, tbIconSz, p.textMuted);
-    drawFticon(ctx, g.redo,     c0 + colSpan,     trMidY, tbIconSz, p.textMuted);
+    drawFticon(ctx, g.undo,     c0,               trMidY, tbIconSz, p.textDim);
+    drawFticon(ctx, g.redo,     c0 + colSpan,     trMidY, tbIconSz, p.textDim);
     drawSvgPathIcon(ctx, session.svgPaths.cameraView, c0 + colSpan * 2, trMidY, Math.round(19 * s), p.colorPrimary, false);
     drawFticon(ctx, g.previous, c0 + colSpan * 3, trMidY, tbIconSz, p.colorPrimary);
     var playBoxW = Math.round(40 * s);
@@ -1197,7 +1312,7 @@
     ctx.fillStyle = p.colorPrimary;
     drawRoundedRectPath(ctx, playBoxX, playBoxY, playBoxW, playBoxH, Math.round(6 * s));
     ctx.fill();
-    drawFticon(ctx, isPlayingNow ? g.pause : g.play, c0 + colSpan * 4, trMidY, Math.round(16 * s), p.bgCanvas);
+    drawFticon(ctx, isPlayingNow ? g.pause : g.play, c0 + colSpan * 4, trMidY, Math.round(16 * s), p.darkInk);
     drawFticon(ctx, g.next,     c0 + colSpan * 5, trMidY, tbIconSz, p.colorPrimary);
     drawFticon(ctx, g.more,     c0 + colSpan * 6, trMidY, tbIconSz, p.colorPrimary);
     var bmBtnX = c0 + colSpan * 7;
@@ -1231,8 +1346,8 @@
     ctx.fillStyle = p.bgTimeline;
     ctx.fillRect(session.timelineX, session.rulerY, session.timelineW, session.rulerH + session.tracksH);
 
-    ctx.fillStyle = p.borderDefault;
-    ctx.fillRect(session.timelineX, session.rulerY + session.rulerH - Math.max(1, Math.round(s * 0.5)), session.timelineW, Math.max(1, Math.round(s * 0.5)));
+    ctx.fillStyle = p.borderSubtle;
+    ctx.fillRect(session.timelineX, session.rulerY + session.rulerH - Math.max(1, Math.round(s * 0.6)), session.timelineW, Math.max(1, Math.round(s * 0.6)));
 
     var pps = session.timelinePps;
     var leftSec = t - (session.playheadX - session.timelineX) / pps;
@@ -1325,16 +1440,16 @@
         ctx.fillStyle = p.textPrimary;
         ctx.fillText(rLabel, tx + Math.round(4 * s), session.rulerY + Math.round(3 * s));
       } else if (isHalf) {
-        ctx.fillStyle = p.textMuted;
+        ctx.fillStyle = p.textDim;
         ctx.fillRect(tx, tickBottom - midH, Math.max(1, Math.round(s * 0.6)), midH);
       } else {
-        ctx.fillStyle = p.borderDefault;
+        ctx.fillStyle = p.borderSubtle;
         ctx.fillRect(tx, tickBottom - fineH, Math.max(1, Math.round(s * 0.5)), fineH);
       }
     }
     ctx.restore();
 
-    // Left selection-mode pill (#timeline-btn-selection-mode — anchored at timelineX in both Portrait & Landscape!)
+    // Left selection-mode pill (#timeline-btn-selection-mode, anchored at timelineX in both Portrait & Landscape)
     var selPillW = Math.round(32 * s);
     var selPillH = Math.round(24 * s);
     var selPillY = Math.round(session.rulerY + (session.rulerH - selPillH) * 0.5);
@@ -1343,7 +1458,7 @@
       drawRightRoundedRectPath(ctx, session.timelineX, selPillY, selPillW, selPillH, Math.round(8 * s));
       ctx.fill();
     }
-    var selColor = selectAll ? p.bgCanvas : p.textPrimary;
+    var selColor = selectAll ? p.darkInk : p.textPrimary;
     var selX = session.timelineX + selPillW * 0.48;
     var selY = selPillY + selPillH * 0.5;
     var selSz = Math.round(15 * s);
@@ -1372,7 +1487,7 @@
     ctx.rect(session.timelineX, session.tracksY, session.timelineW, session.tracksH);
     ctx.clip();
 
-    ctx.fillStyle = p.borderSubtle;
+    ctx.fillStyle = p.borderPanel;
     var maxSlot = Math.max(lastVisibleRow, firstVisibleRow + visibleLaneSlots);
     for (var dl = firstVisibleRow; dl <= maxSlot; dl++) {
       var lineY = Math.round(session.tracksY + topPadding + dl * session.rowPitch - session.scrollY + session.rowHeight + session.rowGap * 0.5);
@@ -1415,12 +1530,12 @@
           ctx.fillStyle = p.colorPrimary;
           drawLeftRoundedRectPath(ctx, barX - handleW, rowY, handleW, session.rowHeight, handleR);
           ctx.fill();
-          drawFticon(ctx, g.chevLeft, barX - handleW * 0.5, midRowY, chevSz, p.bgCanvas);
+          drawFticon(ctx, g.chevLeft, barX - handleW * 0.5, midRowY, chevSz, p.darkInk);
 
           ctx.fillStyle = p.colorPrimary;
           drawRightRoundedRectPath(ctx, barX + barW, rowY, handleW, session.rowHeight, handleR);
           ctx.fill();
-          drawFticon(ctx, g.chevRight, barX + barW + handleW * 0.5, midRowY, chevSz, p.bgCanvas);
+          drawFticon(ctx, g.chevRight, barX + barW + handleW * 0.5, midRowY, chevSz, p.darkInk);
 
           var drawX = Math.max(session.timelineX - 4, barX);
           var drawRight = Math.min(session.timelineX + session.timelineW + 4, barX + barW);
@@ -1438,26 +1553,94 @@
             ctx.rect(drawX + Math.round(2 * s), rowY, drawW - Math.round(4 * s), session.rowHeight);
             ctx.clip();
 
+            var ta = layer.textAnim;
+            var hasAnimBadges = Boolean(ta && barW > Math.round(54 * s));
+            var titleMidY = hasAnimBadges ? (rowY + session.rowHeight * 0.34) : midRowY;
+
             var contentX = Math.max(barX + Math.round(6 * s), session.timelineX + leftPillW + Math.round(6 * s));
             ctx.font = '800 ' + tagFontSize + 'px ' + p.fontBrand;
             var tagTextW = ctx.measureText(layer.typeTag).width;
             var tagBoxW = Math.round(tagTextW + 8 * s);
-            var tagBoxH = Math.round(14 * s);
-            var tagBoxY = Math.round(midRowY - tagBoxH * 0.5);
+            var tagBoxH = Math.round((hasAnimBadges ? 12 : 14) * s);
+            var tagBoxY = Math.round(titleMidY - tagBoxH * 0.5);
 
             ctx.fillStyle = p.colorPrimary;
             drawRoundedRectPath(ctx, contentX, tagBoxY, tagBoxW, tagBoxH, Math.round(3 * s));
             ctx.fill();
 
-            ctx.fillStyle = p.bgCanvas;
+            ctx.fillStyle = p.darkInk;
             ctx.textAlign = 'center';
             ctx.textBaseline = 'middle';
-            ctx.fillText(layer.typeTag, contentX + tagBoxW * 0.5, midRowY + 0.5);
+            ctx.fillText(layer.typeTag, contentX + tagBoxW * 0.5, titleMidY + 0.5);
 
             ctx.fillStyle = p.colorPrimary;
             ctx.textAlign = 'left';
-            ctx.font = '700 ' + barFontSize + 'px ' + p.fontBrand;
-            ctx.fillText(layer.name, contentX + tagBoxW + Math.round(5 * s), midRowY);
+            ctx.font = '700 ' + (hasAnimBadges ? Math.round(10 * s) : barFontSize) + 'px ' + p.fontBrand;
+            ctx.fillText(layer.name, contentX + tagBoxW + Math.round(5 * s), titleMidY);
+
+            if (hasAnimBadges) {
+              var badgeFontSz = Math.max(7, Math.round(7.4 * s));
+              var badgeH = Math.round(10.5 * s);
+              var badgeY = rowY + session.rowHeight - badgeH - Math.round(2 * s);
+              var badgeR = Math.round(2.5 * s);
+              ctx.font = '800 ' + badgeFontSz + 'px ' + p.fontBrand;
+              ctx.textAlign = 'center';
+              ctx.textBaseline = 'middle';
+
+              if (ta.hasIn) {
+                var inW = Math.min(barW * 0.46, Math.round(ta.inDur * pps));
+                var inEndX = barX + inW;
+                ctx.save();
+                ctx.strokeStyle = p.borderSubtle;
+                ctx.lineWidth = Math.max(1, Math.round(s * 0.6));
+                ctx.setLineDash([Math.round(2.5 * s), Math.round(2 * s)]);
+                ctx.beginPath();
+                ctx.moveTo(inEndX + 0.5, rowY + Math.round(2 * s));
+                ctx.lineTo(inEndX + 0.5, rowY + session.rowHeight - Math.round(2 * s));
+                ctx.stroke();
+                ctx.restore();
+
+                var inPillW = Math.round(ctx.measureText(ta.inLabel).width + 7 * s);
+                var inPillX = Math.max(barX + Math.round(4 * s), inEndX - inPillW - Math.round(3 * s));
+                ctx.fillStyle = p.colorPrimary;
+                drawRoundedRectPath(ctx, inPillX, badgeY, inPillW, badgeH, badgeR);
+                ctx.fill();
+                ctx.fillStyle = p.darkInk;
+                ctx.fillText(ta.inLabel, inPillX + inPillW * 0.5, badgeY + badgeH * 0.5 + 0.4);
+              }
+
+              if (ta.hasMid) {
+                var midPillW = Math.round(ctx.measureText(ta.midLabel).width + 7 * s);
+                var midPillX = Math.round(barX + (barW - midPillW) * 0.5);
+                ctx.fillStyle = p.colorPrimary;
+                drawRoundedRectPath(ctx, midPillX, badgeY, midPillW, badgeH, badgeR);
+                ctx.fill();
+                ctx.fillStyle = p.darkInk;
+                ctx.fillText(ta.midLabel, midPillX + midPillW * 0.5, badgeY + badgeH * 0.5 + 0.4);
+              }
+
+              if (ta.hasOut) {
+                var outW = Math.min(barW * 0.46, Math.round(ta.outDur * pps));
+                var outStartX = barX + barW - outW;
+                ctx.save();
+                ctx.strokeStyle = p.borderSubtle;
+                ctx.lineWidth = Math.max(1, Math.round(s * 0.6));
+                ctx.setLineDash([Math.round(2.5 * s), Math.round(2 * s)]);
+                ctx.beginPath();
+                ctx.moveTo(outStartX + 0.5, rowY + Math.round(2 * s));
+                ctx.lineTo(outStartX + 0.5, rowY + session.rowHeight - Math.round(2 * s));
+                ctx.stroke();
+                ctx.restore();
+
+                var outPillW = Math.round(ctx.measureText(ta.outLabel).width + 7 * s);
+                var outPillX = Math.min(barX + barW - outPillW - Math.round(4 * s), outStartX + Math.round(3 * s));
+                ctx.fillStyle = p.colorPrimary;
+                drawRoundedRectPath(ctx, outPillX, badgeY, outPillW, badgeH, badgeR);
+                ctx.fill();
+                ctx.fillStyle = p.darkInk;
+                ctx.fillText(ta.outLabel, outPillX + outPillW * 0.5, badgeY + badgeH * 0.5 + 0.4);
+              }
+            }
             ctx.restore();
           }
         } else {
@@ -1486,12 +1669,14 @@
 
         if (session.showKeyframes && layer.keyframes.length > 0) {
           var kfs = layer.keyframes;
-          ctx.fillStyle = p.bgCanvas;
-          ctx.strokeStyle = p.colorPrimary;
           ctx.lineWidth = Math.max(1.2, Math.round(1.2 * s));
           for (var ki = 0; ki < kfs.length; ki++) {
-            var kfX = Math.round(session.playheadX + (kfs[ki] - t) * pps);
+            var kfTime = kfs[ki];
+            var kfX = Math.round(session.playheadX + (kfTime - t) * pps);
             if (kfX < session.timelineX || kfX > session.timelineX + session.timelineW) continue;
+            var isKfNow = Math.abs(kfTime - t) <= frameTol * 1.5;
+            ctx.fillStyle = isKfNow ? p.kfActiveBg : p.kfDefaultBg;
+            ctx.strokeStyle = isKfNow ? p.kfActiveBorder : p.kfDefaultBorder;
             ctx.beginPath();
             ctx.moveTo(kfX, midRowY - kfSize);
             ctx.lineTo(kfX + kfSize, midRowY);
@@ -1521,7 +1706,7 @@
           ctx.fillStyle = p.colorPrimary;
           drawRightRoundedRectPath(ctx, session.timelineX, pillTopY, pillW, pillH, pillR);
           ctx.fill();
-          ctx.fillStyle = p.bgCanvas;
+          ctx.fillStyle = p.darkInk;
           ctx.beginPath();
           ctx.arc(session.timelineX + pillW * 0.46, pMidY, chkR, 0, Math.PI * 2);
           ctx.fill();
@@ -1544,7 +1729,7 @@
     // Vertical divider between Left & Right Panes in Landscape (idle handle pill is transparent)
     if (session.layout === 'desktop') {
       var splitX = session.timelineX;
-      ctx.fillStyle = p.borderDefault;
+      ctx.fillStyle = p.borderPanel;
       ctx.fillRect(splitX - Math.max(1, Math.round(s * 0.5)), session.headerH, Math.max(1, Math.round(s)), h - session.headerH);
     }
 
@@ -1747,6 +1932,13 @@
 
   function renderFrame(session, targetCanvas, compCanvas, t, frameIndex, fps, totalDur) {
     if (!session || !targetCanvas) return;
+    if (!session.themeOverride && typeof document !== 'undefined' && document.documentElement) {
+      var liveThemeId = document.documentElement.getAttribute('data-theme') || 'default';
+      if (!session.palette || session.palette.themeId !== liveThemeId) {
+        session.palette = resolveThemePalette(null);
+        applyPaletteToParsedLayers(session.layers, session.palette);
+      }
+    }
     var ctx = targetCanvas.getContext('2d');
     if (!ctx) return;
     ctx.imageSmoothingEnabled = true;
@@ -1829,6 +2021,7 @@
 
   window.InterfaceExportRenderer = {
     getOutputDims: getOutputDims,
+    resolveThemePalette: resolveThemePalette,
     createSession: createSession,
     renderFrame: renderFrame,
     disposeSession: disposeSession

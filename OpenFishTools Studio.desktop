@@ -1,0 +1,14 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=OpenFishTools Studio
+GenericName=Video Editor
+Comment=OpenFishTools Studio - WebAssembly NLE Video Editor
+Exec=bash -c "cd /media/wsa/WAHYU/GITHUB/OpenFishTools/Studio && bash run.sh"
+Icon=/media/wsa/WAHYU/GITHUB/OpenFishTools/Studio/assets/icon-512.png
+Terminal=true
+Categories=AudioVideo;Video;Graphics;
+Keywords=video;editor;nle;animation;
+StartupNotify=true
+StartupWMClass=OpenFishTools Studio
+

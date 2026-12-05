@@ -191,7 +191,12 @@
         });
         if (hasSelfBlur) return false;
       }
-      if (layer.type === 'text') return true;
+      if (layer.type === 'text') {
+        if (typeof window !== 'undefined' && window.Fish3DText && typeof window.Fish3DText.isAdvance3DActive === 'function' && window.Fish3DText.isAdvance3DActive(layer)) {
+          return false;
+        }
+        return true;
+      }
       if (!Array.isArray(layer.effects)) return false;
       return layer.effects.some(f => {
         if (!f || f.disabled) return false;
@@ -265,6 +270,9 @@
       const normIn = (typeof window !== 'undefined' && window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimIn === 'function')
         ? window.FishTextEngine.normalizeAnimIn(tp.animIn || tp.animation)
         : (tp.animIn || tp.animation || 'none');
+      const normMid = (typeof window !== 'undefined' && window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimMid === 'function')
+        ? window.FishTextEngine.normalizeAnimMid(tp.animMid)
+        : (tp.animMid || 'none');
       const normOut = (typeof window !== 'undefined' && window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimOut === 'function')
         ? window.FishTextEngine.normalizeAnimOut(tp.animOut)
         : (tp.animOut || 'none');
@@ -285,8 +293,8 @@
       // Layer not visible within this shutter window
       if (localT1 < 0 || localT0 > clipDur) return false;
 
-      // Continuous kinetic motions are active throughout clip
-      if (normIn === 'glitch' || normOut === 'glitch') {
+      // Continuous kinetic motions and Middle animations are active throughout clip
+      if (normIn === 'glitch' || normOut === 'glitch' || normMid !== 'none') {
         return true;
       }
 
@@ -294,23 +302,11 @@
       const outDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
       const outStartSec = Math.max(inDur, clipDur - outDur);
 
-      const aPosX = Number(tp.animPosX) || 0;
-      const aPosY = Number(tp.animPosY) || 0;
-      const aRot = Number(tp.animRotation) || 0;
-      const aScl = tp.animScale !== undefined && tp.animScale !== '' ? Number(tp.animScale) : 100;
-      const aOp = tp.animOpacity !== undefined && tp.animOpacity !== '' ? Number(tp.animOpacity) : 100;
-      const hasAnimator = aPosX !== 0 || aPosY !== 0 || aRot !== 0 || aScl !== 100 || aOp !== 100;
-      const hasAnimatorOut = (Number(tp.animOutPosX) || 0) !== 0 || (Number(tp.animOutPosY) || 0) !== 0 ||
-        (Number(tp.animOutRotation) || 0) !== 0 || (tp.animOutScale !== undefined && tp.animOutScale !== '' && Number(tp.animOutScale) !== 100) ||
-        (tp.animOutOpacity !== undefined && tp.animOutOpacity !== '' && Number(tp.animOutOpacity) !== 100);
-
-      const inActive = (normIn !== 'none' || hasAnimator);
-      if (inActive && localT0 < inDur && localT1 > 0) {
+      if (normIn !== 'none' && localT0 < inDur && localT1 > 0) {
         return true;
       }
 
-      const outActive = (normOut !== 'none' || hasAnimatorOut);
-      if (outActive && localT1 > outStartSec && localT0 < clipDur) {
+      if (normOut !== 'none' && localT1 > outStartSec && localT0 < clipDur) {
         return true;
       }
 
@@ -349,8 +345,18 @@
         return true;
       }
 
-      // Text glyph animation blur is rendered inside FishTextEngine (per-glyph shutter
-      // accumulation). Only layer transform motion should trigger layer multi-sampling here.
+      // Text glyph animation blur is rendered inside FishTextEngine for 2D/Classic 3D,
+      // whereas Advance 3D text renders per-glyph WebGL geometry and needs WebGL shutter sampling.
+      if (
+        checkLayer.type === 'text' &&
+        typeof window !== 'undefined' &&
+        window.Fish3DText &&
+        typeof window.Fish3DText.isAdvance3DActive === 'function' &&
+        window.Fish3DText.isAdvance3DActive(checkLayer) &&
+        this.hasTextMotion(checkLayer, currentSec, cfg, fps)
+      ) {
+        return true;
+      }
 
       if (typeof window.getLayerEffectivePropsAtTime !== 'function') return false;
 
@@ -817,7 +823,31 @@
           }
         }
       }
-      const motionTravel = Math.max(travel, fxInfo.travel || 0, waveTravel);
+      // Advance 3D Text per-glyph kinetic motion travel across shutter window
+      let text3dTravel = 0;
+      const rawTextLayer = layer._rawLayer || layer;
+      if (
+        rawTextLayer &&
+        rawTextLayer.type === 'text' &&
+        typeof window !== 'undefined' &&
+        window.Fish3DText &&
+        typeof window.Fish3DText.isAdvance3DActive === 'function' &&
+        window.Fish3DText.isAdvance3DActive(rawTextLayer) &&
+        window.FishTextEngine &&
+        typeof window.FishTextEngine.estimateGlyphShutterTravel === 'function'
+      ) {
+        const pps = window.currentPixelsPerSecond || 80;
+        const clipStart = rawTextLayer.startSec !== undefined ? rawTextLayer.startSec : ((rawTextLayer.startPx || 0) / pps);
+        const clipDur = rawTextLayer.durationSec !== undefined ? rawTextLayer.durationSec : ((rawTextLayer.widthPx || 400) / pps);
+        text3dTravel = window.FishTextEngine.estimateGlyphShutterTravel(
+          rawTextLayer,
+          tStart - clipStart,
+          (tStart + exposureTime) - clipStart,
+          clipDur
+        ) * (bufferScale || 1);
+      }
+
+      const motionTravel = Math.max(travel, fxInfo.travel || 0, waveTravel, text3dTravel);
       // Zero-overhead stationary layer bypass: static layers need only 1 pass
       if (!otherMove && !hasWave && !fxInfo.hasFxMotion && motionTravel <= 0.5) {
         return { n: 1, rect: null, travel: 0 };

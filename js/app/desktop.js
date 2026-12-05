@@ -1259,6 +1259,13 @@
             } else if (typeof window.syncTransformControllerValues === 'function') {
               window.syncTransformControllerValues();
             }
+            if (typeof window.syncEdit3DInspector === 'function') {
+              const selCur = curLayers.find(l => String(l.id) === String(window.selectedLayerId)) || target;
+              window.syncEdit3DInspector(selCur);
+            }
+            if (typeof window.syncTextControllerUI === 'function') {
+              window.syncTextControllerUI();
+            }
             if (typeof window.saveCurrentProjectLayers === 'function') window.saveCurrentProjectLayers(true);
             if (typeof window.renderTimelineLayers === 'function') window.renderTimelineLayers();
             if (typeof window.redrawComposition === 'function') window.redrawComposition();

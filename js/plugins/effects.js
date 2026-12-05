@@ -44,7 +44,9 @@
         render: guardedRender,
         renderPost: typeof def.renderPost === 'function' ? def.renderPost : null,
         onButtonClick: typeof def.onButtonClick === 'function' ? def.onButtonClick : null,
+        getExpandPadding: typeof def.getExpandPadding === 'function' ? def.getExpandPadding : null,
         isExpanding: !!def.isExpanding,
+        cameraDriven: !!def.cameraDriven,
         isExclusive3D: !!def.isExclusive3D
       };
       registry.set(def.id, registeredDef);
@@ -1099,7 +1101,65 @@
         const dist = fx.distance !== undefined ? fx.distance : 15;
         return op <= 0 || (blur <= 0 && dist <= 0);
       }
+      if (type === 'radial-blur') {
+        const amt = fx.amount !== undefined ? Number(fx.amount) : 35;
+        return Math.abs(amt) <= 0.05;
+      }
+      if (type === 'film-grain') {
+        const amt = fx.amount !== undefined ? Number(fx.amount) : 28;
+        return amt <= 0.05;
+      }
+      if (type === 'digital-glitch') {
+        const amt = fx.intensity !== undefined ? Number(fx.intensity) : 45;
+        return amt <= 0.05;
+      }
+      if (type === 'dither-diffusion' || type === 'halftone' || type === 'pixelate' || type === 'kaleidoscope' || type === 'ascii-art') {
+        const mix = fx.mix !== undefined ? Number(fx.mix) : 100;
+        return mix <= 0.05;
+      }
+      if (type === 'find-edges') {
+        const blend = fx.blendOriginal !== undefined ? Number(fx.blendOriginal) : 0;
+        return blend >= 99.95;
+      }
       return false;
+    },
+
+    isParamVisible(p, fx, def, layer) {
+      if (!p || !p.visibleIf) return true;
+      if (typeof p.visibleIf === 'function') {
+        try { return !!p.visibleIf(fx, layer); } catch (_) { return true; }
+      }
+      if (typeof p.visibleIf === 'object' && p.visibleIf !== null) {
+        const depParam = p.visibleIf.param;
+        const expectedVal = p.visibleIf.value;
+        const depDef = (def && Array.isArray(def.params)) ? def.params.find(dp => dp.id === depParam) : null;
+        const actualVal = (fx && fx[depParam] !== undefined) ? fx[depParam] : (depDef ? depDef.default : undefined);
+        const norm = (v) => {
+          if (v === true || v === 'true' || v === 'on') return '1';
+          if (v === false || v === 'false' || v === 'off') return '0';
+          return String(v);
+        };
+        const actualNorm = norm(actualVal);
+        if (Array.isArray(expectedVal)) {
+          return expectedVal.map(norm).includes(actualNorm);
+        }
+        return actualNorm === norm(expectedVal);
+      }
+      return true;
+    },
+
+    getVisibilitySignature(fx, layer) {
+      if (!fx) return '';
+      const def = FishEffectsRegistry.get(fx.type);
+      const paramsList = (def && Array.isArray(def.params)) ? def.params : [];
+      let sig = '';
+      for (let i = 0; i < paramsList.length; i++) {
+        const p = paramsList[i];
+        if (p && p.visibleIf) {
+          sig += this.isParamVisible(p, fx, def, layer) ? '1' : '0';
+        }
+      }
+      return sig;
     },
 
     hasNonIdentityEffects(layer) {
@@ -1194,10 +1254,50 @@
         const cw = targetCanvas ? targetCanvas.width : (bw * 2);
         const ch = targetCanvas ? targetCanvas.height : (bh * 2);
         const maxDim = 4096;
-        pipeW = Math.max(bw, Math.min(cw, maxDim));
-        pipeH = Math.max(bh, Math.min(ch, maxDim));
-        offX = Math.round((pipeW - bw) / 2);
-        offY = Math.round((pipeH - bh) / 2);
+        let mappedViaTransform = false;
+        if (targetCanvas && typeof ctx.getTransform === 'function') {
+          const T = ctx.getTransform();
+          const isIdentity = (
+            Math.abs(T.a - 1) < 1e-4 && Math.abs(T.b) < 1e-4 &&
+            Math.abs(T.c) < 1e-4 && Math.abs(T.d - 1) < 1e-4 &&
+            Math.abs(T.e) < 1e-3 && Math.abs(T.f) < 1e-3
+          );
+          if (!isIdentity) {
+            const det = T.a * T.d - T.b * T.c;
+            if (Math.abs(det) > 1e-6) {
+              const invDet = 1 / det;
+              let minLx = normBounds.x, maxLx = normBounds.x + bw;
+              let minLy = normBounds.y, maxLy = normBounds.y + bh;
+              for (let ci = 0; ci < 4; ci++) {
+                const sx = (ci === 1 || ci === 2) ? cw : 0;
+                const sy = (ci >= 2) ? ch : 0;
+                const dx = sx - T.e;
+                const dy = sy - T.f;
+                const lx = (T.d * dx - T.c * dy) * invDet;
+                const ly = (-T.b * dx + T.a * dy) * invDet;
+                if (lx < minLx) minLx = lx;
+                if (lx > maxLx) maxLx = lx;
+                if (ly < minLy) minLy = ly;
+                if (ly > maxLy) maxLy = ly;
+              }
+              const wantW = Math.ceil(maxLx - Math.floor(minLx));
+              const wantH = Math.ceil(maxLy - Math.floor(minLy));
+              if (wantW <= maxDim && wantH <= maxDim) {
+                offX = Math.max(0, Math.round(normBounds.x - Math.floor(minLx)));
+                offY = Math.max(0, Math.round(normBounds.y - Math.floor(minLy)));
+                pipeW = Math.max(bw + offX, wantW);
+                pipeH = Math.max(bh + offY, wantH);
+                mappedViaTransform = true;
+              }
+            }
+          }
+        }
+        if (!mappedViaTransform) {
+          pipeW = Math.max(bw, Math.min(cw, maxDim));
+          pipeH = Math.max(bh, Math.min(ch, maxDim));
+          offX = Math.round((pipeW - bw) / 2);
+          offY = Math.round((pipeH - bh) / 2);
+        }
       }
 
       const lastIdx = renderEffects.length - 1;
@@ -1215,11 +1315,12 @@
             const steps = [];
             for (let k = i; k <= j; k++) {
               const isFinal = (k === lastIdx);
+              const isAlreadyPadded = hasExpandingFx && k > 0;
               steps.push({
                 fx: renderEffects[k],
                 def: FishEffectsRegistry.get(renderEffects[k].type),
-                rect: { x: offX, y: offY, w: bw, h: bh },
-                size: isFinal ? { w: finalBounds.w, h: finalBounds.h } : { w: bw, h: bh },
+                rect: isAlreadyPadded ? { x: 0, y: 0, w: pipeW, h: pipeH } : { x: offX, y: offY, w: bw, h: bh },
+                size: (isFinal || isAlreadyPadded) ? { w: finalBounds.w, h: finalBounds.h } : { w: bw, h: bh },
                 unitScale: normBounds.unitScale
               });
             }
@@ -1237,7 +1338,11 @@
               }
               const cbuf = this._getPipelineCanvas(j % 2, pipeW, pipeH);
               cbuf.ctx.clearRect(0, 0, pipeW, pipeH);
-              cbuf.ctx.drawImage(r.canvas, 0, r.oy, r.rw, r.rh, offX, offY, bw, bh);
+              if (hasExpandingFx && j > 0) {
+                cbuf.ctx.drawImage(r.canvas, 0, r.oy, r.rw, r.rh, 0, 0, pipeW, pipeH);
+              } else {
+                cbuf.ctx.drawImage(r.canvas, 0, r.oy, r.rw, r.rh, offX, offY, bw, bh);
+              }
               currentSource = cbuf.canvas;
               i = j;
               continue;
@@ -1249,11 +1354,14 @@
         const fx = renderEffects[i];
         const def = FishEffectsRegistry.get(fx.type);
         const isLast = (i === lastIdx);
+        const isAlreadyPadded = hasExpandingFx && i > 0;
         const buf = this._getPipelineCanvas(i % 2, pipeW, pipeH);
         const targetCtx = isLast ? ctx : buf.ctx;
         const targetBounds = isLast
           ? finalBounds
-          : { x: offX, y: offY, w: bw, h: bh, bufferScale: normBounds.bufferScale, unitScale: normBounds.unitScale };
+          : (isAlreadyPadded
+            ? { x: 0, y: 0, w: pipeW, h: pipeH, bufferScale: normBounds.bufferScale, unitScale: normBounds.unitScale, baseW: normBounds.baseW, baseH: normBounds.baseH }
+            : { x: offX, y: offY, w: bw, h: bh, bufferScale: normBounds.bufferScale, unitScale: normBounds.unitScale, baseW: normBounds.baseW, baseH: normBounds.baseH });
 
         if (!isLast) {
           buf.ctx.clearRect(0, 0, pipeW, pipeH);
@@ -1413,21 +1521,8 @@
         if (processedParams.has(p.id)) continue;
 
         // Dynamic visibility check: if p.visibleIf is defined, check if parameter should be displayed
-        if (p.visibleIf) {
-          let isVisible = true;
-          if (typeof p.visibleIf === 'function') {
-            try { isVisible = !!p.visibleIf(fx, layer); } catch (_) { isVisible = true; }
-          } else if (typeof p.visibleIf === 'object' && p.visibleIf !== null) {
-            const depParam = p.visibleIf.param;
-            const expectedVal = p.visibleIf.value;
-            const actualVal = fx[depParam] !== undefined ? fx[depParam] : (def && def.params ? (def.params.find(dp => dp.id === depParam)?.default) : undefined);
-            if (Array.isArray(expectedVal)) {
-              isVisible = expectedVal.map(String).includes(String(actualVal));
-            } else {
-              isVisible = String(actualVal) === String(expectedVal);
-            }
-          }
-          if (!isVisible) continue;
+        if (p.visibleIf && !this.isParamVisible(p, fx, def, layer)) {
+          continue;
         }
 
         const type = p.type || 'number';
@@ -1988,7 +2083,7 @@
         const min = fx.min !== undefined ? fx.min : (p.min !== undefined ? p.min : -100);
         const max = fx.max !== undefined ? fx.max : (p.max !== undefined ? p.max : 100);
         const step = fx.step !== undefined ? fx.step : (p.step !== undefined ? p.step : 1);
-        const unit = fx.unit !== undefined ? fx.unit : (p.unit || '%');
+        const unit = fx.unit !== undefined ? fx.unit : (p.unit !== undefined ? p.unit : '%');
         const isDecimal = (step < 1) || unit === 'x' || unit.includes('.');
         const rawVal = (effFx && effFx[p.id] !== undefined) ? effFx[p.id] : (fx[p.id] !== undefined ? fx[p.id] : (p.default || 0));
         const numVal = isDecimal
@@ -2039,9 +2134,10 @@
         `);
       }
       const controlsHTML = controlsHTMLArr.join('');
+      const visSig = this.getVisibilitySignature(fx, layer);
 
       return `
-        <div class="effects-card ${isExpanded ? 'is-expanded' : ''}" data-effect-id="${fx.id}" data-last-mode="${fx.mode || ''}">
+        <div class="effects-card ${isExpanded ? 'is-expanded' : ''}" data-effect-id="${fx.id}" data-last-mode="${fx.mode || ''}" data-vis-sig="${visSig}">
           <div class="effects-card-swipe-bg" aria-hidden="true">
             <i class="fticon fticon-delete-beatmark effects-swipe-trash-icon" aria-hidden="true"></i>
             <span class="effects-swipe-label">Delete</span>
@@ -2373,6 +2469,113 @@
 
       // Initial SVG render
       updateSVG();
+    },
+
+    // Shared Single-Context WebGL2/WebGL1 Pool for all 2D GPU Post-Processing Effects
+    // Prevents browser WebGL context exhaustion (max 8-16 contexts) when stacking multiple effects + 3D layers.
+    _sharedGLState: null,
+    _sharedGLFailed: false,
+
+    getSharedGL(options) {
+      if (this._sharedGLFailed || typeof document === 'undefined') return null;
+      const needWebGL2 = !!(options && options.requireWebGL2);
+
+      if (this._sharedGLState && this._sharedGLState.gl && this._sharedGLState.gl.isContextLost()) {
+        this._sharedGLState.gl = null;
+      }
+
+      if (!this._sharedGLState || !this._sharedGLState.gl) {
+        try {
+          const canvas = (this._sharedGLState && this._sharedGLState.canvas) || document.createElement('canvas');
+          if (!canvas._sharedContextEventsBound) {
+            canvas._sharedContextEventsBound = true;
+            canvas.addEventListener('webglcontextlost', (e) => {
+              if (e && typeof e.preventDefault === 'function') e.preventDefault();
+              if (this._sharedGLState) {
+                this._sharedGLState.gl = null;
+                this._sharedGLState.gen++;
+              }
+            }, false);
+            canvas.addEventListener('webglcontextrestored', () => {
+              if (this._sharedGLState) {
+                this._sharedGLState.gl = null;
+                this._sharedGLState.gen++;
+              }
+            }, false);
+          }
+
+          const ctxOpts = {
+            alpha: true,
+            depth: false,
+            stencil: false,
+            antialias: false,
+            premultipliedAlpha: true,
+            preserveDrawingBuffer: false
+          };
+
+          let isWebGL2 = true;
+          let gl = canvas.getContext('webgl2', ctxOpts);
+          if (!gl) {
+            isWebGL2 = false;
+            gl = canvas.getContext('webgl', ctxOpts) || canvas.getContext('experimental-webgl', ctxOpts);
+          }
+          if (!gl || gl.isContextLost()) {
+            this._sharedGLFailed = true;
+            return null;
+          }
+
+          const maxTexSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096;
+          const prevGen = this._sharedGLState ? (this._sharedGLState.gen + 1) : 1;
+          this._sharedGLState = {
+            canvas: canvas,
+            gl: gl,
+            isWebGL2: isWebGL2,
+            maxTexSize: maxTexSize,
+            gen: prevGen
+          };
+        } catch (err) {
+          console.warn('[FishEffects] Shared WebGL pool init failed:', err);
+          this._sharedGLFailed = true;
+          return null;
+        }
+      }
+
+      if (needWebGL2 && !this._sharedGLState.isWebGL2) {
+        return null;
+      }
+
+      const st = this._sharedGLState;
+      const gl = st.gl;
+      if (typeof gl.bindVertexArray === 'function') {
+        gl.bindVertexArray(null);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, null);
+      for (let attr = 1; attr < 4; attr++) {
+        try { gl.disableVertexAttribArray(attr); } catch (_) {}
+      }
+      gl.activeTexture(gl.TEXTURE0);
+      gl.disable(gl.DEPTH_TEST);
+      gl.disable(gl.CULL_FACE);
+      gl.disable(gl.SCISSOR_TEST);
+      gl.disable(gl.BLEND);
+      gl.colorMask(true, true, true, true);
+      const flipY = !!(options && options.flipY);
+      const premultiply = (options && options.premultiplyUnpack !== undefined) ? !!options.premultiplyUnpack : true;
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, flipY);
+      gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, premultiply);
+
+      if (options && options.width > 0 && options.height > 0) {
+        const w = Math.max(1, Math.min(st.maxTexSize, Math.round(options.width)));
+        const h = Math.max(1, Math.min(st.maxTexSize, Math.round(options.height)));
+        if (st.canvas.width !== w || st.canvas.height !== h) {
+          st.canvas.width = w;
+          st.canvas.height = h;
+        }
+        gl.viewport(0, 0, w, h);
+      }
+
+      return st;
     }
   };
 

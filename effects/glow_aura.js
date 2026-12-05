@@ -6,6 +6,7 @@
   // WebGL GPU Engine for Boris FX Sapphire S_GlowAura
   let _glCanvas = null;
   let _gl = null;
+  let _glGen = -1;
   let _auraProg = null;
   let _posBuf = null;
   let _uvBuf = null;
@@ -23,17 +24,30 @@
   let _fallbackCtx = null;
 
   function initGL() {
-    if (_gl && _auraProg) return true;
     if (_glFailed || typeof document === 'undefined') return false;
+    const shared = (window && window.FishEffects && typeof window.FishEffects.getSharedGL === 'function')
+      ? window.FishEffects.getSharedGL({ flipY: false, premultiplyUnpack: true })
+      : null;
+
+    if (shared) {
+      if (_gl === shared.gl && _glGen === shared.gen && _auraProg) return true;
+      _glCanvas = shared.canvas;
+      _gl = shared.gl;
+      _glGen = shared.gen;
+      _auraProg = null;
+    } else if (_gl && _auraProg) {
+      return true;
+    }
 
     try {
-      if (!_glCanvas) _glCanvas = document.createElement('canvas');
-      const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true };
-      const gl = _glCanvas.getContext('webgl2', opts) ||
-                 _glCanvas.getContext('webgl', opts) ||
-                 _glCanvas.getContext('experimental-webgl', opts);
-      if (!gl) { _glFailed = true; return false; }
-      _gl = gl;
+      let gl = _gl;
+      if (!shared) {
+        if (!_glCanvas) _glCanvas = document.createElement('canvas');
+        const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true };
+        gl = _glCanvas.getContext('webgl2', opts) || _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
+        if (!gl) { _glFailed = true; return false; }
+        _gl = gl;
+      }
 
       const vs = [
         'attribute vec2 a_pos;',

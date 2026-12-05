@@ -1,15 +1,9 @@
 #!/usr/bin/env bash
 # ===================================================
-#   FishTools Studio - macOS Server Launcher
+#   OpenFishTools Studio - macOS Server Launcher
 # ===================================================
 
-# Target FishTools Studio (wasm) if available
-WASM_DIR="$(dirname "$0")/../FishTools Studio (wasm)"
-if [ -d "$WASM_DIR" ]; then
-  cd "$WASM_DIR" || exit 1
-else
-  cd "$(dirname "$0")" || exit 1
-fi
+cd "$(dirname "$0")" || exit 1
 
 # Ensure Node and common package manager paths are available in GUI / Terminal session
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
@@ -26,15 +20,8 @@ if [ -n "$OLD_PID" ]; then
   sleep 0.4
 fi
 
-# Build WebAssembly binary if missing
-if [ ! -f "assets/wasm/fishtools-core.wasm" ]; then
-  echo "[WASM] Mengompilasi modul WebAssembly..."
-  npm run build:wasm
-fi
-
 clear
-echo "  OpenFishTools Studio (WASM Core Accelerated)"
-echo "  Core Engine   : WebAssembly High-Performance 3D Matrix & Perspective"
+echo "  OpenFishTools Studio"
 echo "  Local Server  : http://localhost:3000"
 echo "  Desktop Route : http://localhost:3000/desktop"
 echo "  Editor Route  : http://localhost:3000/editor"

@@ -6,6 +6,7 @@
   // WebGL hardware acceleration pipeline state for Turbulent Displace
   let _glCanvas = null;
   let _gl = null;
+  let _glGen = -1;
   let _glProg = null;
   let _glUniforms = null;
   let _posBuf = null;
@@ -222,33 +223,30 @@
   ].join('\n');
 
   function initTurbulentGL() {
-    if (_gl && _glProg) return true;
-    if (_glFailed) return false;
-    if (typeof document === 'undefined') return false;
+    if (_glFailed || typeof document === 'undefined') return false;
+    const shared = (window && window.FishEffects && typeof window.FishEffects.getSharedGL === 'function')
+      ? window.FishEffects.getSharedGL({ flipY: false, premultiplyUnpack: true })
+      : null;
+
+    if (shared) {
+      if (_gl === shared.gl && _glGen === shared.gen && _glProg) return true;
+      _glCanvas = shared.canvas;
+      _gl = shared.gl;
+      _glGen = shared.gen;
+      _glProg = null;
+    } else if (_gl && _glProg) {
+      return true;
+    }
 
     try {
-      if (!_glCanvas) {
-        _glCanvas = document.createElement('canvas');
+      let gl = _gl;
+      if (!shared) {
+        if (!_glCanvas) _glCanvas = document.createElement('canvas');
+        const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
+        gl = _glCanvas.getContext('webgl2', opts) || _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
+        if (!gl) { _glFailed = true; return false; }
+        _gl = gl;
       }
-
-      const opts = {
-        alpha: true,
-        depth: false,
-        stencil: false,
-        antialias: false,
-        premultipliedAlpha: true,
-        preserveDrawingBuffer: false
-      };
-
-      const gl = _glCanvas.getContext('webgl2', opts) ||
-                 _glCanvas.getContext('webgl', opts) ||
-                 _glCanvas.getContext('experimental-webgl', opts);
-
-      if (!gl) {
-        _glFailed = true;
-        return false;
-      }
-      _gl = gl;
 
       function compileShader(type, src) {
         const s = gl.createShader(type);

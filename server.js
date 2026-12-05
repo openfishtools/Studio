@@ -11,9 +11,60 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 
-const PORT = process.env.PORT || 3000;
 const ROOT = __dirname;
 const ENABLE_TUNNEL = process.argv.includes('--tunnel');
+
+// Lightweight zero-dependency .env loader (must run before reading process.env config)
+function loadEnv() {
+  const envPath = path.join(ROOT, '.env');
+  if (fs.existsSync(envPath)) {
+    try {
+      const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/);
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eqIdx = trimmed.indexOf('=');
+        if (eqIdx !== -1) {
+          const key = trimmed.slice(0, eqIdx).trim();
+          const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
+          if (!process.env[key]) process.env[key] = val;
+        }
+      }
+    } catch (_) {}
+  }
+}
+loadEnv();
+
+function resolveBindHost() {
+  const hostFlagIdx = process.argv.indexOf('--host');
+  if (hostFlagIdx !== -1 && process.argv[hostFlagIdx + 1]) {
+    return process.argv[hostFlagIdx + 1];
+  }
+  return process.env.HOST || '127.0.0.1';
+}
+
+const PORT = Number(process.env.PORT) || 3000;
+const HOST = resolveBindHost();
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isDirectLocalDevRequest(req) {
+  if (ENABLE_TUNNEL || process.env.VERCEL || process.env.NODE_ENV === 'production') {
+    return false;
+  }
+  if (req.headers['cf-connecting-ip'] || req.headers['cf-ray'] || req.headers['x-forwarded-for']) {
+    return false;
+  }
+  const addr = req.socket && req.socket.remoteAddress;
+  return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
+}
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -22,6 +73,7 @@ const MIME_TYPES = {
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.webp': 'image/webp',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
   '.gif': 'image/gif',
@@ -31,7 +83,6 @@ const MIME_TYPES = {
   '.ttf': 'font/ttf',
   '.wasm': 'application/wasm',
   '.xml': 'application/xml; charset=utf-8',
-  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.glb': 'model/gltf-binary',
   '.gltf': 'model/gltf+json',
   '.bin': 'application/octet-stream',
@@ -80,23 +131,25 @@ try {
   scanEffectsLive = effectsMod.scanEffects;
 } catch (_) {}
 
-// Initial sync of effects manifest and loader
-if (typeof syncEffects === 'function') {
+// Initial sync & file watcher only when launched as standalone server
+if (require.main === module) {
+  if (typeof syncEffects === 'function') {
+    try {
+      syncEffects();
+    } catch (_) {}
+  }
+
+  // Auto-sync wrangler.jsonc from .env if template exists
   try {
-    syncEffects();
+    const wranglerMod = require('./scripts/prepare-wrangler.js');
+    if (typeof wranglerMod.syncWranglerConfig === 'function') {
+      wranglerMod.syncWranglerConfig();
+    }
   } catch (_) {}
 }
 
-// Auto-sync wrangler.jsonc from .env if template exists
-try {
-  const wranglerMod = require('./scripts/prepare-wrangler.js');
-  if (typeof wranglerMod.syncWranglerConfig === 'function') {
-    wranglerMod.syncWranglerConfig();
-  }
-} catch (_) {}
-
 // File watcher for local dev auto-reload
-if (!process.env.VERCEL) {
+if (require.main === module && !process.env.VERCEL) {
   let debounceTimer = null;
   let isAutoSyncingVersion = false;
   try {
@@ -153,25 +206,6 @@ if (!process.env.VERCEL) {
   } catch (err) {}
 }
 
-// Lightweight zero-dependency .env loader
-function loadEnv() {
-  const envPath = path.join(ROOT, '.env');
-  if (fs.existsSync(envPath)) {
-    try {
-      const lines = fs.readFileSync(envPath, 'utf-8').split(/\r?\n/);
-      for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || trimmed.startsWith('#')) continue;
-        const eqIdx = trimmed.indexOf('=');
-        if (eqIdx !== -1) {
-          const key = trimmed.slice(0, eqIdx).trim();
-          const val = trimmed.slice(eqIdx + 1).trim().replace(/^["']|["']$/g, '');
-          if (!process.env[key]) process.env[key] = val;
-        }
-      }
-    } catch (_) {}
-  }
-}
 // In-memory sliding window IP rate limiter (10 shares / minute / IP)
 const shareRateLimitMap = new Map();
 function checkShareRateLimit(ip) {
@@ -186,17 +220,28 @@ function checkShareRateLimit(ip) {
   return true;
 }
 // Clean up expired rate limiter entries periodically
-setInterval(() => {
+const _rateLimitCleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [ip, entry] of shareRateLimitMap.entries()) {
     if (now > entry.resetTime) shareRateLimitMap.delete(ip);
   }
 }, 120000);
+if (_rateLimitCleanupTimer && typeof _rateLimitCleanupTimer.unref === 'function') {
+  _rateLimitCleanupTimer.unref();
+}
 
 function handleRequest(req, res) {
   const host = req.headers.host || `localhost:${PORT}`;
-  const parsedUrl = new URL(req.url, `http://${host}`);
-  let pathname = decodeURIComponent(parsedUrl.pathname);
+  let parsedUrl;
+  let pathname;
+  try {
+    parsedUrl = new URL(req.url, `http://${host}`);
+    pathname = decodeURIComponent(parsedUrl.pathname);
+  } catch (_) {
+    res.writeHead(400, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('400 Bad Request');
+    return;
+  }
 
   if (pathname === '/.well-known/assetlinks.json') {
     const assetLinksPath = path.join(ROOT, '.well-known', 'assetlinks.json');
@@ -245,10 +290,10 @@ function handleRequest(req, res) {
     }
   }
 
-  // Debug endpoint — local dev only, NEVER exposed in production
+  // Debug endpoint - local loopback dev only, never exposed in production or tunnels
   if (pathname === '/__debug') {
-    if (process.env.VERCEL || process.env.NODE_ENV === 'production') {
-      res.writeHead(404, { 'Content-Type': 'text/plain' });
+    if (!isDirectLocalDevRequest(req)) {
+      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
       return;
     }
@@ -285,29 +330,133 @@ function handleRequest(req, res) {
     return;
   }
 
-  // API: Save generated 3D primitive thumbnail renders
+  // API: Save generated 3D primitive thumbnail renders (strict local loopback dev only)
   if (req.method === 'POST' && pathname === '/api/save-primitives') {
-    let body = '';
-    req.on('data', chunk => { body += chunk; });
+    if (!isDirectLocalDevRequest(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Forbidden outside local loopback session' }));
+      return;
+    }
+    const MAX_PRIM_BODY = 8 * 1024 * 1024;
+    let bodyBytes = 0;
+    let aborted = false;
+    const chunks = [];
+    req.on('data', chunk => {
+      if (aborted) return;
+      bodyBytes += chunk.length;
+      if (bodyBytes > MAX_PRIM_BODY) {
+        aborted = true;
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Payload exceeds 8MB limit' }));
+        try { req.destroy(); } catch (_) {}
+        return;
+      }
+      chunks.push(chunk);
+    });
     req.on('end', () => {
+      if (aborted) return;
       try {
+        const body = Buffer.concat(chunks).toString('utf-8');
         const data = JSON.parse(body);
-        const primDir = path.join(ROOT, 'assets', 'primitives');
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid payload object' }));
+          return;
+        }
+        const primDir = path.resolve(ROOT, 'assets', 'primitives');
         if (!fs.existsSync(primDir)) fs.mkdirSync(primDir, { recursive: true });
         for (const [name, dataUrl] of Object.entries(data)) {
+          if (!/^[a-z0-9_-]{1,32}$/i.test(name)) continue;
           if (typeof dataUrl === 'string' && dataUrl.startsWith('data:image/png;base64,')) {
-            const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
-            fs.writeFileSync(path.join(primDir, `${name}.png`), Buffer.from(base64, 'base64'));
+            const outPath = path.resolve(primDir, `${name}.png`);
+            if (!outPath.startsWith(primDir + path.sep)) continue;
+            const base64 = dataUrl.slice('data:image/png;base64,'.length);
+            fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
           }
         }
-        res.writeHead(200, {
-          'Content-Type': 'application/json',
-          'Access-Control-Allow-Origin': '*'
-        });
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(JSON.stringify({ ok: true }));
       } catch (e) {
-        res.writeHead(400, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ error: e.message }));
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
+      }
+    });
+    return;
+  }
+
+  // API: Save generated effect & category thumbnails from tools/effect-thumb-generator.html (strict local loopback dev only)
+  if (req.method === 'POST' && pathname === '/api/save-effect-thumbs') {
+    if (!isDirectLocalDevRequest(req)) {
+      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
+      res.end(JSON.stringify({ error: 'Forbidden outside local loopback session' }));
+      return;
+    }
+    const MAX_THUMB_BODY = 8 * 1024 * 1024;
+    let bodyBytes = 0;
+    let aborted = false;
+    const chunks = [];
+    req.on('data', chunk => {
+      if (aborted) return;
+      bodyBytes += chunk.length;
+      if (bodyBytes > MAX_THUMB_BODY) {
+        aborted = true;
+        res.writeHead(413, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Payload exceeds 8MB limit' }));
+        try { req.destroy(); } catch (_) {}
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        const body = Buffer.concat(chunks).toString('utf-8');
+        const data = JSON.parse(body);
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+          res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+          res.end(JSON.stringify({ error: 'Invalid payload object' }));
+          return;
+        }
+        const thumbsDir = path.resolve(ROOT, 'assets', 'effects', 'thumbs');
+        const catsDir = path.resolve(ROOT, 'assets', 'effects', 'categories');
+        const stockDir = path.resolve(ROOT, 'tools', 'effect-thumb-generator', 'stock');
+        if (!fs.existsSync(thumbsDir)) fs.mkdirSync(thumbsDir, { recursive: true });
+        if (!fs.existsSync(catsDir)) fs.mkdirSync(catsDir, { recursive: true });
+        if (data.stock && !fs.existsSync(stockDir)) fs.mkdirSync(stockDir, { recursive: true });
+
+        const saved = [];
+        const writeGroup = (entries, targetDir, relPrefix) => {
+          if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return;
+          for (const [slug, dataUrl] of Object.entries(entries)) {
+            if (!/^[a-z0-9_-]{1,48}$/i.test(slug)) continue;
+            if (typeof dataUrl !== 'string') continue;
+            let ext = null;
+            let prefixLen = 0;
+            if (dataUrl.startsWith('data:image/webp;base64,')) {
+              ext = 'webp';
+              prefixLen = 'data:image/webp;base64,'.length;
+            } else if (dataUrl.startsWith('data:image/png;base64,')) {
+              ext = 'png';
+              prefixLen = 'data:image/png;base64,'.length;
+            }
+            if (!ext) continue;
+            const outPath = path.resolve(targetDir, `${slug}.${ext}`);
+            if (!outPath.startsWith(targetDir + path.sep)) continue;
+            const base64 = dataUrl.slice(prefixLen);
+            fs.writeFileSync(outPath, Buffer.from(base64, 'base64'));
+            saved.push(`${relPrefix}/${slug}.${ext}`);
+          }
+        };
+
+        writeGroup(data.thumbs, thumbsDir, 'assets/effects/thumbs');
+        writeGroup(data.categories, catsDir, 'assets/effects/categories');
+        writeGroup(data.stock, stockDir, 'tools/effect-thumb-generator/stock');
+
+        res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ ok: true, saved }));
+      } catch (_) {
+        res.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        res.end(JSON.stringify({ error: 'Invalid JSON payload' }));
       }
     });
     return;
@@ -364,24 +513,62 @@ function handleRequest(req, res) {
           return;
         }
 
+        const MAX_STREAM_BYTES = 16 * 1024 * 1024;
+        const declaredLen = parseInt(req.headers['content-length'] || '0', 10);
+        if (Number.isFinite(declaredLen) && declaredLen > MAX_STREAM_BYTES) {
+          res.writeHead(413, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+          res.end(JSON.stringify({
+            error: 'Project exceeds maximum upload limit of 15MB. Please save the project to your local device (Download Project .ofts).'
+          }));
+          try { req.destroy(); } catch (_) {}
+          return;
+        }
+
         const protocol = req.headers['x-forwarded-proto'] || 'http';
         const host = req.headers.host || `localhost:${PORT}`;
         const origin = `${protocol}://${host}`;
 
+        let streamedBytes = 0;
+        let streamExceeded = false;
         const request = new Request(`${origin}${req.url}`, {
           method: req.method,
           headers: req.headers,
           body: new ReadableStream({
             start(controller) {
-              req.on('data', chunk => controller.enqueue(chunk));
-              req.on('end', () => controller.close());
+              req.on('data', chunk => {
+                streamedBytes += chunk.length;
+                if (streamedBytes > MAX_STREAM_BYTES) {
+                  streamExceeded = true;
+                  controller.error(new Error('PAYLOAD_TOO_LARGE'));
+                  try { req.destroy(); } catch (_) {}
+                  return;
+                }
+                controller.enqueue(chunk);
+              });
+              req.on('end', () => {
+                if (!streamExceeded) controller.close();
+              });
               req.on('error', err => controller.error(err));
             }
           }),
           duplex: 'half'
         });
 
-        const formData = await request.formData();
+        let formData;
+        try {
+          formData = await request.formData();
+        } catch (formErr) {
+          if (streamExceeded || (formErr && String(formErr.message).includes('PAYLOAD_TOO_LARGE'))) {
+            if (!res.headersSent) {
+              res.writeHead(413, { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' });
+              res.end(JSON.stringify({
+                error: 'Project exceeds maximum upload limit of 15MB. Please save the project to your local device (Download Project .ofts).'
+              }));
+            }
+            return;
+          }
+          throw formErr;
+        }
         const file = formData.get('file');
 
         if (!file || typeof file.size !== 'number' || file.size === 0) {
@@ -710,9 +897,16 @@ function handleRequest(req, res) {
   const relativePath = pathname.replace(/^\/+/, '');
   let filePath = path.join(ROOT, relativePath);
 
-  // If path is directory or root, check for index.html
-  if (!relativePath || (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory())) {
+  // If path is directory or root, prefer sibling .html tool page if present, else root index.html
+  if (!relativePath) {
     filePath = path.join(ROOT, 'index.html');
+  } else if (fs.existsSync(filePath) && fs.statSync(filePath).isDirectory()) {
+    const cleanDirPath = filePath.replace(/[\\/]+$/, '');
+    if (fs.existsSync(cleanDirPath + '.html')) {
+      filePath = cleanDirPath + '.html';
+    } else {
+      filePath = path.join(ROOT, 'index.html');
+    }
   }
 
   // Clean URL mapping (/desktop -> desktop.html, /editor -> editor.html)
@@ -729,17 +923,18 @@ function handleRequest(req, res) {
     filePath = path.join(ROOT, 'index.html');
   }
 
-  // Security: prevent path traversal out of project root
+  // Security: prevent path traversal (including sibling directory prefix bypass) out of project root
   const resolvedPath = path.resolve(filePath);
-  if (!resolvedPath.startsWith(ROOT)) {
+  if (resolvedPath !== ROOT && !resolvedPath.startsWith(ROOT + path.sep)) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('403 Forbidden');
     return;
   }
 
   if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    const safeDisplayPath = escapeHtml(pathname);
     res.writeHead(404, { 'Content-Type': 'text/html; charset=utf-8' });
-    res.end(`<!DOCTYPE html><html><head><title>404 Not Found</title></head><body style="font-family:sans-serif;padding:40px;background:#0d1109;color:#c0dbc0;"><h2>404 Not Found</h2><p>Cannot find <code>${pathname}</code></p><p><a href="/" style="color:#98ce7b;">Go to Home</a> | <a href="/desktop" style="color:#98ce7b;">Go to Desktop</a> | <a href="/editor" style="color:#98ce7b;">Go to Editor</a></p></body></html>`);
+    res.end(`<!DOCTYPE html><html><head><title>404 Not Found</title></head><body style="font-family:sans-serif;padding:40px;background:#0d1109;color:#c0dbc0;"><h2>404 Not Found</h2><p>Cannot find <code>${safeDisplayPath}</code></p><p><a href="/" style="color:#98ce7b;">Go to Home</a> | <a href="/desktop" style="color:#98ce7b;">Go to Desktop</a> | <a href="/editor" style="color:#98ce7b;">Go to Editor</a></p></body></html>`);
     return;
   }
 
@@ -767,10 +962,6 @@ function handleRequest(req, res) {
       'Cross-Origin-Opener-Policy': 'same-origin',
       'Cross-Origin-Embedder-Policy': 'credentialless'
     };
-    if (path.basename(filePath) === 'sw.js') {
-      headers['Service-Worker-Allowed'] = '/';
-      headers['Cache-Control'] = 'no-cache, no-store, must-revalidate';
-    }
 
     res.writeHead(200, headers);
     res.end(content);
@@ -853,17 +1044,19 @@ const server = http.createServer(handleRequest);
 
 // Standalone start (local dev)
 if (require.main === module) {
-  server.listen(PORT, () => {
+  server.listen(PORT, HOST, () => {
+    const displayHost = (HOST === '127.0.0.1' || HOST === '::1') ? 'localhost' : HOST;
     console.log('===================================================');
     console.log(`  OpenFishTools Studio - Live Server Running`);
-    console.log(`  Local URL: http://localhost:${PORT}`);
+    console.log(`  Bound Host: ${HOST}:${PORT}`);
+    console.log(`  Local URL:  http://${displayHost}:${PORT}`);
     console.log(`  Routes:`);
-    console.log(`    - Home:    http://localhost:${PORT}/`);
-    console.log(`    - Desktop: http://localhost:${PORT}/desktop`);
-    console.log(`    - Editor:  http://localhost:${PORT}/editor`);
+    console.log(`    - Home:    http://${displayHost}:${PORT}/`);
+    console.log(`    - Desktop: http://${displayHost}:${PORT}/desktop`);
+    console.log(`    - Editor:  http://${displayHost}:${PORT}/editor`);
     console.log('  Live Reload: ACTIVE (Watching file changes)');
     if (!ENABLE_TUNNEL) {
-      console.log('  Tip: Jalankan dengan --tunnel untuk public link Cloudflare');
+      console.log('  Tip: Jalankan dengan --tunnel untuk public link Cloudflare atau --host 0.0.0.0 untuk LAN');
     }
     console.log('===================================================');
 
@@ -873,6 +1066,8 @@ if (require.main === module) {
   });
 }
 
-// Export for Vercel Serverless Function
+// Export helpers for test suite verification & Vercel Serverless Function
+server.escapeHtml = escapeHtml;
+server.isDirectLocalDevRequest = isDirectLocalDevRequest;
 module.exports = server;
 module.exports.default = server;

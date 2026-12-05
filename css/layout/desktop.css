@@ -524,8 +524,13 @@
 .desktop-panel-left .media-search-input {
   font-size: 0.6875rem;
 }
+.desktop-panel-left .media-filter-pills {
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  overflow-x: visible;
+}
 .desktop-panel-left .media-filter-pill {
-  padding: 0.25rem 0.5rem;
+  padding: 0.1875rem 0.4375rem;
   font-size: 0.625rem;
   gap: 0.25rem;
 }
@@ -1525,7 +1530,8 @@
 .desktop-panel-right .graph-editor-container,
 .desktop-panel-right .effects-rack-layout,
 .desktop-panel-right .effects-gallery-layout,
-.desktop-panel-right .beatmark-controller-layout {
+.desktop-panel-right .beatmark-controller-layout,
+.desktop-panel-right .texture-3d-controller {
   display: flex !important;
   flex-direction: column !important;
   grid-template-columns: none !important;
@@ -1724,7 +1730,7 @@
   color: var(--bg-canvas) !important;
 }
 
-/* Row 2: Tool Mode Selector Tabs (Move, Rotate, Scale, Skew) */
+/* Row 2: Tool Mode Selector Tabs (Auto-fitting single-row flex for 2, 3, or 4 tabs) */
 .desktop-panel-right .transform-tools-col,
 #desktop-panel-inspector .transform-tools-col {
   order: 2 !important;
@@ -1732,8 +1738,9 @@
   height: 2.375rem !important;
   min-height: 2.375rem !important;
   max-height: 2.375rem !important;
-  display: grid !important;
-  grid-template-columns: repeat(4, 1fr) !important;
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
   gap: 0.25rem !important;
   padding: 0.3125rem 0.5rem !important;
   background-color: var(--bg-panel-inner) !important;
@@ -1743,31 +1750,27 @@
   flex-shrink: 0 !important;
 }
 
-.desktop-panel-right .text-tools-col,
-#desktop-panel-inspector .text-tools-col {
-  grid-template-columns: repeat(3, 1fr) !important;
-}
-
-.desktop-panel-right .text-tools-col .transform-tool-btn .fticon,
-#desktop-panel-inspector .text-tools-col .transform-tool-btn .fticon {
+.desktop-panel-right .text-tools-col .transform-tool-btn .fticon:not([style*="display: none"]):not([style*="display:none"]):not(.is-hidden),
+#desktop-panel-inspector .text-tools-col .transform-tool-btn .fticon:not([style*="display: none"]):not([style*="display:none"]):not(.is-hidden),
+.desktop-panel-right .transform-tools-col .transform-tool-btn .fticon:not([style*="display: none"]):not([style*="display:none"]):not(.is-hidden),
+#desktop-panel-inspector .transform-tools-col .transform-tool-btn .fticon:not([style*="display: none"]):not([style*="display:none"]):not(.is-hidden) {
   display: inline-flex !important;
-  align-items: center;
-  justify-content: center;
-  margin-right: 0.3125rem !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 0.875rem !important;
+  height: 0.875rem !important;
+  line-height: 1 !important;
+  margin: 0 !important;
   font-size: 0.8125rem !important;
+  flex-shrink: 0 !important;
 }
 
-.desktop-panel-right .transform-tools-col .transform-tool-btn .fticon,
-#desktop-panel-inspector .transform-tools-col .transform-tool-btn .fticon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 0.875rem;
-  height: 0.875rem;
-  line-height: 1;
-  margin-right: 0.3125rem;
-  font-size: 0.8125rem;
-  flex-shrink: 0;
+.desktop-panel-right .transform-tools-col .transform-tool-btn svg,
+#desktop-panel-inspector .transform-tools-col .transform-tool-btn svg {
+  width: 0.875rem !important;
+  height: 0.875rem !important;
+  margin: 0 !important;
+  flex-shrink: 0 !important;
 }
 
 .desktop-panel-right .vector-tools-col .transform-tool-btn .fticon,
@@ -1780,7 +1783,8 @@
 
 .desktop-panel-right .transform-tool-btn,
 #desktop-panel-inspector .transform-tool-btn {
-  width: 100% !important;
+  flex: 1 1 0 !important;
+  width: auto !important;
   min-width: 0 !important;
   max-width: none !important;
   height: 1.75rem !important;
@@ -1793,8 +1797,9 @@
   display: flex !important;
   align-items: center !important;
   justify-content: center !important;
+  gap: 0.2813rem !important;
   cursor: pointer !important;
-  padding: 0 0.25rem !important;
+  padding: 0 0.3125rem !important;
   font-family: var(--font-brand) !important;
   font-size: 0.6875rem !important;
   font-weight: 600 !important;
@@ -1803,8 +1808,14 @@
   outline: none !important;
 }
 
+.desktop-panel-right .transform-tool-btn.is-hidden,
+#desktop-panel-inspector .transform-tool-btn.is-hidden {
+  display: none !important;
+}
+
 .desktop-panel-right .transform-tool-label,
 #desktop-panel-inspector .transform-tool-label {
+  display: inline !important;
   font-family: var(--font-brand) !important;
   font-size: 0.6875rem !important;
   font-weight: 600 !important;
@@ -2945,7 +2956,9 @@
 }
 
 .desktop-panel-right .effects-control-row.effects-control-row-curve,
-#desktop-panel-inspector .effects-control-row.effects-control-row-curve {
+#desktop-panel-inspector .effects-control-row.effects-control-row-curve,
+.desktop-panel-right .effects-control-row.text-anim-phase-row,
+#desktop-panel-inspector .effects-control-row.text-anim-phase-row {
   display: block !important;
   grid-template-columns: none !important;
   width: 100% !important;
@@ -2962,6 +2975,12 @@
 .desktop-panel-right .effects-control-row[hidden],
 #desktop-panel-inspector .effects-control-row[hidden] {
   display: none !important;
+}
+
+.desktop-panel-right .effects-control-row.is-disabled,
+#desktop-panel-inspector .effects-control-row.is-disabled {
+  opacity: 0.4 !important;
+  pointer-events: none !important;
 }
 
 .desktop-panel-right .effects-param-label-col,
@@ -3090,15 +3109,15 @@
 }
 
 .shape-link-btn.is-active {
-  background-color: rgba(152, 206, 123, 0.15) !important;
-  border-color: rgba(152, 206, 123, 0.5) !important;
-  color: var(--color-primary, #98ce7b) !important;
+  background-color: var(--accent-subtle) !important;
+  border-color: var(--border-subtle) !important;
+  color: var(--color-primary) !important;
 }
 
 .shape-link-btn.is-active:hover {
-  background-color: rgba(152, 206, 123, 0.25) !important;
-  border-color: var(--color-primary, #98ce7b) !important;
-  color: var(--color-primary, #98ce7b) !important;
+  background-color: var(--bg-panel-hover) !important;
+  border-color: var(--color-primary) !important;
+  color: var(--color-primary) !important;
 }
 
 .shape-link-btn svg,
@@ -3153,7 +3172,7 @@
 .desktop-panel-right .effects-param-pill-val,
 #desktop-panel-inspector .effects-param-pill-val {
   position: relative !important;
-  z-index: 1 !important;
+  z-index: 3 !important;
   font-family: var(--font-brand) !important;
   font-size: 0.625rem !important;
   font-weight: 700 !important;
@@ -3161,6 +3180,15 @@
   font-variant-numeric: tabular-nums !important;
   pointer-events: auto !important;
   cursor: pointer !important;
+}
+
+.desktop-panel-right .effects-ruler-scrubber .effects-param-pill-val,
+#desktop-panel-inspector .effects-ruler-scrubber .effects-param-pill-val {
+  background-color: var(--bg-canvas) !important;
+  padding: 0.0625rem 0.25rem !important;
+  margin-right: -0.125rem !important;
+  border-radius: 0.125rem !important;
+  line-height: 1.1 !important;
 }
 
 /* Select dropdowns and Custom Dropdowns in Controls */
@@ -4599,10 +4627,11 @@
   font-weight: 700 !important;
 }
 
-/* Text Subview: Format Panel (tabs / section toggles / panes) */
-.desktop-panel-right #layer-drawer-text-view .segmented-switch {
-  height: 1.875rem !important;
-  background-color: var(--bg-panel-inner) !important;
+/* Text & Texture Subviews: Format Panel (tabs / section toggles / bevel cards / switches) */
+.desktop-panel-right #layer-drawer-text-view .segmented-switch,
+.desktop-panel-right #layer-drawer-texture-view .segmented-switch {
+  height: 1.625rem !important;
+  background-color: var(--bg-canvas) !important;
   border: 1px solid var(--border-subtle) !important;
   border-radius: var(--desktop-radius-sm) !important;
   padding: 0.125rem !important;
@@ -4610,8 +4639,60 @@
   flex-shrink: 0 !important;
 }
 
-.desktop-panel-right #layer-drawer-text-view .segmented-switch-item {
-  height: 1.5rem !important;
+.desktop-panel-right #layer-drawer-text-view .segmented-switch-item,
+.desktop-panel-right #layer-drawer-texture-view .segmented-switch-item {
+  flex: 1 1 0 !important;
+  width: 0 !important;
+  height: 100% !important;
+  padding: 0 0.25rem !important;
+  border: none !important;
+  border-radius: 0.125rem !important;
+  background-color: transparent !important;
+  font-size: 0.6563rem !important;
+}
+
+.desktop-panel-right #layer-drawer-text-view .segmented-switch-item:hover,
+.desktop-panel-right #layer-drawer-texture-view .segmented-switch-item:hover {
+  background-color: var(--bg-panel-hover) !important;
+  color: var(--text-primary) !important;
+}
+
+.desktop-panel-right #layer-drawer-text-view .segmented-switch-item.is-active,
+.desktop-panel-right #layer-drawer-text-view .segmented-switch-item.is-selected,
+.desktop-panel-right #layer-drawer-texture-view .segmented-switch-item.is-active,
+.desktop-panel-right #layer-drawer-texture-view .segmented-switch-item.is-selected {
+  background-color: var(--color-primary) !important;
+  color: var(--bg-canvas) !important;
+}
+
+.desktop-panel-right #layer-drawer-text-view .bevel-copy-card {
+  border-radius: var(--desktop-radius) !important;
+  background-color: var(--bg-panel-inner) !important;
+}
+
+.desktop-panel-right #layer-drawer-text-view .bevel-copy-card-head {
+  padding: 0.4375rem 0.5625rem !important;
+  font-size: 0.6875rem !important;
+}
+
+.desktop-panel-right #layer-drawer-text-view .bevel-copy-card-meta {
+  font-size: 0.625rem !important;
+}
+
+.desktop-panel-right #layer-drawer-text-view .bevel-copy-card-body {
+  padding: 0.4375rem 0.5rem 0.5rem !important;
+  gap: 0.375rem !important;
+}
+
+.desktop-panel-right #layer-drawer-texture-view #pane-texture-spheres,
+.desktop-panel-right #layer-drawer-texture-view #pane-texture-params {
+  padding: 0.625rem !important;
+  gap: 0.5rem !important;
+}
+
+.desktop-panel-right #layer-drawer-texture-view .texture-param-slot-bar {
+  border-radius: var(--desktop-radius-sm) !important;
+  padding: 0.3125rem 0.4375rem !important;
 }
 
 .desktop-panel-right #layer-drawer-text-view .text-toggle-switch {
@@ -5135,6 +5216,30 @@
   align-items: center;
   gap: 0.375rem;
   z-index: 1;
+}
+
+@media (max-width: 1240px) {
+  .desktop-timeline-toolbar {
+    gap: 0.375rem;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .desktop-timeline-toolbar::-webkit-scrollbar {
+    display: none;
+  }
+  .desktop-timeline-toolbar-center {
+    position: static;
+    left: auto;
+    top: auto;
+    transform: none;
+    margin: 0 auto;
+    flex-shrink: 0;
+  }
+  .desktop-timeline-toolbar-left,
+  .desktop-timeline-toolbar-right {
+    flex-shrink: 0;
+    gap: 0.25rem;
+  }
 }
 
 /* Toolbar Divider */
@@ -6716,6 +6821,36 @@
 .desktop-timeline-wrapper .timeline-clip-block .clip-label {
   font-size: 0.6875rem !important;
   line-height: 1.75rem !important;
+}
+
+/* Two-tier Text Clip Layout on Desktop when IN / MID / OUT badges are active */
+.desktop-timeline-wrapper .timeline-clip-block.clip-text.has-text-anim {
+  height: 1.875rem !important;
+  top: 0.125rem !important;
+  align-items: flex-start !important;
+  padding-top: 0.125rem !important;
+}
+
+.desktop-timeline-wrapper .timeline-clip-block.clip-text.has-text-anim .timeline-clip-tag {
+  height: 0.75rem !important;
+  line-height: 0.75rem !important;
+  font-size: 0.5rem !important;
+  padding: 0 0.2188rem !important;
+}
+
+.desktop-timeline-wrapper .timeline-clip-block.clip-text.has-text-anim .clip-label {
+  font-size: 0.625rem !important;
+  line-height: 0.75rem !important;
+}
+
+.desktop-timeline-wrapper .timeline-clip-block.clip-text .text-anim-marker {
+  top: auto !important;
+  bottom: 0.0625rem !important;
+  height: 0.6875rem !important;
+  line-height: 0.6875rem !important;
+  font-size: 0.4688rem !important;
+  padding: 0 0.2188rem !important;
+  border-radius: 0.125rem !important;
 }
 
 /* --- AE-Style Left-Anchored Timeline & Moving Playhead --- */

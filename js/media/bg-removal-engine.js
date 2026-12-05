@@ -79,11 +79,18 @@
       this._isQueueRunning = false;
       this._progressListeners = new Set();
 
-      // RAM Caches:
+      // RAM/VRAM Caches:
       // Photo: sourceKey -> ImageBitmap
       this._photoCutoutCache = new Map();
-      // Video: sourceKey -> Map<frameIdx, ImageBitmap>
+      // Video: sourceKey -> Map<frameIdx, ImageBitmap> (bounded LRU in VRAM, spilled over to IndexedDB)
       this._videoFrameCache = new Map();
+      this._persistedVideoFrames = new Map(); // sourceKey -> Set<frameIdx>
+      this._inflightVideoHydrations = new Set();
+      const isMobileEnv = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
+      this._maxHotVideoBitmaps = isMobileEnv ? 90 : 240;
+      this._totalHotVideoBitmaps = 0;
+      this._spillCanvas = null;
+      this._spillCtx = null;
 
       this._dbPromise = this._openDB();
     }
@@ -662,6 +669,177 @@
       } catch (_) {}
     }
 
+    _storeHotVideoBitmap(sourceKey, frameIndex, bmp, persistToDB = true) {
+      if (!sourceKey || !bmp) return;
+      let cache = this._videoFrameCache.get(sourceKey);
+      if (!cache) {
+        cache = new Map();
+        this._videoFrameCache.set(sourceKey, cache);
+      }
+      if (cache.has(frameIndex)) {
+        const prev = cache.get(frameIndex);
+        cache.delete(frameIndex);
+        if (prev && prev !== bmp && typeof prev.close === 'function') {
+          try { prev.close(); } catch (_) {}
+        }
+      } else {
+        this._totalHotVideoBitmaps++;
+      }
+      cache.set(frameIndex, bmp);
+
+      let pSet = this._persistedVideoFrames.get(sourceKey);
+      if (!pSet) {
+        pSet = new Set();
+        this._persistedVideoFrames.set(sourceKey, pSet);
+      }
+      pSet.add(frameIndex);
+
+      if (persistToDB) {
+        this._saveVideoCutoutFrameToDB(sourceKey, frameIndex, bmp);
+      }
+
+      // Enforce global VRAM LRU cap across all matted video layers
+      while (this._totalHotVideoBitmaps > this._maxHotVideoBitmaps) {
+        let evicted = false;
+        for (const [sKey, sMap] of this._videoFrameCache.entries()) {
+          if (sMap.size === 0) continue;
+          // Prefer evicting from streams other than the active insertion first if possible, else oldest key in map
+          if (sKey === sourceKey && this._videoFrameCache.size > 1 && sMap.size <= Math.floor(this._maxHotVideoBitmaps / 2)) {
+            continue;
+          }
+          const oldestIdx = sMap.keys().next().value;
+          const victimBmp = sMap.get(oldestIdx);
+          sMap.delete(oldestIdx);
+          this._totalHotVideoBitmaps = Math.max(0, this._totalHotVideoBitmaps - 1);
+          if (victimBmp && typeof victimBmp.close === 'function') {
+            try { victimBmp.close(); } catch (_) {}
+          }
+          evicted = true;
+          break;
+        }
+        if (!evicted) {
+          const curMap = this._videoFrameCache.get(sourceKey);
+          if (!curMap || curMap.size <= 1) break;
+          const oldestIdx = curMap.keys().next().value;
+          const victimBmp = curMap.get(oldestIdx);
+          curMap.delete(oldestIdx);
+          this._totalHotVideoBitmaps = Math.max(0, this._totalHotVideoBitmaps - 1);
+          if (victimBmp && typeof victimBmp.close === 'function') {
+            try { victimBmp.close(); } catch (_) {}
+          }
+        }
+      }
+    }
+
+    async _saveVideoCutoutFrameToDB(sourceKey, frameIndex, bmp) {
+      if (!sourceKey || !bmp || typeof document === 'undefined') return;
+      try {
+        const db = await this._dbPromise;
+        if (!db) return;
+        const w = bmp.width || 0;
+        const h = bmp.height || 0;
+        if (w <= 0 || h <= 0) return;
+        if (!this._spillCanvas) {
+          this._spillCanvas = (typeof OffscreenCanvas !== 'undefined')
+            ? new OffscreenCanvas(w, h)
+            : document.createElement('canvas');
+          this._spillCtx = this._spillCanvas.getContext('2d');
+        }
+        if (this._spillCanvas.width !== w || this._spillCanvas.height !== h) {
+          this._spillCanvas.width = w;
+          this._spillCanvas.height = h;
+        }
+        this._spillCtx.clearRect(0, 0, w, h);
+        this._spillCtx.drawImage(bmp, 0, 0);
+        let blob = null;
+        if (typeof this._spillCanvas.convertToBlob === 'function') {
+          blob = await this._spillCanvas.convertToBlob({ type: 'image/webp', quality: 0.9 });
+        } else if (typeof this._spillCanvas.toBlob === 'function') {
+          blob = await new Promise(res => this._spillCanvas.toBlob(res, 'image/webp', 0.9));
+        }
+        if (!blob) return;
+        const tx = db.transaction(STORE_FRAMES, 'readwrite');
+        tx.objectStore(STORE_FRAMES).put({
+          key: `vid_${sourceKey}_${frameIndex}`,
+          sourceKey: sourceKey,
+          frameIndex: frameIndex,
+          blob: blob,
+          timestamp: Date.now()
+        });
+      } catch (_) {}
+    }
+
+    async ensureVideoCutoutFrameReady(sourceKey, frameIndex) {
+      if (!sourceKey || frameIndex === undefined || frameIndex === null) return null;
+      const cache = this._videoFrameCache.get(sourceKey);
+      if (cache && cache.has(frameIndex)) {
+        const bmp = cache.get(frameIndex);
+        cache.delete(frameIndex);
+        cache.set(frameIndex, bmp);
+        return bmp;
+      }
+      const dbKey = `vid_${sourceKey}_${frameIndex}`;
+      if (this._inflightVideoHydrations.has(dbKey)) return null;
+      this._inflightVideoHydrations.add(dbKey);
+      try {
+        const db = await this._dbPromise;
+        if (!db) return null;
+        const rec = await new Promise(resolve => {
+          const tx = db.transaction(STORE_FRAMES, 'readonly');
+          const req = tx.objectStore(STORE_FRAMES).get(dbKey);
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => resolve(null);
+        });
+        if (rec && rec.blob && typeof createImageBitmap === 'function') {
+          const bmp = await createImageBitmap(rec.blob);
+          this._storeHotVideoBitmap(sourceKey, frameIndex, bmp, false);
+          return bmp;
+        }
+      } catch (_) {
+      } finally {
+        this._inflightVideoHydrations.delete(dbKey);
+      }
+      return null;
+    }
+
+    _prefetchVideoWindowFromDB(sourceKey, startFrameIndex) {
+      const pSet = this._persistedVideoFrames.get(sourceKey);
+      if (!pSet) return;
+      const cache = this._videoFrameCache.get(sourceKey);
+      for (let offset = 0; offset <= 8; offset++) {
+        const idx = startFrameIndex + offset;
+        if (pSet.has(idx) && (!cache || !cache.has(idx))) {
+          this.ensureVideoCutoutFrameReady(sourceKey, idx).then((bmp) => {
+            if (bmp && offset === 0 && typeof window !== 'undefined' && !window.isExporting && !window.isTimelinePlaying && typeof window.redrawComposition === 'function') {
+              window.redrawComposition('cutout-lru-hydrated');
+            }
+          });
+        }
+      }
+    }
+
+    async _deleteSourceFramesFromDB(sourceKey) {
+      if (!sourceKey) return;
+      try {
+        const db = await this._dbPromise;
+        if (!db) return;
+        const tx = db.transaction(STORE_FRAMES, 'readwrite');
+        const store = tx.objectStore(STORE_FRAMES);
+        store.delete(`photo_${sourceKey}`);
+        if (store.indexNames.contains('sourceKey')) {
+          const idx = store.index('sourceKey');
+          const req = idx.openKeyCursor(IDBKeyRange.only(sourceKey));
+          req.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              store.delete(cursor.primaryKey);
+              cursor.continue();
+            }
+          };
+        }
+      } catch (_) {}
+    }
+
     /**
      * Get processed cutout ImageBitmap for a specific video frame (or null if pending).
      */
@@ -669,7 +847,15 @@
       if (!sourceKey) return null;
       const cache = this._videoFrameCache.get(sourceKey);
       if (cache && cache.has(frameIndex)) {
-        return cache.get(frameIndex);
+        const bmp = cache.get(frameIndex);
+        // Touch LRU order in O(1)
+        cache.delete(frameIndex);
+        cache.set(frameIndex, bmp);
+        return bmp;
+      }
+      const pSet = this._persistedVideoFrames.get(sourceKey);
+      if (pSet && pSet.has(frameIndex)) {
+        this._prefetchVideoWindowFromDB(sourceKey, frameIndex);
       }
       return null;
     }
@@ -691,19 +877,40 @@
       delete layer._bgMaskCanvas;
       delete layer._bgSrcElement;
       const sourceKey = (layer.mediaId || layer.dataUrl || layer.id);
-      this._photoCutoutCache.delete(sourceKey);
-      if (layer.mediaId) this._photoCutoutCache.delete(layer.mediaId);
-      if (layer.fillMediaId) this._photoCutoutCache.delete(layer.fillMediaId);
-      if (layer.dataUrl) this._photoCutoutCache.delete(layer.dataUrl);
-      if (layer.id) this._photoCutoutCache.delete(layer.id);
-      this._videoFrameCache.delete(sourceKey);
-      if (layer.mediaId) this._videoFrameCache.delete(layer.mediaId);
+      const releasePhotoKey = (k) => {
+        if (!k) return;
+        const bmp = this._photoCutoutCache.get(k);
+        if (bmp && typeof bmp.close === 'function') {
+          try { bmp.close(); } catch (_) {}
+        }
+        this._photoCutoutCache.delete(k);
+        this._deleteSourceFramesFromDB(k);
+      };
+      const releaseVideoKey = (k) => {
+        if (!k) return;
+        const vMap = this._videoFrameCache.get(k);
+        if (vMap) {
+          for (const bmp of vMap.values()) {
+            if (bmp && typeof bmp.close === 'function') {
+              try { bmp.close(); } catch (_) {}
+            }
+            this._totalHotVideoBitmaps = Math.max(0, this._totalHotVideoBitmaps - 1);
+          }
+          vMap.clear();
+          this._videoFrameCache.delete(k);
+        }
+        this._persistedVideoFrames.delete(k);
+        this._deleteSourceFramesFromDB(k);
+      };
 
-      this._deletePhotoCutoutFromDB(sourceKey);
-      if (layer.mediaId) this._deletePhotoCutoutFromDB(layer.mediaId);
-      if (layer.fillMediaId) this._deletePhotoCutoutFromDB(layer.fillMediaId);
-      if (layer.dataUrl) this._deletePhotoCutoutFromDB(layer.dataUrl);
-      if (layer.id) this._deletePhotoCutoutFromDB(layer.id);
+      releasePhotoKey(sourceKey);
+      if (layer.mediaId) releasePhotoKey(layer.mediaId);
+      if (layer.fillMediaId) releasePhotoKey(layer.fillMediaId);
+      if (layer.dataUrl) releasePhotoKey(layer.dataUrl);
+      if (layer.id) releasePhotoKey(layer.id);
+
+      releaseVideoKey(sourceKey);
+      if (layer.mediaId) releaseVideoKey(layer.mediaId);
     }
 
     /**
@@ -1086,8 +1293,9 @@
           const timeInClip = (layer.sourceOffsetSec || 0) + (i / fps) * effSpeed;
           const fIdx = Math.round(timeInClip * fps);
 
-          // Skip if already in cache
-          if (frameCache.has(fIdx)) {
+          // Skip if already extracted (either hot in VRAM or spilled to IndexedDB)
+          const pSet = this._persistedVideoFrames.get(sourceKey);
+          if (frameCache.has(fIdx) || (pSet && pSet.has(fIdx))) {
             task.currentFrame = i + 1;
             task.percent = Math.round(((i + 1) / totalFramesToProcess) * 100);
             layer._extractProgress = (i + 1) / totalFramesToProcess;
@@ -1150,7 +1358,7 @@
             try {
               const maskCanvas = await this.segmentSource(rawFrame, modelId, sessionObj);
               const cutout = await this.compositeCutout(rawFrame, maskCanvas);
-              frameCache.set(fIdx, cutout);
+              this._storeHotVideoBitmap(sourceKey, fIdx, cutout, true);
             } catch (segErr) {
               console.warn('[FishBgRemovalEngine] Frame segment error at', fIdx, segErr);
             } finally {

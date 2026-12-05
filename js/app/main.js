@@ -132,10 +132,14 @@ function syncWelcomeVersionTags(pkgVersion) {
     window.OFT_VERSION = cleanNum;
   }
 
-  // 1. Sync Studio top navbar badge
+  // 1. Sync Studio top navbar badge & Settings version tag
   const badgeEl = document.getElementById('studio-version-badge');
   if (badgeEl) {
     badgeEl.textContent = formatAppVersion(cleanNum);
+  }
+  const settingsVerEl = document.getElementById('settings-version-tag');
+  if (settingsVerEl) {
+    settingsVerEl.textContent = displayTag;
   }
 
   // 2. Sync Welcome modal header badge
@@ -255,8 +259,14 @@ async function initProjectsFetcher() {
       tabLocal.setAttribute('aria-selected', 'true');
       tabUploaded.classList.remove('is-active');
       tabUploaded.setAttribute('aria-selected', 'false');
-      if (panelLocal) panelLocal.style.display = 'flex';
-      if (panelUploaded) panelUploaded.style.display = 'none';
+      if (panelLocal) {
+        panelLocal.classList.remove('is-hidden');
+        panelLocal.style.display = 'flex';
+      }
+      if (panelUploaded) {
+        panelUploaded.classList.add('is-hidden');
+        panelUploaded.style.display = 'none';
+      }
     });
 
     tabUploaded.addEventListener('click', () => {
@@ -264,8 +274,14 @@ async function initProjectsFetcher() {
       tabUploaded.setAttribute('aria-selected', 'true');
       tabLocal.classList.remove('is-active');
       tabLocal.setAttribute('aria-selected', 'false');
-      if (panelLocal) panelLocal.style.display = 'none';
-      if (panelUploaded) panelUploaded.style.display = 'flex';
+      if (panelLocal) {
+        panelLocal.classList.add('is-hidden');
+        panelLocal.style.display = 'none';
+      }
+      if (panelUploaded) {
+        panelUploaded.classList.remove('is-hidden');
+        panelUploaded.style.display = 'flex';
+      }
       loadAndRenderUploaded();
     });
   }
@@ -1389,13 +1405,14 @@ document.addEventListener('DOMContentLoaded', () => {
         e.stopPropagation();
         document.querySelectorAll('.custom-dropdown.is-open').forEach(other => {
           if (other !== dropdown) {
-            other.classList.remove('is-open');
+            if (window.FishDropdownPortal) window.FishDropdownPortal.dockBack(other);
+            other.classList.remove('is-open', 'is-dropup');
             const otherCat = other.closest('.settings-category, .effects-card');
             if (otherCat) otherCat.classList.remove('has-dropdown-open');
           }
         });
         const willOpen = !dropdown.classList.contains('is-open');
-        if (willOpen) {
+        if (willOpen && !window.FishDropdownPortal) {
           try {
             const rect = dropdown.getBoundingClientRect();
             const scrollParent = dropdown.closest('.modal-body, .modal-card, .drawer-body') || document.body;
@@ -1413,6 +1430,9 @@ document.addEventListener('DOMContentLoaded', () => {
         trigger.setAttribute('aria-expanded', String(willOpen));
         const cat = dropdown.closest('.settings-category, .effects-card');
         if (cat) cat.classList.toggle('has-dropdown-open', willOpen);
+        if (window.FishDropdownPortal) {
+          window.FishDropdownPortal.sync(dropdown);
+        }
       });
     }
 
@@ -1424,7 +1444,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (label) label.textContent = item.textContent;
         items.forEach(i => i.classList.remove('is-selected'));
         item.classList.add('is-selected');
-        dropdown.classList.remove('is-open');
+        if (window.FishDropdownPortal) window.FishDropdownPortal.dockBack(dropdown);
+        dropdown.classList.remove('is-open', 'is-dropup');
         if (trigger) trigger.setAttribute('aria-expanded', 'false');
         const cat = dropdown.closest('.settings-category, .effects-card');
         if (cat) cat.classList.remove('has-dropdown-open');
@@ -1433,9 +1454,11 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   // Close custom dropdowns on outside click
-  document.addEventListener('click', () => {
+  document.addEventListener('click', (e) => {
+    if (e && e.target && e.target.closest && e.target.closest('.custom-dropdown-menu.is-portal-open')) return;
     document.querySelectorAll('.custom-dropdown.is-open').forEach(dropdown => {
-      dropdown.classList.remove('is-open');
+      if (window.FishDropdownPortal) window.FishDropdownPortal.dockBack(dropdown);
+      dropdown.classList.remove('is-open', 'is-dropup');
       const trigger = dropdown.querySelector('.custom-dropdown-trigger');
       if (trigger) trigger.setAttribute('aria-expanded', 'false');
       const c = dropdown.closest('.settings-category, .effects-card');
@@ -1782,8 +1805,14 @@ function setupImportProjectModal() {
       tabFile.setAttribute('aria-selected', 'true');
       tabLink.classList.remove('is-active');
       tabLink.setAttribute('aria-selected', 'false');
-      if (panelFile) panelFile.style.display = 'block';
-      if (panelLink) panelLink.style.display = 'none';
+      if (panelFile) {
+        panelFile.classList.remove('is-hidden');
+        panelFile.style.display = 'block';
+      }
+      if (panelLink) {
+        panelLink.classList.add('is-hidden');
+        panelLink.style.display = 'none';
+      }
     });
 
     tabLink.addEventListener('click', () => {
@@ -1791,8 +1820,14 @@ function setupImportProjectModal() {
       tabLink.setAttribute('aria-selected', 'true');
       tabFile.classList.remove('is-active');
       tabFile.setAttribute('aria-selected', 'false');
-      if (panelFile) panelFile.style.display = 'none';
-      if (panelLink) panelLink.style.display = 'block';
+      if (panelFile) {
+        panelFile.classList.add('is-hidden');
+        panelFile.style.display = 'none';
+      }
+      if (panelLink) {
+        panelLink.classList.remove('is-hidden');
+        panelLink.style.display = 'block';
+      }
       if (linkInput) linkInput.focus();
     });
   }
@@ -2380,7 +2415,10 @@ async function updateStorageDurabilityUI() {
     if (usedEl) usedEl.textContent = '0 MB';
     if (totalEl) totalEl.textContent = '/ --';
     renderBar(0);
-    if (btnEl) btnEl.style.display = 'none';
+    if (btnEl) {
+      btnEl.classList.add('is-hidden');
+      btnEl.style.display = 'none';
+    }
     return;
   }
 
@@ -2395,7 +2433,10 @@ async function updateStorageDurabilityUI() {
     if (usedEl) usedEl.textContent = '0 MB';
     if (totalEl) totalEl.textContent = '/ --';
     renderBar(0);
-    if (btnEl) btnEl.style.display = 'none';
+    if (btnEl) {
+      btnEl.classList.add('is-hidden');
+      btnEl.style.display = 'none';
+    }
     return;
   }
 
@@ -2421,6 +2462,7 @@ async function updateStorageDurabilityUI() {
       const canChangeFolder = window.OFTSNative && window.OFTSNative.platform !== 'android' &&
         window.OFTSNative.storage && typeof window.OFTSNative.storage.pickFolder === 'function';
       if (canChangeFolder) {
+        btnEl.classList.remove('is-hidden');
         btnEl.style.display = 'inline-flex';
         btnEl.textContent = 'Change Folder';
         btnEl.onclick = async function (e) {
@@ -2432,6 +2474,7 @@ async function updateStorageDurabilityUI() {
           }
         };
       } else {
+        btnEl.classList.add('is-hidden');
         btnEl.style.display = 'none';
       }
     }
@@ -2456,17 +2499,18 @@ async function updateStorageDurabilityUI() {
     renderBar(0);
   }
 
-  // Only offer Protect when browser reports best-effort (not persisted, not native/PWA).
+  // Only offer Protect when browser reports best-effort (not persisted, not native).
   let showProtect = false;
   try {
     const isNative = isRunningInsideNativeApp();
-    const isPWA = (typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-                  (typeof navigator !== 'undefined' && navigator.standalone === true);
-    showProtect = !isNative && !isPWA && !info.persisted;
+    showProtect = !isNative && !info.persisted;
   } catch (_) {
     showProtect = false;
   }
-  if (btnEl) btnEl.style.display = showProtect ? 'inline-flex' : 'none';
+  if (btnEl) {
+    btnEl.classList.toggle('is-hidden', !showProtect);
+    btnEl.style.display = showProtect ? 'inline-flex' : 'none';
+  }
 }
 
 window.requestStudioStoragePersist = async function () {
@@ -2497,17 +2541,7 @@ window.requestStudioStoragePersist = async function () {
   if (isPersisted) {
     showDashboardToast('Penyimpanan persisten aktif! Project Anda terlindungi dari pembersihan browser.');
   } else {
-    // Mobile browsers (Chrome/Safari) require adding to home screen (PWA) to unlock persistent storage
-    const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '');
-    if (isMobile) {
-      if (typeof window.triggerPWAInstall === 'function') {
-        window.triggerPWAInstall();
-      } else {
-        showDashboardToast('Di browser mobile, instal aplikasi ke Layar Utama (Add to Home screen) untuk mengaktifkan penyimpanan permanen.', 5000);
-      }
-    } else {
-      showDashboardToast('Penyimpanan best-effort aktif. Bookmark atau instal aplikasi untuk izin persisten.', 4000);
-    }
+    showDashboardToast('Penyimpanan best-effort aktif. Bookmark situs ini untuk membantu mengaktifkan izin persisten di browser.', 4000);
   }
 };
 
@@ -2635,11 +2669,13 @@ function toggleQrisDisplay() {
   const arrow = document.getElementById('qris-arrow-icon');
   if (!content) return;
 
-  const isHidden = content.style.display === 'none' || !content.style.display;
+  const isHidden = content.classList.contains('is-hidden') || content.style.display === 'none' || (!content.style.display && getComputedStyle(content).display === 'none');
   if (isHidden) {
+    content.classList.remove('is-hidden');
     content.style.display = 'flex';
     if (arrow) arrow.classList.add('is-open');
   } else {
+    content.classList.add('is-hidden');
     content.style.display = 'none';
     if (arrow) arrow.classList.remove('is-open');
   }
@@ -2650,13 +2686,6 @@ function toggleQrisDisplay() {
 // ==========================================================================
 let _dashboardQRShareUrl = '';
 let _dashboardCachedQRCardDataUrl = '';
-
-// Dynamically load QRCode.js if not already available
-if (typeof window !== 'undefined' && !window.QRCode) {
-  const s = document.createElement('script');
-  s.src = 'vendor/qrcode.min.js';
-  document.head.appendChild(s);
-}
 
 function drawImageCover(ctx, img, targetX, targetY, targetW, targetH) {
   const imgW = img.naturalWidth || img.width;
@@ -2845,8 +2874,8 @@ async function openDashboardQRModal(record) {
 
   const qrWrap = document.getElementById('qr-share-qr-wrap');
   if (qrWrap) {
-    if (!window.QRCode) {
-      await new Promise(r => setTimeout(r, 400));
+    if (!window.QRCode && typeof window.ensureQRCode === 'function') {
+      try { await window.ensureQRCode(); } catch (_) {}
     }
     qrWrap.innerHTML = '';
     if (window.QRCode) {
@@ -2966,17 +2995,23 @@ window.initUiScaleForCurrentPage = initUiScaleForCurrentPage;
 window.initUiScaleSliders = initUiScaleSliders;
 
 // ==========================================================================
-// APP THEME & ACCENT COLOR MANAGER (bright accents only, no dark tones)
+// APP THEME & COLOR PALETTE MANAGER
 // ==========================================================================
 const STUDIO_THEMES = [
-  { id: 'default', name: 'Studio Sage', desc: 'Default Logo', color: '#c7dc9c', checkFill: '#212a1a' },
-  { id: 'matcha-tea', name: 'Matcha Tea', desc: 'Fresh Matcha', color: '#aef380', checkFill: '#12170e' },
-  { id: 'sakura-milk', name: 'Sakura Milk', desc: 'Pastel Pink', color: '#ffb3d1', checkFill: '#2a121a' },
-  { id: 'lemon-soda', name: 'Lemon Soda', desc: 'Bright Citrus', color: '#ffe45e', checkFill: '#241d05' },
-  { id: 'sky-candy', name: 'Sky Candy', desc: 'Soft Cyan', color: '#8ee6ff', checkFill: '#0a1a22' },
-  { id: 'mint-pop', name: 'Mint Pop', desc: 'Fresh Mint', color: '#7dfcc8', checkFill: '#0a2018' },
-  { id: 'peach-glow', name: 'Peach Glow', desc: 'Warm Peach', color: '#ffc49b', checkFill: '#2a1a0e' }
+  { id: 'default', name: 'Studio Sage' },
+  { id: 'amoled', name: 'AMOLED' },
+  { id: 'amoled-matcha', name: 'AMOLED Matcha' },
+  { id: 'graphite', name: 'Graphite' },
+  { id: 'matcha-tea', name: 'Matcha Tea' },
+  { id: 'mint-pop', name: 'Mint Pop' },
+  { id: 'sky-candy', name: 'Sky Candy' },
+  { id: 'lavender-night', name: 'Lavender' },
+  { id: 'sakura-milk', name: 'Sakura Milk' },
+  { id: 'crimson-noir', name: 'Crimson' },
+  { id: 'peach-glow', name: 'Peach Glow' },
+  { id: 'lemon-soda', name: 'Lemon Soda' }
 ];
+window.STUDIO_THEMES = STUDIO_THEMES;
 
 function isValidStudioTheme(id) {
   return STUDIO_THEMES.some(t => t.id === id);
@@ -3294,21 +3329,33 @@ function initSettingsModal() {
     grid.innerHTML = STUDIO_THEMES.map(t => {
       const isSelected = t.id === currentTheme;
       return `
-      <button type="button" class="theme-card-item ${isSelected ? 'is-selected' : ''}" data-theme-val="${t.id}" title="${escapeHtml(t.name)}" aria-selected="${isSelected ? 'true' : 'false'}">
-        <div class="theme-card-color-dot" style="background-color: ${t.color};">
-          <svg class="theme-card-check" viewBox="0 0 24 24" width="14" height="14" fill="${t.checkFill}">
-            <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
-          </svg>
-        </div>
-        <div class="theme-card-meta">
-          <span class="theme-card-name">${escapeHtml(t.name)}</span>
-          <span class="theme-card-desc">${escapeHtml(t.desc)}</span>
-        </div>
+      <button type="button" class="theme-card-item ${isSelected ? 'is-selected' : ''}" data-theme-val="${t.id}" title="${escapeHtml(t.name)}" aria-label="${escapeHtml(t.name)}" role="option" aria-selected="${isSelected ? 'true' : 'false'}">
+        <span class="theme-palette-strips" aria-hidden="true">
+          <span class="theme-swatch-bg"></span>
+          <span class="theme-swatch-surface"></span>
+          <span class="theme-swatch-accent">
+            <svg class="theme-card-check" viewBox="0 0 24 24" width="13" height="13">
+              <path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/>
+            </svg>
+          </span>
+        </span>
       </button>
     `;
     }).join('');
 
     grid.querySelectorAll('.theme-card-item').forEach(btn => {
+      btn.addEventListener('mouseenter', () => {
+        if (!labelEl) return;
+        const val = btn.getAttribute('data-theme-val');
+        const hovered = STUDIO_THEMES.find(t => t.id === val);
+        if (hovered) labelEl.textContent = hovered.name;
+      });
+      btn.addEventListener('mouseleave', () => {
+        if (!labelEl) return;
+        const activeId = getStudioTheme();
+        const activeTheme = STUDIO_THEMES.find(t => t.id === activeId) || STUDIO_THEMES[0];
+        labelEl.textContent = activeTheme.name;
+      });
       btn.addEventListener('click', () => {
         const val = btn.getAttribute('data-theme-val');
         if (val) setStudioTheme(val);

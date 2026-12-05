@@ -47,6 +47,12 @@
     '3d_pyramid': [
       { id: 'side', name: 'Sides' },
       { id: 'base', name: 'Base' }
+    ],
+    '3d_text': [
+      { id: 'front', name: 'Front' },
+      { id: 'bevel', name: 'Bevel' },
+      { id: 'side', name: 'Side' },
+      { id: 'back', name: 'Back' }
     ]
   };
 
@@ -65,6 +71,7 @@
 
   function getShapeKey(layer) {
     if (!layer) return '';
+    if (layer.type === 'text' && layer.is3D) return '3d_text';
     if (typeof layer.shapeType === 'string' && layer.shapeType.startsWith('3d_')) {
       return layer.shapeType === '3d_triangle' ? '3d_pyramid' : layer.shapeType;
     }
@@ -93,6 +100,104 @@
     return Object.assign({}, DEFAULT_SLOT, overrides || {});
   }
 
+  function getTextBevelCopyCount(layer) {
+    const tp = (layer && layer.textProps) || {};
+    return Math.max(1, Math.min(5, Math.round(Number(tp.bevelCopies) || 1)));
+  }
+
+  function isTextSlotsInSplitFaceMode(slots, bevelCopies) {
+    if (!Array.isArray(slots) || slots.length <= 1) return false;
+    const s0Id = String((slots[0] && slots[0].id) || '');
+    if (s0Id === 'front' || s0Id.startsWith('b1_')) return true;
+    return slots.length === bevelCopies * 4;
+  }
+
+  function buildTextMaterialTemplates(layer, splitFaces) {
+    const n = getTextBevelCopyCount(layer);
+    if (splitFaces) {
+      if (n === 1) {
+        return [
+          { id: 'front', name: 'Front' },
+          { id: 'bevel', name: 'Bevel' },
+          { id: 'side', name: 'Side' },
+          { id: 'back', name: 'Back' }
+        ];
+      }
+      const list = [];
+      for (let k = 1; k <= n; k++) {
+        list.push(
+          { id: `b${k}_front`, name: `B${k} Front` },
+          { id: `b${k}_bevel`, name: `B${k} Bevel` },
+          { id: `b${k}_side`, name: `B${k} Side` },
+          { id: `b${k}_back`, name: `B${k} Back` }
+        );
+      }
+      return list;
+    }
+    if (n === 1) {
+      return [{ id: 'surface', name: 'Surface' }];
+    }
+    const perCopy = [];
+    for (let k = 1; k <= n; k++) {
+      perCopy.push({ id: `bevel_copy_${k}`, name: `Bevel ${k}` });
+    }
+    return perCopy;
+  }
+
+  function syncTextBevelMaterialSlots(layer, forceSplitState) {
+    if (!layer || layer.type !== 'text') return layer ? layer.materialSlots : [];
+    const existing = Array.isArray(layer.materialSlots) ? layer.materialSlots : [];
+    const n = getTextBevelCopyCount(layer);
+    const wantSplit = (typeof forceSplitState === 'boolean')
+      ? forceSplitState
+      : isTextSlotsInSplitFaceMode(existing, n);
+    const templates = buildTextMaterialTemplates(layer, wantSplit);
+
+    const byId = new Map();
+    existing.forEach(s => {
+      if (s && s.id) byId.set(s.id, s);
+    });
+    const baseSlot = existing[0] || makeSlot();
+
+    layer.materialSlots = templates.map((tmpl, idx) => {
+      let prev = byId.get(tmpl.id);
+      if (!prev) {
+        // Migrate gracefully between 1-bevel and multi-bevel modes
+        if (tmpl.id === 'bevel_copy_1') prev = byId.get('surface') || byId.get('front') || byId.get('b1_front');
+        else if (tmpl.id === 'surface') prev = byId.get('bevel_copy_1') || byId.get('front') || byId.get('b1_front');
+        else if (tmpl.id === 'b1_front') prev = byId.get('front') || byId.get('bevel_copy_1') || byId.get('surface');
+        else if (tmpl.id === 'b1_bevel') prev = byId.get('bevel') || byId.get('bevel_copy_1');
+        else if (tmpl.id === 'b1_side') prev = byId.get('side') || byId.get('bevel_copy_1');
+        else if (tmpl.id === 'b1_back') prev = byId.get('back') || byId.get('bevel_copy_1');
+        else if (tmpl.id === 'front') prev = byId.get('b1_front') || byId.get('bevel_copy_1');
+        else if (tmpl.id === 'bevel') prev = byId.get('b1_bevel') || byId.get('bevel_copy_1');
+        else if (tmpl.id === 'side') prev = byId.get('b1_side') || byId.get('bevel_copy_1');
+        else if (tmpl.id === 'back') prev = byId.get('b1_back') || byId.get('bevel_copy_1');
+        else if (tmpl.id.startsWith('b')) {
+          const m = tmpl.id.match(/^b(\d+)_/);
+          if (m) prev = byId.get(`bevel_copy_${m[1]}`);
+        } else if (tmpl.id.startsWith('bevel_copy_')) {
+          const k = tmpl.id.replace('bevel_copy_', '');
+          prev = byId.get(`b${k}_bevel`) || byId.get(`b${k}_front`);
+        }
+      }
+      if (prev) {
+        return Object.assign({}, prev, { id: tmpl.id, name: tmpl.name });
+      }
+      // Give newly added Bevel 2..5 copies a subtle polished look out of the box while keeping Fill inheritance
+      return Object.assign({}, baseSlot, {
+        id: tmpl.id,
+        name: tmpl.name,
+        glossy: idx > 0 && (baseSlot.glossy || 0) === 0 ? 35 : (baseSlot.glossy || 0),
+        specular: idx > 0 ? Math.max(65, baseSlot.specular || 50) : (baseSlot.specular !== undefined ? baseSlot.specular : 50)
+      });
+    });
+
+    mirrorSlot0ToMaterialOptions(layer);
+    return layer.materialSlots;
+  }
+  window.syncTextBevelMaterialSlots = syncTextBevelMaterialSlots;
+
   function ensureLayerMaterialSlots(layer) {
     if (!layer) return [];
     if (!Array.isArray(layer.materialSlots) || layer.materialSlots.length === 0) {
@@ -108,6 +213,14 @@
         metallic: typeof legacy.metallic === 'number' ? legacy.metallic : 0,
         envReflection: typeof legacy.envReflection === 'number' ? legacy.envReflection : 100
       })];
+    }
+    if (layer.type === 'text' && layer.is3D) {
+      const n = getTextBevelCopyCount(layer);
+      const isSplit = isTextSlotsInSplitFaceMode(layer.materialSlots, n);
+      const expectedLen = isSplit ? (n * 4) : n;
+      if (layer.materialSlots.length !== expectedLen) {
+        syncTextBevelMaterialSlots(layer, isSplit);
+      }
     }
     return layer.materialSlots;
   }
@@ -169,8 +282,13 @@
     return items.filter(isImageMediaItem);
   }
 
-  function decodeAndCacheMediaImage(mediaId, srcUrl, onReady) {
-    if (!mediaId || !srcUrl) return null;
+  const _pending3DTexturePromises = new Set();
+
+  function decodeAndCacheMediaImage(mediaId, srcUrl, onReady, onError) {
+    if (!mediaId || !srcUrl) {
+      if (typeof onError === 'function') onError();
+      return null;
+    }
     const existing = _mediaImgCache.get(mediaId);
     if (existing && existing.complete && existing.naturalWidth > 0) {
       if (typeof onReady === 'function') onReady(existing);
@@ -180,17 +298,30 @@
     if (/^https?:/i.test(srcUrl)) {
       img.crossOrigin = 'anonymous';
     }
+    let resolveTex = null;
+    const texPromise = new Promise(r => { resolveTex = r; });
+    _pending3DTexturePromises.add(texPromise);
     img.onload = () => {
       _mediaImgCache.set(mediaId, img);
       _mediaLoadingSet.delete(mediaId);
+      _pending3DTexturePromises.delete(texPromise);
       if (typeof onReady === 'function') onReady(img);
+      if (resolveTex) resolveTex(img);
     };
     img.onerror = () => {
       _mediaLoadingSet.delete(mediaId);
+      _pending3DTexturePromises.delete(texPromise);
+      if (typeof onError === 'function') onError();
+      if (resolveTex) resolveTex(null);
     };
     img.src = srcUrl;
     return null;
   }
+  window.waitPending3DMaterialTextures = function() {
+    return _pending3DTexturePromises.size > 0
+      ? Promise.all(Array.from(_pending3DTexturePromises))
+      : Promise.resolve();
+  };
 
   function getMaterialMediaImage(mediaId) {
     if (!mediaId) return null;
@@ -354,35 +485,44 @@
     const envId = activeComp ? (activeComp.environmentMediaId || null) : null;
     if (!envId) {
       applyDecodedEnvironmentImage(null);
-      return;
+      return Promise.resolve();
     }
     const cached = _mediaImgCache.get(envId);
     if (cached && cached.complete && cached.naturalWidth > 0) {
       applyDecodedEnvironmentImage(cached);
-      return;
+      return Promise.resolve();
     }
     const builtin = getBuiltinEnvPreset(envId);
     if (builtin) {
-      decodeAndCacheMediaImage(builtin.id, builtin.url, (img) => {
-        const curComp = window.currentActivePrecomp || window.currentProjectState;
-        if (curComp && curComp.environmentMediaId === envId) {
-          applyDecodedEnvironmentImage(img);
-        }
-      });
-      return;
-    }
-    fetchProjectImageMedia().then(items => {
-      const found = items.find(m => m.id === envId);
-      if (found && (found.dataUrl || found.thumbUrl)) {
-        decodeAndCacheMediaImage(envId, found.dataUrl || found.thumbUrl, (img) => {
+      return new Promise(resolve => {
+        decodeAndCacheMediaImage(builtin.id, builtin.url, (img) => {
           const curComp = window.currentActivePrecomp || window.currentProjectState;
           if (curComp && curComp.environmentMediaId === envId) {
             applyDecodedEnvironmentImage(img);
           }
+          resolve();
+        }, () => {
+          resolve();
         });
-      } else {
-        applyDecodedEnvironmentImage(null);
+      });
+    }
+    return fetchProjectImageMedia().then(items => {
+      const found = items.find(m => m.id === envId);
+      if (found && (found.dataUrl || found.thumbUrl)) {
+        return new Promise(resolve => {
+          decodeAndCacheMediaImage(envId, found.dataUrl || found.thumbUrl, (img) => {
+            const curComp = window.currentActivePrecomp || window.currentProjectState;
+            if (curComp && curComp.environmentMediaId === envId) {
+              applyDecodedEnvironmentImage(img);
+            }
+            resolve();
+          }, () => {
+            applyDecodedEnvironmentImage(null);
+            resolve();
+          });
+        });
       }
+      applyDecodedEnvironmentImage(null);
     }).catch(() => {
       applyDecodedEnvironmentImage(null);
     });
@@ -703,7 +843,7 @@
     const imgData = ctx.createImageData(size, size);
     const out = imgData.data;
 
-    let baseRgb = hexToRgb((layer && (layer.fillColor || layer.color)) || '#98ce7b');
+    let baseRgb = hexToRgb((layer && ((layer.textProps && layer.textProps.fillColor) || layer.fillColor || layer.color)) || '#98ce7b');
     let texPixels = null;
     if (slot.surfaceMode === 'solid' && slot.color) {
       baseRgb = hexToRgb(slot.color);
@@ -868,7 +1008,13 @@
     const shapeKey = getShapeKey(layer);
     const templates = SHAPE_FACE_TEMPLATES[shapeKey] || null;
     if (splitBtn) {
-      if (templates && templates.length > 1) {
+      if (shapeKey === '3d_text') {
+        splitBtn.classList.remove('is-hidden');
+        const bCount = getTextBevelCopyCount(layer);
+        const isSplit = isTextSlotsInSplitFaceMode(slots, bCount);
+        splitBtn.classList.toggle('is-active', isSplit);
+        splitBtn.textContent = isSplit ? (bCount > 1 ? 'Per-Bevel' : 'Unified') : 'Split Faces';
+      } else if (templates && templates.length > 1) {
         splitBtn.classList.remove('is-hidden');
         const isSplit = slots.length > 1;
         splitBtn.classList.toggle('is-active', isSplit);
@@ -1131,6 +1277,17 @@
         const layer = getSelectedLayer();
         if (!layer) return;
         const shapeKey = getShapeKey(layer);
+        if (shapeKey === '3d_text') {
+          const slots = ensureLayerMaterialSlots(layer);
+          const bCount = getTextBevelCopyCount(layer);
+          const currentlySplit = isTextSlotsInSplitFaceMode(slots, bCount);
+          syncTextBevelMaterialSlots(layer, !currentlySplit);
+          _activeSlotIndex = 0;
+          renderTextureSpherePool(layer);
+          syncTextureParamsUI(layer);
+          commitMaterialChange(layer, true);
+          return;
+        }
         const templates = SHAPE_FACE_TEMPLATES[shapeKey];
         if (!templates || templates.length <= 1) return;
 

@@ -24,6 +24,7 @@ class MP4Demuxer {
   constructor(arrayBuffer) {
     this.buffer = arrayBuffer;
     this.view = new DataView(arrayBuffer);
+    this.movieTimescale = 1000;
     this.tracks = [];
     this.videoTrack = null;
     this._parse();
@@ -57,7 +58,16 @@ class MP4Demuxer {
       const boxSize = size === 1 ? Number(this.view.getBigUint64(offset + 8)) : size;
       const headerSize = size === 1 ? 16 : 8;
 
-      if (type === 'trak') {
+      if (type === 'mvhd') {
+        const p = offset + headerSize;
+        if (p + 16 <= offset + boxSize) {
+          const ver = this.view.getUint8(p);
+          const ts = ver === 1
+            ? (p + 24 <= offset + boxSize ? this.view.getUint32(p + 20) : 1000)
+            : this.view.getUint32(p + 12);
+          if (ts > 0) this.movieTimescale = ts;
+        }
+      } else if (type === 'trak') {
         const track = this._parseTrak(offset + headerSize, offset + boxSize);
         if (track && track.isVideo) {
           this.videoTrack = track;
@@ -74,16 +84,66 @@ class MP4Demuxer {
     let offset = start;
     let isVideo = false;
     let mdiaStart = 0, mdiaEnd = 0;
+    let rotation = 0;
+    let tkhdWidth = 0, tkhdHeight = 0;
+    let elstMediaTime = null;
+    let elstEmptyLeadSec = 0;
 
     while (offset + 8 <= end) {
       const size = this.view.getUint32(offset);
       const type = this._readString(offset + 4, 4);
       const boxSize = size === 1 ? Number(this.view.getBigUint64(offset + 8)) : size;
       const headerSize = size === 1 ? 16 : 8;
+      const boxEnd = Math.min(end, offset + boxSize);
 
-      if (type === 'mdia') {
+      if (type === 'tkhd') {
+        const p = offset + headerSize;
+        if (p + 4 <= boxEnd) {
+          const ver = this.view.getUint8(p);
+          const matOffset = p + (ver === 1 ? 52 : 40);
+          const dimOffset = p + (ver === 1 ? 88 : 76);
+          if (matOffset + 36 <= boxEnd) {
+            const a = this.view.getInt32(matOffset) / 65536;
+            const b = this.view.getInt32(matOffset + 4) / 65536;
+            const deg = ((Math.round((Math.atan2(b, a) * 180) / Math.PI) % 360) + 360) % 360;
+            const snapped = (Math.round(deg / 90) * 90) % 360;
+            rotation = (snapped === 90 || snapped === 180 || snapped === 270) ? snapped : 0;
+          }
+          if (dimOffset + 8 <= boxEnd) {
+            tkhdWidth = Math.round(this.view.getUint32(dimOffset) / 65536);
+            tkhdHeight = Math.round(this.view.getUint32(dimOffset + 4) / 65536);
+          }
+        }
+      } else if (type === 'edts') {
+        const edtsBoxes = this._findSubBoxes(offset + headerSize, boxEnd);
+        const elst = edtsBoxes.find(b => b.type === 'elst');
+        if (elst && elst.start + 8 <= elst.end) {
+          const ver = this.view.getUint8(elst.start);
+          const count = this.view.getUint32(elst.start + 4);
+          let ep = elst.start + 8;
+          for (let i = 0; i < count && i < 4; i++) {
+            const entryBytes = ver === 1 ? 20 : 12;
+            if (ep + entryBytes > elst.end) break;
+            const segDur = ver === 1
+              ? Number(this.view.getBigUint64(ep))
+              : this.view.getUint32(ep);
+            const medTime = ver === 1
+              ? Number(this.view.getBigInt64(ep + 8))
+              : this.view.getInt32(ep + 4);
+            ep += entryBytes;
+            if (medTime === -1) {
+              if (this.movieTimescale > 0 && segDur > 0) {
+                elstEmptyLeadSec += segDur / this.movieTimescale;
+              }
+            } else if (medTime >= 0) {
+              elstMediaTime = medTime;
+              break;
+            }
+          }
+        }
+      } else if (type === 'mdia') {
         mdiaStart = offset + headerSize;
-        mdiaEnd = offset + boxSize;
+        mdiaEnd = boxEnd;
       }
 
       if (boxSize <= 0) break;
@@ -125,19 +185,26 @@ class MP4Demuxer {
 
     if (!isVideo || !stblStart) return null;
 
-    return this._parseStbl(stblStart, stblEnd, timescale);
+    return this._parseStbl(stblStart, stblEnd, timescale, {
+      rotation,
+      tkhdWidth,
+      tkhdHeight,
+      elstMediaTime,
+      elstEmptyLeadSec
+    });
   }
 
-  _parseStbl(start, end, timescale) {
+  _parseStbl(start, end, timescale, trakMeta = {}) {
     const boxes = this._findSubBoxes(start, end);
     let codec = 'avc1.4d401f';
-    let width = 1920, height = 1080;
+    let codedWidth = trakMeta.tkhdWidth > 0 ? trakMeta.tkhdWidth : 1920;
+    let codedHeight = trakMeta.tkhdHeight > 0 ? trakMeta.tkhdHeight : 1080;
     let description = null;
-    const sampleDurations = [];
-    const compositionOffsets = [];
+    let sampleDurations = new Uint32Array(0);
+    let compositionOffsets = new Int32Array(0);
     let hasCtts = false;
     let keyframeIndexes = null;
-    const sampleSizes = [];
+    let sampleSizes = new Uint32Array(0);
     const chunkOffsets = [];
     const sampleToChunk = [];
 
@@ -151,8 +218,8 @@ class MP4Demuxer {
           const format = this._readString(entryStart + 4, 4);
           const parsedW = this.view.getUint16(entryStart + 32);
           const parsedH = this.view.getUint16(entryStart + 34);
-          if (parsedW > 0) width = parsedW;
-          if (parsedH > 0) height = parsedH;
+          if (parsedW > 0) codedWidth = parsedW;
+          if (parsedH > 0) codedHeight = parsedH;
 
           const subBoxStart = entryStart + 86;
           const subBoxEnd = Math.min(box.end, entryStart + entrySize);
@@ -179,26 +246,42 @@ class MP4Demuxer {
       } else if (box.type === 'stts') {
         const count = this.view.getUint32(p + 4);
         let ptr = p + 8;
+        let totalSamples = 0;
         for (let i = 0; i < count && ptr + 8 <= box.end; i++) {
+          totalSamples += this.view.getUint32(ptr);
+          ptr += 8;
+        }
+        sampleDurations = new Uint32Array(Math.min(totalSamples, 10000000));
+        ptr = p + 8;
+        let outIdx = 0;
+        for (let i = 0; i < count && ptr + 8 <= box.end && outIdx < sampleDurations.length; i++) {
           const sCount = this.view.getUint32(ptr);
           const sDelta = this.view.getUint32(ptr + 4);
           ptr += 8;
-          for (let j = 0; j < sCount; j++) {
-            sampleDurations.push(sDelta);
-          }
+          const endIdx = Math.min(sampleDurations.length, outIdx + sCount);
+          sampleDurations.fill(sDelta, outIdx, endIdx);
+          outIdx = endIdx;
         }
       } else if (box.type === 'ctts') {
         hasCtts = true;
         const version = this.view.getUint8(p);
         const count = this.view.getUint32(p + 4);
         let ptr = p + 8;
+        let totalSamples = 0;
         for (let i = 0; i < count && ptr + 8 <= box.end; i++) {
+          totalSamples += this.view.getUint32(ptr);
+          ptr += 8;
+        }
+        compositionOffsets = new Int32Array(Math.min(totalSamples, 10000000));
+        ptr = p + 8;
+        let outIdx = 0;
+        for (let i = 0; i < count && ptr + 8 <= box.end && outIdx < compositionOffsets.length; i++) {
           const sCount = this.view.getUint32(ptr);
           const sOffset = version === 1 ? this.view.getInt32(ptr + 4) : this.view.getUint32(ptr + 4);
           ptr += 8;
-          for (let j = 0; j < sCount; j++) {
-            compositionOffsets.push(sOffset);
-          }
+          const endIdx = Math.min(compositionOffsets.length, outIdx + sCount);
+          compositionOffsets.fill(sOffset, outIdx, endIdx);
+          outIdx = endIdx;
         }
       } else if (box.type === 'stss') {
         const count = this.view.getUint32(p + 4);
@@ -210,11 +293,16 @@ class MP4Demuxer {
         }
       } else if (box.type === 'stsz') {
         const uniformSize = this.view.getUint32(p + 4);
-        const count = this.view.getUint32(p + 8);
-        let ptr = p + 12;
-        for (let i = 0; i < count; i++) {
-          sampleSizes.push(uniformSize || (ptr + 4 <= box.end ? this.view.getUint32(ptr) : 0));
-          if (!uniformSize) ptr += 4;
+        const count = Math.min(this.view.getUint32(p + 8), 10000000);
+        sampleSizes = new Uint32Array(count);
+        if (uniformSize) {
+          sampleSizes.fill(uniformSize);
+        } else {
+          let ptr = p + 12;
+          for (let i = 0; i < count; i++) {
+            sampleSizes[i] = ptr + 4 <= box.end ? this.view.getUint32(ptr) : 0;
+            ptr += 4;
+          }
         }
       } else if (box.type === 'stsc') {
         const count = this.view.getUint32(p + 4);
@@ -258,6 +346,13 @@ class MP4Demuxer {
       curDts += dur;
     }
     if (!isFinite(minCts)) minCts = 0;
+    const baseCts = (
+      trakMeta.elstMediaTime !== null &&
+      trakMeta.elstMediaTime !== undefined &&
+      trakMeta.elstMediaTime >= minCts &&
+      trakMeta.elstMediaTime < curDts
+    ) ? trakMeta.elstMediaTime : minCts;
+    const leadSec = (trakMeta.elstEmptyLeadSec && trakMeta.elstEmptyLeadSec > 0) ? trakMeta.elstEmptyLeadSec : 0;
 
     let chunkIdx = 0;
     let sampleInChunk = 0;
@@ -269,7 +364,7 @@ class MP4Demuxer {
       const isKey = keyframeIndexes ? keyframeIndexes.has(i) : (i === 0);
       const size = sampleSizes[i];
       const dur = sampleDurations[i] !== undefined ? sampleDurations[i] : (sampleDurations[0] || 1);
-      const ptsSec = Math.max(0, (rawCtsList[i] - minCts) / timescale);
+      const ptsSec = Math.max(0, ((rawCtsList[i] - baseCts) / timescale) + leadSec);
       const dtsSec = curDts / timescale;
 
       while (stscIdx + 1 < sampleToChunk.length && (chunkIdx + 1) >= sampleToChunk[stscIdx + 1].firstChunk) {
@@ -322,14 +417,22 @@ class MP4Demuxer {
       }
     }
 
+    const rotation = trakMeta.rotation || 0;
+    const swapAxes = (rotation === 90 || rotation === 270);
+    const displayWidth = swapAxes ? codedHeight : codedWidth;
+    const displayHeight = swapAxes ? codedWidth : codedHeight;
+
     return {
       isVideo: true,
       codec: codec,
-      width: width,
-      height: height,
+      codedWidth: codedWidth,
+      codedHeight: codedHeight,
+      width: displayWidth,
+      height: displayHeight,
+      rotation: rotation,
       description: description,
       timescale: timescale,
-      duration: totalDurationSec,
+      duration: totalDurationSec + leadSec,
       fps: fps,
       avgFrameDur: avgFrameDur,
       samples: samples,
@@ -405,9 +508,54 @@ class VideoStream {
     this._seekProxyKey = 'full';
     this._seekStash = new Map();
     this._seekPending = new Set();
+    this._rotCanvas = null;
+    this._rotCtx = null;
 
     // Serialized command chain
     this._jobChain = Promise.resolve();
+  }
+
+  _frameToBitmap(videoFrame, targetDims) {
+    const rot = (this.track && this.track.rotation) ? this.track.rotation : 0;
+    if (rot !== 0 && typeof OffscreenCanvas !== 'undefined') {
+      try {
+        const outW = Math.max(2, (targetDims && targetDims.width) ? targetDims.width : this.track.width);
+        const outH = Math.max(2, (targetDims && targetDims.height) ? targetDims.height : this.track.height);
+        if (!this._rotCanvas) {
+          this._rotCanvas = new OffscreenCanvas(outW, outH);
+          this._rotCtx = this._rotCanvas.getContext('2d', { alpha: false });
+        } else if (this._rotCanvas.width !== outW || this._rotCanvas.height !== outH) {
+          this._rotCanvas.width = outW;
+          this._rotCanvas.height = outH;
+        }
+        const ctx = this._rotCtx;
+        if (ctx) {
+          ctx.save();
+          if (rot === 90) {
+            ctx.translate(outW, 0);
+            ctx.rotate(Math.PI * 0.5);
+            ctx.drawImage(videoFrame, 0, 0, outH, outW);
+          } else if (rot === 180) {
+            ctx.translate(outW, outH);
+            ctx.rotate(Math.PI);
+            ctx.drawImage(videoFrame, 0, 0, outW, outH);
+          } else if (rot === 270) {
+            ctx.translate(0, outH);
+            ctx.rotate(Math.PI * 1.5);
+            ctx.drawImage(videoFrame, 0, 0, outH, outW);
+          } else {
+            ctx.drawImage(videoFrame, 0, 0, outW, outH);
+          }
+          ctx.restore();
+          const bmp = this._rotCanvas.transferToImageBitmap();
+          return Promise.resolve(bmp);
+        }
+      } catch (_) {}
+    }
+    const resizeOpts = targetDims
+      ? { resizeWidth: targetDims.width, resizeHeight: targetDims.height, resizeQuality: 'medium' }
+      : undefined;
+    return resizeOpts ? createImageBitmap(videoFrame, resizeOpts) : createImageBitmap(videoFrame);
   }
 
   async verifyAndInit() {
@@ -416,12 +564,14 @@ class VideoStream {
       return false;
     }
 
+    const cw = this.track.codedWidth || this.track.width;
+    const ch = this.track.codedHeight || this.track.height;
     const baseDesc = this.track.description ? { description: this.track.description } : {};
     const candidates = [
-      Object.assign({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, optimizeForLatency: true }, baseDesc),
-      Object.assign({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height }, baseDesc),
+      Object.assign({ codec: this.track.codec, codedWidth: cw, codedHeight: ch, optimizeForLatency: true }, baseDesc),
+      Object.assign({ codec: this.track.codec, codedWidth: cw, codedHeight: ch }, baseDesc),
       Object.assign({ codec: this.track.codec }, baseDesc),
-      Object.assign({ codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, hardwareAcceleration: 'prefer-software' }, baseDesc)
+      Object.assign({ codec: this.track.codec, codedWidth: cw, codedHeight: ch, hardwareAcceleration: 'prefer-software' }, baseDesc)
     ];
 
     let chosen = null;
@@ -468,8 +618,8 @@ class VideoStream {
     if (!this.config) {
       this.config = {
         codec: this.track.codec,
-        codedWidth: this.track.width,
-        codedHeight: this.track.height,
+        codedWidth: this.track.codedWidth || this.track.width,
+        codedHeight: this.track.codedHeight || this.track.height,
         optimizeForLatency: true
       };
       if (this.track.description) {
@@ -590,11 +740,7 @@ class VideoStream {
     }
 
     const gen = this._streamGen;
-    const resizeOpts = this._proxyDims
-      ? { resizeWidth: this._proxyDims.width, resizeHeight: this._proxyDims.height, resizeQuality: 'medium' }
-      : undefined;
-
-    (resizeOpts ? createImageBitmap(videoFrame, resizeOpts) : createImageBitmap(videoFrame))
+    this._frameToBitmap(videoFrame, this._proxyDims)
       .then((bitmap) => {
         if (this._destroyed || gen !== this._streamGen) {
           try { bitmap.close(); } catch (_) {}
@@ -761,7 +907,12 @@ class VideoStream {
     if (this._unsupported || typeof VideoDecoder === 'undefined' || !this.track) return false;
 
     const cfg = this.config ? Object.assign({}, this.config) : Object.assign(
-      { codec: this.track.codec, codedWidth: this.track.width, codedHeight: this.track.height, optimizeForLatency: true },
+      {
+        codec: this.track.codec,
+        codedWidth: this.track.codedWidth || this.track.width,
+        codedHeight: this.track.codedHeight || this.track.height,
+        optimizeForLatency: true
+      },
       this.track.description ? { description: this.track.description } : {}
     );
     this._seekConfig = cfg;
@@ -827,9 +978,8 @@ class VideoStream {
     const key = videoFrame.timestamp;
     const gen = this._seekGen;
     const dims = this._seekProxyDims;
-    const opts = dims ? { resizeWidth: dims.width, resizeHeight: dims.height, resizeQuality: 'medium' } : undefined;
 
-    const p = (opts ? createImageBitmap(videoFrame, opts) : createImageBitmap(videoFrame))
+    const p = this._frameToBitmap(videoFrame, dims)
       .then((bmp) => {
         if (this._destroyed || gen !== this._seekGen) {
           try { bmp.close(); } catch (_) {}
@@ -990,12 +1140,25 @@ class VideoStream {
       try { this.decoder.close(); } catch (_) {}
       this.decoder = null;
     }
+    if (this._rotCanvas) {
+      this._rotCanvas.width = 1;
+      this._rotCanvas.height = 1;
+      this._rotCanvas = null;
+      this._rotCtx = null;
+    }
     this.buffer = null;
   }
 }
 
+if (typeof self !== 'undefined') {
+  self.MP4Demuxer = MP4Demuxer;
+}
+if (typeof module !== 'undefined' && module.exports) {
+  module.exports = { MP4Demuxer };
+}
+
 // Worker Message Dispatcher
-self.onmessage = async (e) => {
+if (typeof self !== 'undefined') self.onmessage = async (e) => {
   const data = e.data;
   if (!data) return;
 
@@ -1008,7 +1171,20 @@ self.onmessage = async (e) => {
         existing.destroy();
         streams.delete(mediaId);
       }
-      const stream = new VideoStream(mediaId, data.buffer);
+      let rawBuffer = data.buffer || null;
+      if (!rawBuffer && data.blob && typeof data.blob.arrayBuffer === 'function') {
+        rawBuffer = await data.blob.arrayBuffer();
+      }
+      if (!rawBuffer || rawBuffer.byteLength < 16) {
+        self.postMessage({
+          type: 'init_error',
+          id: id,
+          mediaId: mediaId,
+          error: 'Empty or invalid video buffer'
+        });
+        return;
+      }
+      const stream = new VideoStream(mediaId, rawBuffer);
       if (stream.track && stream.track.samples && stream.track.samples.length > 0) {
         const supported = await stream.verifyAndInit();
         if (!supported) {
@@ -1036,6 +1212,7 @@ self.onmessage = async (e) => {
           duration: stream.track.duration || 0,
           width: stream.track.width || 1920,
           height: stream.track.height || 1080,
+          rotation: stream.track.rotation || 0,
           fps: stream.track.fps || 30,
           sampleCount: stream.track.samples.length,
           gops: gopSummary

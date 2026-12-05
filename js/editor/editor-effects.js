@@ -236,7 +236,12 @@
       rackList.dataset.currentLayerId = layer.id;
       const hasDynamicChange = effects.some(fx => {
         const card = domCards.find(c => c.dataset.effectId === fx.id);
-        return card && card.dataset.lastMode !== undefined && card.dataset.lastMode !== String(fx.mode || '');
+        if (!card) return false;
+        if (card.dataset.lastMode !== undefined && card.dataset.lastMode !== String(fx.mode || '')) return true;
+        if (card.dataset.visSig !== undefined && window.FishEffects && typeof window.FishEffects.getVisibilitySignature === 'function') {
+          return card.dataset.visSig !== window.FishEffects.getVisibilitySignature(fx, layer);
+        }
+        return false;
       });
       const needsFullRebuild = force === true || layerChanged || hasDynamicChange || domCardIds.length !== currentFxIds.length || !domCardIds.every((id, i) => id === currentFxIds[i]);
 
@@ -1201,11 +1206,15 @@
               val = parseInt(val, 10);
             }
             fx[param] = val;
+            if (typeof invalidateEffectivePropsCache === 'function') invalidateEffectivePropsCache();
             card.querySelectorAll(`.effects-segmented-btn[data-param="${param}"]`).forEach(b => {
               b.classList.toggle('is-active', b.dataset.val === String(btn.dataset.val));
             });
 
-            if (param === 'mode') {
+            const curVisSig = (window.FishEffects && typeof window.FishEffects.getVisibilitySignature === 'function')
+              ? window.FishEffects.getVisibilitySignature(fx, layer)
+              : null;
+            if (param === 'mode' || (curVisSig !== null && card.dataset.visSig !== curVisSig)) {
               syncEffectsRackUI(true);
             }
 
@@ -1235,7 +1244,8 @@
               // Close any other open dropdowns
               document.querySelectorAll('.custom-dropdown.is-open').forEach(other => {
                 if (other !== dropdown) {
-                  other.classList.remove('is-open');
+                  if (window.FishDropdownPortal) window.FishDropdownPortal.dockBack(other);
+                  other.classList.remove('is-open', 'is-dropup');
                   const otherTrigger = other.querySelector('.custom-dropdown-trigger');
                   if (otherTrigger) otherTrigger.setAttribute('aria-expanded', 'false');
                   const otherCard = other.closest('.effects-card');
@@ -1243,23 +1253,12 @@
                 }
               });
 
-              // Auto-detect dropup positioning when near viewport or container bottom
-              try {
-                const rect = dropdown.getBoundingClientRect();
-                const scrollParent = dropdown.closest('.effects-rack-content, .drawer-body') || document.body;
-                const parentRect = scrollParent.getBoundingClientRect();
-                const spaceBelow = parentRect.bottom - rect.bottom;
-                const spaceAbove = rect.top - parentRect.top;
-                if (spaceBelow < 220 && spaceAbove > spaceBelow) {
-                  dropdown.classList.add('is-dropup');
-                } else {
-                  dropdown.classList.remove('is-dropup');
-                }
-              } catch (_) {}
-
               const isOpen = dropdown.classList.toggle('is-open');
               trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
               card.classList.toggle('has-dropdown-open', isOpen);
+              if (window.FishDropdownPortal) {
+                window.FishDropdownPortal.sync(dropdown);
+              }
             });
           }
 
@@ -1287,7 +1286,11 @@
 
               if (param) {
                 fx[param] = val;
-                if (param === 'mode') {
+                if (typeof invalidateEffectivePropsCache === 'function') invalidateEffectivePropsCache();
+                const curVisSig = (window.FishEffects && typeof window.FishEffects.getVisibilitySignature === 'function')
+                  ? window.FishEffects.getVisibilitySignature(fx, layer)
+                  : null;
+                if (param === 'mode' || (curVisSig !== null && card.dataset.visSig !== curVisSig)) {
                   syncEffectsRackUI(true);
                 }
                 if (fx && fx.type === 'brightness-contrast' && (param === 'brightness' || param === 'contrast')) {
@@ -1951,9 +1954,17 @@
         img.loading = 'lazy';
         img.decoding = 'async';
         img.draggable = false;
-        const hasDedicatedSvgThumb = !!(def.icon && String(def.icon).startsWith('assets/effects/thumbs/') && String(def.icon).endsWith('.svg'));
-        img.src = hasDedicatedSvgThumb ? def.icon : ('assets/effects/thumbs/' + def.id + '.png');
+        const hasDedicatedThumb = !!(def.icon && String(def.icon).startsWith('assets/effects/thumbs/'));
+        img.src = hasDedicatedThumb ? def.icon : ('assets/effects/thumbs/' + def.id + '.webp');
         img.addEventListener('error', () => {
+          if (img.src.endsWith('.webp')) {
+            img.src = 'assets/effects/thumbs/' + def.id + '.png';
+            img.addEventListener('error', () => {
+              const fb = def.icon || FALLBACK_EFFECT_ICON;
+              if (!img.src.endsWith(fb)) img.src = fb;
+            }, { once: true });
+            return;
+          }
           const fb = def.icon || FALLBACK_EFFECT_ICON;
           if (!img.src.endsWith(fb)) img.src = fb;
         }, { once: true });
@@ -2017,7 +2028,8 @@
             tile.dataset.category = key;
             tile.title = galleryCatLabel(key);
             const catSlug = key.replace(/\s+/g, '-');
-            tile.style.backgroundImage = 'url("assets/effects/categories/' + catSlug + (catSlug === 'keying' ? '.svg' : '.png') + '")';
+            const catExt = catSlug === 'keying' ? '.svg' : (catSlug === 'expression' ? '.png' : '.webp');
+            tile.style.backgroundImage = 'url("assets/effects/categories/' + catSlug + catExt + '")';
             const name = document.createElement('span');
             name.className = 'effects-category-name';
             name.textContent = galleryCatLabel(key);
@@ -2196,9 +2208,29 @@
         }
       }
 
-      // Modular effects are open source plain JS files loaded by effects/loader.js.
-      // Pre-warm GPU effects (shaders, textures, buffers) registered in FishEffectsRegistry.
+      // Modular effects are open source plain JS files loaded asynchronously by effects/loader.js.
+      // Await FishEffectsReady, sync gallery & active layer effect schemas, then pre-warm GPU effects.
       async function autoFetchAndLoadEffects() {
+        if (typeof window.ensureEffectsLoaded === 'function') {
+          try { await window.ensureEffectsLoaded(); } catch (_) {}
+        } else if (window.FishEffectsReady && typeof window.FishEffectsReady.then === 'function') {
+          try { await window.FishEffectsReady; } catch (_) {}
+        }
+        syncGalleryItemsFromRegistry();
+
+        const normalizeLayerTree = (layers) => {
+          if (!Array.isArray(layers)) return;
+          for (let i = 0; i < layers.length; i++) {
+            const l = layers[i];
+            if (!l) continue;
+            if (typeof ensureLayerEffects === 'function') ensureLayerEffects(l);
+            if (Array.isArray(l.layers)) normalizeLayerTree(l.layers);
+          }
+        };
+        if (typeof currentProjectState !== 'undefined' && currentProjectState && Array.isArray(currentProjectState.layers)) {
+          normalizeLayerTree(currentProjectState.layers);
+        }
+
         if (!window.FishEffectsRegistry || typeof window.FishEffectsRegistry.getAll !== 'function') return;
         const all = window.FishEffectsRegistry.getAll();
         for (let i = 0; i < all.length; i++) {

@@ -1864,6 +1864,9 @@
     for (const file of files) {
       const lower = (file.name || '').toLowerCase();
       if (lower.endsWith('.zip')) {
+        if (!global.JSZip && typeof global.ensureJSZip === 'function') {
+          await global.ensureJSZip();
+        }
         if (!global.JSZip) throw new Error('JSZip is not loaded');
         const zipBuf = await readFileAsArrayBuffer(file);
         const zip = await global.JSZip.loadAsync(zipBuf);
@@ -2136,7 +2139,9 @@
       const clipIdx = Math.max(0, Math.min(bundle.animations.length - 1, Number(layer.modelAnimIndex) || 0));
       const curSec = (typeof layer._currentSec === 'number')
         ? layer._currentSec
-        : ((typeof global._currentRenderSec === 'number') ? global._currentRenderSec : 0);
+        : ((engine && typeof engine._currentRenderSec === 'number')
+          ? engine._currentRenderSec
+          : ((typeof global._currentRenderSec === 'number') ? global._currentRenderSec : 0));
       const startSec = (typeof layer.startSec === 'number') ? layer.startSec : 0;
       const animSec = Math.max(0, curSec - startSec);
       const animKey = `${clipIdx}:${Math.round(animSec * 120)}`;

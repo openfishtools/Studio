@@ -42,7 +42,10 @@ function syncWranglerConfig() {
       "directory": ".",
       "binding": "ASSETS",
       "html_handling": "none",
-      "run_worker_first": true
+      "run_worker_first": [
+        "/api/*",
+        "/.well-known/*"
+      ]
     },
     "observability": {
       "enabled": true
@@ -56,13 +59,11 @@ function syncWranglerConfig() {
     ]
   };
 
-  const vars = {};
-  const catboxHash = env.CATBOX_USERHASH || process.env.CATBOX_USERHASH;
-  if (catboxHash) vars.CATBOX_USERHASH = catboxHash;
-  const shareToken = env.SHARE_SECRET_TOKEN || process.env.SHARE_SECRET_TOKEN;
-  if (shareToken) vars.SHARE_SECRET_TOKEN = shareToken;
-  if (Object.keys(vars).length > 0) {
-    config.vars = vars;
+  // Never write SHARE_SECRET_TOKEN or CATBOX_USERHASH in plaintext into wrangler.jsonc.
+  // Secrets should be configured via `npx wrangler secret put SHARE_SECRET_TOKEN` and `CATBOX_USERHASH`.
+  const hasSecretsInEnv = Boolean(env.SHARE_SECRET_TOKEN || env.CATBOX_USERHASH);
+  if (hasSecretsInEnv) {
+    console.log('[Wrangler] Note: Secrets in .env are omitted from wrangler.jsonc; set cloud secrets via `npx wrangler secret put`.');
   }
 
   fs.writeFileSync(targetPath, JSON.stringify(config, null, "\t") + "\n", 'utf8');

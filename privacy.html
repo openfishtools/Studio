@@ -188,12 +188,12 @@
     </div>
 
     <div class="legal-section">
-      <h2>3. Local Storage, PWA &amp; Standalone App Data</h2>
-      <p>The application uses local storage mechanisms (<code>localStorage</code>, <code>IndexedDB</code>, and Cache Storage for offline PWA support) strictly for core functionality, including:</p>
+      <h2>3. Local Storage &amp; Standalone App Data</h2>
+      <p>The application uses local browser storage mechanisms (<code>localStorage</code> and <code>IndexedDB</code>) strictly for core functionality, including:</p>
       <ul>
         <li>Storing project compositions, media assets, layers, keyframes, and undo/autosave snapshots locally.</li>
         <li>Saving your editor preferences, UI layout, theme settings, and installed custom extensions.</li>
-        <li>Caching application assets and preview frames so FishTools Studio works reliably offline and as a Standalone Native App.</li>
+        <li>Persisting project assets and preview frames locally across Web and Standalone Desktop sessions.</li>
       </ul>
       <p>This local data remains on your device and is never transmitted to advertising, profiling, or third-party tracking platforms.</p>
     </div>

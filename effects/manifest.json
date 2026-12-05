@@ -14,6 +14,13 @@
     "icon": "assets/effects/thumbs/angle-control.png"
   },
   {
+    "file": "ascii_art.js",
+    "id": "ascii-art",
+    "name": "ASCII Art",
+    "category": "lightning",
+    "icon": "assets/FXPH.svg"
+  },
+  {
     "file": "bevel.js",
     "id": "bevel",
     "name": "Bevel",
@@ -119,6 +126,20 @@
     "icon": "assets/FXPH.svg"
   },
   {
+    "file": "digital_glitch.js",
+    "id": "digital-glitch",
+    "name": "Digital Glitch",
+    "category": "warp",
+    "icon": "assets/FXPH.svg"
+  },
+  {
+    "file": "dither_diffusion.js",
+    "id": "dither-diffusion",
+    "name": "Dither Diffusion",
+    "category": "lightning",
+    "icon": "assets/FXPH.svg"
+  },
+  {
     "file": "drop_shadow.js",
     "id": "drop-shadow",
     "name": "Drop Shadow",
@@ -168,6 +189,20 @@
     "icon": "assets/FXPH.svg"
   },
   {
+    "file": "film_grain.js",
+    "id": "film-grain",
+    "name": "Film Grain",
+    "category": "lightning",
+    "icon": "assets/FXPH.svg"
+  },
+  {
+    "file": "find_edges.js",
+    "id": "find-edges",
+    "name": "Find Edges",
+    "category": "lightning",
+    "icon": "assets/FXPH.svg"
+  },
+  {
     "file": "flicker.js",
     "id": "flicker",
     "name": "Flicker",
@@ -179,7 +214,7 @@
     "id": "fluid-fish",
     "name": "Fluid Fish",
     "category": "warp",
-    "icon": "assets/effects/thumbs/fluid-fish.png"
+    "icon": "assets/effects/thumbs/fluid-fish.webp"
   },
   {
     "file": "fsmb.js",
@@ -217,6 +252,20 @@
     "icon": "assets/FXPH.svg"
   },
   {
+    "file": "grid_action.js",
+    "id": "grid-action",
+    "name": "Grid Action",
+    "category": "layer",
+    "icon": "assets/FXPH.svg"
+  },
+  {
+    "file": "halftone.js",
+    "id": "halftone",
+    "name": "Halftone",
+    "category": "lightning",
+    "icon": "assets/FXPH.svg"
+  },
+  {
     "file": "haze_flare.js",
     "id": "haze-flare",
     "name": "Haze / Flare",
@@ -242,6 +291,13 @@
     "id": "invert",
     "name": "Invert",
     "category": "lightning",
+    "icon": "assets/FXPH.svg"
+  },
+  {
+    "file": "kaleidoscope.js",
+    "id": "kaleidoscope",
+    "name": "Kaleidoscope",
+    "category": "warp",
     "icon": "assets/FXPH.svg"
   },
   {
@@ -301,6 +357,13 @@
     "icon": "assets/FXPH.svg"
   },
   {
+    "file": "pixelate.js",
+    "id": "pixelate",
+    "name": "Pixelate / Mosaic",
+    "category": "warp",
+    "icon": "assets/FXPH.svg"
+  },
+  {
     "file": "point_control.js",
     "id": "point-control",
     "name": "Point Control",
@@ -312,6 +375,13 @@
     "id": "pyramid_3d",
     "name": "3D Pyramid",
     "category": "3d",
+    "icon": "assets/FXPH.svg"
+  },
+  {
+    "file": "radial_blur.js",
+    "id": "radial-blur",
+    "name": "Radial Blur",
+    "category": "layer",
     "icon": "assets/FXPH.svg"
   },
   {
@@ -487,6 +557,6 @@
     "id": "wipe_jaws",
     "name": "Wipe Jaws",
     "category": "Wipe",
-    "icon": "assets/effects/thumbs/wipe_jaws.png"
+    "icon": "assets/effects/thumbs/wipe_jaws.webp"
   }
 ]

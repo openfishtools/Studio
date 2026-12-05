@@ -922,11 +922,13 @@
 
       // Synchronized dark backdrop dimming for dialog modals (New Project & Import Project)
       if (modal && (modal.id === 'modal-new-project' || modal.id === 'modal-import-project')) {
-        const bgAlpha = Math.max(0, Math.min(0.78, 0.78 * Math.sin(Math.min(1, u * 1.35) * Math.PI * 0.5)));
+        const bd = this._getThemeBackdropColor();
+        const bgAlpha = Math.max(0, Math.min(bd.a, bd.a * Math.sin(Math.min(1, u * 1.35) * Math.PI * 0.5)));
         const qAlpha = (Math.round(bgAlpha * 50) / 50).toFixed(2);
-        if (cached.lastBgAlpha !== qAlpha) {
-          cached.lastBgAlpha = qAlpha;
-          modal.style.backgroundColor = `rgba(10, 18, 10, ${qAlpha})`;
+        const nextBg = `rgba(${bd.r}, ${bd.g}, ${bd.b}, ${qAlpha})`;
+        if (cached.lastBgAlpha !== nextBg) {
+          cached.lastBgAlpha = nextBg;
+          modal.style.backgroundColor = nextBg;
         }
       }
 
@@ -1186,13 +1188,14 @@
       const isFullScreen = isMobile && (modal.id === 'modal-extensions' || (win && win.classList.contains('extension-modal-card')));
       const isDialogModal = modal.id === 'modal-new-project' || modal.id === 'modal-import-project';
       const startP = typeof win._morphProgress === 'number' ? Math.max(0, Math.min(1, win._morphProgress)) : 0.0;
-      const initialAlpha = isFullScreen ? 0 : (isDialogModal ? (0.78 * Math.sin(Math.min(1, startP * 1.35) * Math.PI * 0.5)) : 0);
+      const bd = this._getThemeBackdropColor();
+      const initialAlpha = isFullScreen ? 0 : (isDialogModal ? (bd.a * Math.sin(Math.min(1, startP * 1.35) * Math.PI * 0.5)) : 0);
 
       // Set backdrop transparent & transition: none SEBELUM menambahkan is-active
-      // agar tidak ada flicker/kilatan hitam dari CSS default (.modal-backdrop { background-color: rgba(10,18,10,0.78); transition: opacity 0.28s; })
+      // agar tidak ada flicker/kilatan hitam dari CSS default (.modal-backdrop { background-color: var(--overlay-backdrop) })
       modal.style.setProperty('transition', 'none', 'important');
       modal.style.setProperty('opacity', '1', 'important');
-      modal.style.backgroundColor = isDialogModal ? `rgba(10, 18, 10, ${initialAlpha.toFixed(3)})` : 'transparent';
+      modal.style.backgroundColor = isDialogModal ? `rgba(${bd.r}, ${bd.g}, ${bd.b}, ${initialAlpha.toFixed(3)})` : 'transparent';
 
       // AKTIFKAN MODAL TERLEBIH DAHULU agar layout memiliki dimensi nyata (bukan display: none / width: 0)!
       if (window.Modal) {
@@ -1292,6 +1295,9 @@
             if (skeleton) { skeleton.style.opacity = '0'; skeleton.style.visibility = 'hidden'; }
             win._bgSet = false;
             modal.style.removeProperty('pointer-events');
+            if (isDialogModal) {
+              modal.style.removeProperty('background-color');
+            }
             if (header) header.style.opacity = '';
             if (body) body.style.opacity = '';
             if (footer) footer.style.opacity = '';
@@ -1488,6 +1494,37 @@
           finishClose();
         }
       });
+    }
+
+    _getThemeBackdropColor() {
+      const root = (typeof document !== 'undefined' && document.documentElement) ? document.documentElement : null;
+      const themeKey = (root && root.getAttribute('data-theme')) || 'default';
+      if (this._cachedBackdropTheme === themeKey && this._cachedBackdropRgba) {
+        return this._cachedBackdropRgba;
+      }
+      let parsed = { r: 0, g: 0, b: 0, a: 0.8 };
+      if (root && typeof window.getComputedStyle === 'function') {
+        const raw = window.getComputedStyle(root).getPropertyValue('--overlay-backdrop').trim();
+        const m = raw.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([0-9.]+))?\s*\)/i);
+        if (m) {
+          parsed = {
+            r: parseInt(m[1], 10) || 0,
+            g: parseInt(m[2], 10) || 0,
+            b: parseInt(m[3], 10) || 0,
+            a: m[4] !== undefined ? Math.max(0, Math.min(1, parseFloat(m[4]))) : 0.8
+          };
+        } else if (/^#[0-9a-f]{6}$/i.test(raw)) {
+          parsed = {
+            r: parseInt(raw.slice(1, 3), 16),
+            g: parseInt(raw.slice(3, 5), 16),
+            b: parseInt(raw.slice(5, 7), 16),
+            a: 0.8
+          };
+        }
+      }
+      this._cachedBackdropTheme = themeKey;
+      this._cachedBackdropRgba = parsed;
+      return parsed;
     }
 
     /**

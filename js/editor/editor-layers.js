@@ -782,6 +782,14 @@
     function applyTextLayerChange(layer, opts = {}) {
       if (!layer) return;
       layer._textDirty = true;
+      if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+        window.Fish3DText.invalidateLayerMesh(layer);
+      }
+      if (window.Fish3DText && typeof window.Fish3DText.getText3DParams === 'function' && layer.scaleZ !== undefined) {
+        const tz = (typeof layer.transformScaleZ === 'number' && !isNaN(layer.transformScaleZ) && layer.transformScaleZ > 0) ? layer.transformScaleZ : 1.0;
+        const rawZ = window.Fish3DText.getText3DParams(Object.assign({}, layer, { scaleZ: undefined })).rawTotalZ;
+        layer.scaleZ = Math.max(1, Math.round(rawZ * tz));
+      }
       if (layer._textBufferCanvas) {
         layer._textBufferCanvas._lastRenderKey = null;
       }
@@ -890,6 +898,19 @@
       document.querySelectorAll('[data-text-depends]').forEach(body => {
         body.classList.toggle('is-disabled', !getTextPropValue(tp, body.dataset.textDepends));
       });
+      // Dim Stagger row when Order is 'all' (simultaneous / tengah: all glyphs move together)
+      document.querySelectorAll('[data-text-jog="animStagger"]').forEach(el => {
+        const row = el.closest('.effects-control-row');
+        if (row) row.classList.toggle('is-disabled', getTextPropValue(tp, 'animInOrder') === 'all');
+      });
+      document.querySelectorAll('[data-text-jog="animMidStagger"]').forEach(el => {
+        const row = el.closest('.effects-control-row');
+        if (row) row.classList.toggle('is-disabled', getTextPropValue(tp, 'animMidOrder') === 'all');
+      });
+      document.querySelectorAll('[data-text-jog="animOutStagger"]').forEach(el => {
+        const row = el.closest('.effects-control-row');
+        if (row) row.classList.toggle('is-disabled', getTextPropValue(tp, 'animOutOrder') === 'all');
+      });
       // Color swatches (chip uses the user's chosen swatch value)
       document.querySelectorAll('[data-text-color]').forEach(btn => {
         const v = getTextPropValue(tp, btn.dataset.textColor) || '#FFFFFF';
@@ -947,7 +968,7 @@
             if (hdr) hdr.textContent = `${v.toFixed(2)}s`;
           }
         };
-        const isTimeline = key === 'animInDuration' || key === 'animOutDuration';
+        const isTimeline = key === 'animInDuration' || key === 'animMidDuration' || key === 'animOutDuration';
 
         if (jog.classList.contains('effects-ruler-scrubber')) {
           if (window.FishElements && typeof window.FishElements.bindRulerScrubber === 'function') {
@@ -1147,14 +1168,285 @@
       });
     }
 
+    let _expandedBevelCopyIdx = 0;
+
+    function syncText3DTabVisibility(layer) {
+      const controller = document.getElementById('text-controller') || document;
+      const is3DLayer = Boolean(layer && layer.type === 'text' && layer.is3D);
+      const isAdv3DText = Boolean(
+        is3DLayer &&
+        window.Fish3DText &&
+        typeof window.Fish3DText.isAdvance3DActive === 'function' &&
+        window.Fish3DText.isAdvance3DActive(layer)
+      );
+      const tab3D = controller.querySelector('[data-text-tab="3d"]');
+      const tabStyle = controller.querySelector('[data-text-tab="style"]');
+      if (tab3D) tab3D.classList.toggle('is-hidden', !isAdv3DText);
+      if (tabStyle) tabStyle.classList.toggle('is-hidden', isAdv3DText);
+
+      // Toggle 3D-only Text Animation rows (Position Z, Rotation X, Rotation Y) whenever layer.is3D is ON
+      controller.querySelectorAll('.text-anim-3d-only').forEach(row => {
+        row.classList.toggle('is-hidden', !is3DLayer);
+      });
+      controller.querySelectorAll('[data-text-rot-z-label]').forEach(lbl => {
+        lbl.textContent = is3DLayer ? 'Rotation Z' : 'Rotation';
+      });
+
+      const activeBtn = controller.querySelector('[data-text-tab].is-active');
+      const activeName = activeBtn ? activeBtn.dataset.textTab : 'text';
+      let nextTab = null;
+      if (isAdv3DText && activeName === 'style') {
+        nextTab = '3d';
+      } else if (!isAdv3DText && activeName === '3d') {
+        nextTab = 'text';
+      }
+      if (nextTab) {
+        controller.querySelectorAll('[data-text-tab]').forEach(b => {
+          const on = b.dataset.textTab === nextTab;
+          b.classList.toggle('is-active', on);
+          b.classList.toggle('is-selected', on);
+          b.setAttribute('aria-selected', on ? 'true' : 'false');
+        });
+        controller.querySelectorAll('[data-text-pane]').forEach(p => {
+          p.classList.toggle('is-active', p.dataset.textPane === nextTab);
+        });
+      }
+    }
+    window.syncText3DTabVisibility = syncText3DTabVisibility;
+
+    function ensureMutableLayerBevels(layer) {
+      if (!layer.textProps) layer.textProps = window.FishTextEngine ? window.FishTextEngine.getDefaultProps() : {};
+      const tp = layer.textProps;
+      const count = Math.max(1, Math.min(5, Math.round(Number(tp.bevelCopies) || 1)));
+      tp.bevelCopies = count;
+      if (!Array.isArray(tp.bevels)) tp.bevels = [];
+      for (let i = 0; i < count; i++) {
+        tp.bevels[i] = (window.Fish3DText && typeof window.Fish3DText.sanitizeBevelCopy === 'function')
+          ? window.Fish3DText.sanitizeBevelCopy(tp.bevels[i], i, tp)
+          : Object.assign({ extrude: i === 0 ? 40 : 20, bevelSize: 4, expand: i * 3.5, zOffset: -i * 8, outline: false, outlineWidth: 3, segments: 3, profile: 'round', side: 'both' }, tp.bevels[i] || {});
+      }
+      return { count, bevels: tp.bevels };
+    }
+
+    function mirrorBevel0ToLegacyProps(tp) {
+      if (!tp || !Array.isArray(tp.bevels) || !tp.bevels[0]) return;
+      const b0 = tp.bevels[0];
+      tp.extrudeDepth = b0.extrude;
+      tp.bevelSize = b0.bevelSize;
+      tp.bevelSegments = b0.segments;
+      tp.bevelProfile = b0.profile;
+      tp.bevelSide = b0.side;
+    }
+
+    function formatBevelCardSummary(b) {
+      const profName = b.profile === 'step' ? 'Step' : (b.profile === 'concave' ? 'Concave' : 'Round');
+      const modeTag = b.outline ? `Outline ${Number(b.outlineWidth || 3).toFixed(1)}px` : `${Math.round(b.extrude)}px`;
+      return `${modeTag} • ${profName}`;
+    }
+
+    function renderText3DBevelCards(layer) {
+      const wrap = document.getElementById('text-3d-bevel-cards');
+      const ddCopies = document.getElementById('dropdown-text-bevel-copies');
+      if (!wrap || !layer || layer.type !== 'text') return;
+
+      const { count, bevels } = ensureMutableLayerBevels(layer);
+      if (_expandedBevelCopyIdx >= count) _expandedBevelCopyIdx = count - 1;
+      if (_expandedBevelCopyIdx < 0) _expandedBevelCopyIdx = 0;
+
+      if (ddCopies) {
+        ddCopies.dataset.value = String(count);
+        const lbl = ddCopies.querySelector('.custom-dropdown-label');
+        if (lbl) lbl.textContent = String(count);
+        ddCopies.querySelectorAll('.custom-dropdown-item').forEach(it => {
+          it.classList.toggle('is-selected', it.dataset.val === String(count));
+        });
+      }
+
+      const buildRulerRow = (idx, field, label, val, min, max, step, unit, dec) => {
+        const span = max - min;
+        const ratio = span > 0 ? Math.max(0, Math.min(1, (Number(val) - min) / span)) : 0;
+        const offset = (-ratio * 480).toFixed(1);
+        const disp = `${Number(val).toFixed(dec)}${unit}`;
+        const extraCls = field === 'outlineWidth' ? (` bevel-outline-width-row${bevels[idx].outline ? '' : ' is-hidden'}`) : '';
+        return `
+          <div class="effects-control-row${extraCls}" data-bevel-row="${field}" data-bevel-idx="${idx}">
+            <div class="effects-param-label-col"><span class="effects-param-label-static">${label}</span></div>
+            <div class="effects-param-val-col">
+              <div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber"
+                   data-bevel-jog="${field}" data-bevel-idx="${idx}"
+                   data-min="${min}" data-max="${max}" data-step="${step}" data-unit="${unit}" data-decimals="${dec}"
+                   aria-valuenow="${val}" title="${label}">
+                <div class="jog-wheel-track-viewport">
+                  <div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:${offset}px;transform:translateX(${offset}px);" data-tape-width="480"></div>
+                </div>
+                <div class="jog-wheel-needle"></div>
+                <span class="effects-param-pill-val" data-bevel-badge="${idx}_${field}">${disp}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      };
+
+      wrap.innerHTML = bevels.slice(0, count).map((b, idx) => {
+        const isCollapsed = count > 1 && idx !== _expandedBevelCopyIdx;
+        return `
+          <div class="bevel-copy-card${isCollapsed ? ' is-collapsed' : ''}" data-bevel-card="${idx}">
+            <button type="button" class="bevel-copy-card-head" data-bevel-toggle="${idx}" aria-expanded="${!isCollapsed}">
+              <span class="bevel-copy-card-title">Bevel ${idx + 1}</span>
+              <span class="bevel-copy-card-meta">
+                <span class="bevel-copy-card-summary" data-bevel-summary="${idx}">${formatBevelCardSummary(b)}</span>
+                <i class="fticon fticon-format-and-canvas-settings bevel-copy-card-chevron" aria-hidden="true"></i>
+              </span>
+            </button>
+            <div class="bevel-copy-card-body">
+              ${buildRulerRow(idx, 'extrude', 'Extrude', b.extrude, 0, 300, 1, 'px', 0)}
+              ${buildRulerRow(idx, 'bevelSize', 'Bevel Size', b.bevelSize, 0, 24, 0.5, 'px', 1)}
+              ${buildRulerRow(idx, 'expand', 'Expand', b.expand, -15, 30, 0.5, 'px', 1)}
+              ${buildRulerRow(idx, 'zOffset', 'Z Offset', b.zOffset, -150, 150, 1, 'px', 0)}
+              <div class="effects-control-row">
+                <div class="effects-param-label-col"><span class="effects-param-label-static">Outline</span></div>
+                <div class="effects-param-val-col">
+                  <div class="segmented-switch is-compact" data-bevel-switch="outline" data-bevel-idx="${idx}" data-type="bool" role="tablist">
+                    <button type="button" class="segmented-switch-item${!b.outline ? ' is-active is-selected' : ''}" data-val="false" aria-selected="${!b.outline}">Off</button>
+                    <button type="button" class="segmented-switch-item${b.outline ? ' is-active is-selected' : ''}" data-val="true" aria-selected="${b.outline}">On</button>
+                  </div>
+                </div>
+              </div>
+              ${buildRulerRow(idx, 'outlineWidth', 'Outline Size', b.outlineWidth, 1, 20, 0.5, 'px', 1)}
+              ${buildRulerRow(idx, 'segments', 'Bevel Steps', b.segments, 1, 8, 1, '', 0)}
+              <div class="effects-control-row">
+                <div class="effects-param-label-col"><span class="effects-param-label-static">Profile</span></div>
+                <div class="effects-param-val-col">
+                  <div class="segmented-switch is-compact" data-bevel-switch="profile" data-bevel-idx="${idx}" data-type="str" role="tablist">
+                    <button type="button" class="segmented-switch-item${b.profile === 'round' ? ' is-active is-selected' : ''}" data-val="round">Round</button>
+                    <button type="button" class="segmented-switch-item${b.profile === 'step' ? ' is-active is-selected' : ''}" data-val="step">Step</button>
+                    <button type="button" class="segmented-switch-item${b.profile === 'concave' ? ' is-active is-selected' : ''}" data-val="concave">Concave</button>
+                  </div>
+                </div>
+              </div>
+              <div class="effects-control-row">
+                <div class="effects-param-label-col"><span class="effects-param-label-static">Bevel Side</span></div>
+                <div class="effects-param-val-col">
+                  <div class="segmented-switch is-compact" data-bevel-switch="side" data-bevel-idx="${idx}" data-type="str" role="tablist">
+                    <button type="button" class="segmented-switch-item${b.side === 'both' ? ' is-active is-selected' : ''}" data-val="both">Both</button>
+                    <button type="button" class="segmented-switch-item${b.side === 'front' ? ' is-active is-selected' : ''}" data-val="front">Front</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      // Bind card header collapse/expand
+      wrap.querySelectorAll('[data-bevel-toggle]').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx = Number(btn.dataset.bevelToggle) || 0;
+          const card = btn.closest('.bevel-copy-card');
+          if (!card) return;
+          const nowCollapsed = card.classList.toggle('is-collapsed');
+          btn.setAttribute('aria-expanded', String(!nowCollapsed));
+          if (!nowCollapsed) _expandedBevelCopyIdx = idx;
+        });
+      });
+
+      // Bind ruler scrubbers inside bevel cards
+      wrap.querySelectorAll('[data-bevel-jog]').forEach(jog => {
+        const idx = Number(jog.dataset.bevelIdx) || 0;
+        const field = jog.dataset.bevelJog;
+        const mn = Number(jog.dataset.min);
+        const mx = Number(jog.dataset.max);
+        const step = Number(jog.dataset.step) || 1;
+        const dec = Number(jog.dataset.decimals) || 0;
+
+        const updateField = (lyr, v) => {
+          const info = ensureMutableLayerBevels(lyr);
+          if (!info.bevels[idx]) return;
+          info.bevels[idx][field] = v;
+          if (idx === 0) mirrorBevel0ToLegacyProps(lyr.textProps);
+          const badge = wrap.querySelector(`[data-bevel-badge="${idx}_${field}"]`);
+          if (badge) badge.textContent = formatTextJogValue(jog, v);
+          const sumEl = wrap.querySelector(`[data-bevel-summary="${idx}"]`);
+          if (sumEl) sumEl.textContent = formatBevelCardSummary(info.bevels[idx]);
+          setTextRulerOffset(jog, v);
+        };
+
+        if (window.FishElements && typeof window.FishElements.bindRulerScrubber === 'function') {
+          window.FishElements.bindRulerScrubber(jog, {
+            min: mn,
+            max: mx,
+            step: step,
+            decimals: dec,
+            onStart: () => {
+              const lyr = getSelectedTextLayer();
+              if (!lyr) return false;
+              const info = ensureMutableLayerBevels(lyr);
+              const cur = info.bevels[idx] ? Number(info.bevels[idx][field]) : mn;
+              jog.setAttribute('aria-valuenow', String(Number.isFinite(cur) ? cur : mn));
+              window.isTransformInteracting = true;
+            },
+            onChange: (quant) => {
+              const lyr = getSelectedTextLayer();
+              if (!lyr) return;
+              updateField(lyr, quant);
+              applyTextLayerChange(lyr, {});
+            },
+            onCommit: () => {
+              window.isTransformInteracting = false;
+              const lyr = getSelectedTextLayer();
+              if (lyr) applyTextLayerChange(lyr, { save: true });
+            }
+          });
+        }
+      });
+
+      // Bind segmented switches inside bevel cards (Outline, Profile, Side)
+      wrap.querySelectorAll('[data-bevel-switch]').forEach(sw => {
+        const idx = Number(sw.dataset.bevelIdx) || 0;
+        const field = sw.dataset.bevelSwitch;
+        const isBool = sw.dataset.type === 'bool';
+        sw.querySelectorAll('.segmented-switch-item').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const lyr = getSelectedTextLayer();
+            if (!lyr) return;
+            const info = ensureMutableLayerBevels(lyr);
+            if (!info.bevels[idx]) return;
+            const val = isBool ? (btn.dataset.val === 'true') : btn.dataset.val;
+            info.bevels[idx][field] = val;
+            if (idx === 0) mirrorBevel0ToLegacyProps(lyr.textProps);
+            sw.querySelectorAll('.segmented-switch-item').forEach(it => {
+              const hit = it === btn;
+              it.classList.toggle('is-active', hit);
+              it.classList.toggle('is-selected', hit);
+              it.setAttribute('aria-selected', String(hit));
+            });
+            if (field === 'outline') {
+              const wRow = wrap.querySelector(`[data-bevel-row="outlineWidth"][data-bevel-idx="${idx}"]`);
+              if (wRow) wRow.classList.toggle('is-hidden', !val);
+            }
+            const sumEl = wrap.querySelector(`[data-bevel-summary="${idx}"]`);
+            if (sumEl) sumEl.textContent = formatBevelCardSummary(info.bevels[idx]);
+            applyTextLayerChange(lyr, { save: true });
+          });
+        });
+      });
+    }
+    window.renderText3DBevelCards = renderText3DBevelCards;
+
     function syncTextControllerUI() {
       const layer = (currentProjectState.layers || []).find(l => l.id === window.selectedLayerId);
       if (!layer || layer.type !== 'text') return;
       if (!layer.textProps && window.FishTextEngine) {
         layer.textProps = window.FishTextEngine.getDefaultProps();
       }
+      syncText3DTabVisibility(layer);
       const tp = layer.textProps || {};
       syncTextFormatControls(tp);
+      renderText3DBevelCards(layer);
 
       const inputContent = document.getElementById('input-text-content');
       if (inputContent && document.activeElement !== inputContent) {
@@ -1224,6 +1516,23 @@
         });
       }
 
+      // Sync MIDDLE Animation Dropdown
+      const curAnimMid = (window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimMid === 'function')
+        ? window.FishTextEngine.normalizeAnimMid(tp.animMid || 'none')
+        : (tp.animMid || 'none');
+      const ddAnimMid = document.getElementById('dropdown-text-anim-mid');
+      if (ddAnimMid) {
+        ddAnimMid.dataset.value = curAnimMid;
+        const targetItem = ddAnimMid.querySelector(`.custom-dropdown-item[data-val="${curAnimMid}"]`);
+        const label = ddAnimMid.querySelector('.custom-dropdown-label');
+        if (targetItem && label) {
+          label.textContent = targetItem.textContent;
+        }
+        ddAnimMid.querySelectorAll('.custom-dropdown-item').forEach(item => {
+          item.classList.toggle('is-selected', item.dataset.val === curAnimMid);
+        });
+      }
+
       // Sync OUT Animation Dropdown
       const ddAnimOut = document.getElementById('dropdown-text-anim-out');
       if (ddAnimOut) {
@@ -1284,6 +1593,10 @@
           if (!layer || layer.type !== 'text') return;
           if (!layer.textProps) layer.textProps = {};
           layer.textProps.text = inputContent.value;
+          layer._textDirty = true;
+          if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+            window.Fish3DText.invalidateLayerMesh(layer);
+          }
           layer._textBufferCanvas = null;
           if (window.FishTextEngine) {
             const nat = window.FishTextEngine.getNaturalSize(layer);
@@ -1315,6 +1628,10 @@
             if (label) label.textContent = item.textContent;
             ddAnimIn.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
             ddAnimIn.classList.remove('is-open');
+            layer._textDirty = true;
+            if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+              window.Fish3DText.invalidateLayerMesh(layer);
+            }
             layer._textBufferCanvas = null;
             if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(layer);
             renderTimelineLayers();
@@ -1340,6 +1657,10 @@
             if (label) label.textContent = item.textContent;
             ddAnimTarget.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
             ddAnimTarget.classList.remove('is-open');
+            layer._textDirty = true;
+            if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+              window.Fish3DText.invalidateLayerMesh(layer);
+            }
             layer._textBufferCanvas = null;
             if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(layer);
             redrawComposition();
@@ -1364,11 +1685,91 @@
             if (label) label.textContent = item.textContent;
             ddAnimOut.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
             ddAnimOut.classList.remove('is-open');
+            layer._textDirty = true;
+            if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+              window.Fish3DText.invalidateLayerMesh(layer);
+            }
             layer._textBufferCanvas = null;
             if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(layer);
             renderTimelineLayers();
             redrawComposition();
             saveCurrentProjectLayers();
+          });
+        });
+      }
+
+      // Text Animation Phase Tabs (In | Middle | Out)
+      const phaseTabs = document.getElementById('text-anim-phase-tabs');
+      if (phaseTabs && !phaseTabs._phaseBound) {
+        phaseTabs._phaseBound = true;
+        phaseTabs.querySelectorAll('[data-anim-phase]').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const phase = btn.dataset.animPhase || 'in';
+            phaseTabs.querySelectorAll('[data-anim-phase]').forEach(it => {
+              const on = it.dataset.animPhase === phase;
+              it.classList.toggle('is-active', on);
+              it.classList.toggle('is-selected', on);
+              it.setAttribute('aria-selected', String(on));
+            });
+            const secIn = document.getElementById('text-anim-in-section');
+            const secMid = document.getElementById('text-anim-mid-section');
+            const secOut = document.getElementById('text-anim-out-section');
+            if (secIn) secIn.classList.toggle('is-hidden', phase !== 'in');
+            if (secMid) secMid.classList.toggle('is-hidden', phase !== 'mid');
+            if (secOut) secOut.classList.toggle('is-hidden', phase !== 'out');
+          });
+        });
+      }
+
+      // Text MIDDLE Animation Dropdown
+      const ddAnimMid = document.getElementById('dropdown-text-anim-mid');
+      if (ddAnimMid && !ddAnimMid._midBound) {
+        ddAnimMid._midBound = true;
+        ddAnimMid.querySelectorAll('.custom-dropdown-item').forEach(item => {
+          item.addEventListener('click', (e) => {
+            e.preventDefault();
+            const val = item.dataset.val;
+            const layer = (currentProjectState.layers || []).find(l => l.id === window.selectedLayerId);
+            if (!layer || layer.type !== 'text') return;
+            if (!layer.textProps) layer.textProps = {};
+            layer.textProps.animMid = val;
+            ddAnimMid.dataset.value = val;
+            const label = ddAnimMid.querySelector('.custom-dropdown-label');
+            if (label) label.textContent = item.textContent;
+            ddAnimMid.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
+            ddAnimMid.classList.remove('is-open');
+            applyTextLayerChange(layer, { timeline: true, save: true });
+          });
+        });
+      }
+
+      // Advance 3D Bevel Copies Dropdown (1..5, Element 3D style)
+      const ddBevelCopies = document.getElementById('dropdown-text-bevel-copies');
+      if (ddBevelCopies && !ddBevelCopies._bevelCopiesBound) {
+        ddBevelCopies._bevelCopiesBound = true;
+        ddBevelCopies.querySelectorAll('.custom-dropdown-item').forEach(item => {
+          item.addEventListener('click', (e) => {
+            e.preventDefault();
+            const val = Math.max(1, Math.min(5, parseInt(item.dataset.val, 10) || 1));
+            const layer = getSelectedTextLayer();
+            if (!layer) return;
+            const prevCount = Math.max(1, Math.min(5, Math.round(Number(layer.textProps.bevelCopies) || 1)));
+            layer.textProps.bevelCopies = val;
+            ensureMutableLayerBevels(layer);
+            if (val > prevCount) _expandedBevelCopyIdx = val - 1;
+            else if (_expandedBevelCopyIdx >= val) _expandedBevelCopyIdx = val - 1;
+            ddBevelCopies.dataset.value = String(val);
+            const label = ddBevelCopies.querySelector('.custom-dropdown-label');
+            if (label) label.textContent = String(val);
+            ddBevelCopies.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
+            ddBevelCopies.classList.remove('is-open');
+            if (typeof window.syncTextBevelMaterialSlots === 'function') {
+              window.syncTextBevelMaterialSlots(layer);
+            }
+            renderText3DBevelCards(layer);
+            applyTextLayerChange(layer, { save: true });
           });
         });
       }

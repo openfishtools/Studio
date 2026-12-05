@@ -53,11 +53,16 @@ export async function onRequestGet(context) {
       });
     }
 
-    // Direct thumbnail serving for OpenGraph / social preview
+    // Direct thumbnail serving for OpenGraph / social preview (strictly restrict external redirect to files.catbox.moe)
     if (isThumb) {
       if (record.thumbnail && typeof record.thumbnail === 'string') {
-        if (record.thumbnail.startsWith('https://') || record.thumbnail.startsWith('http://')) {
-          return Response.redirect(record.thumbnail, 302);
+        if (record.thumbnail.startsWith('https://')) {
+          try {
+            const parsedThumb = new URL(record.thumbnail);
+            if (parsedThumb.protocol === 'https:' && parsedThumb.hostname === 'files.catbox.moe' && !parsedThumb.username && !parsedThumb.password) {
+              return Response.redirect(parsedThumb.href, 302);
+            }
+          } catch (_) {}
         }
         const match = record.thumbnail.match(/^data:(image\/[a-zA-Z0-9\+\-]+);base64,(.+)$/);
         if (match) {

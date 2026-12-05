@@ -4,6 +4,28 @@
 import { onRequestPost as handleSharePost, onRequestOptions as handleShareOptions } from './functions/api/share.js';
 import { onRequestGet as handleProjectGet, onRequestOptions as handleProjectOptions } from './functions/api/project.js';
 
+function escapeHtmlAttr(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+async function fetchWithIsolationHeaders(assets, req) {
+  const res = await assets.fetch(req);
+  const headers = new Headers(res.headers);
+  headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+  headers.set('Cross-Origin-Embedder-Policy', 'credentialless');
+  headers.set('X-Content-Type-Options', 'nosniff');
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers
+  });
+}
+
 export default {
   async fetch(request, env, ctx) {
     try {
@@ -76,19 +98,19 @@ export default {
 
       // 4. Clean URLs: /desktop -> /desktop.html, /editor -> /editor.html
       if (routePath === '/' || routePath === '/index') {
-        return assets.fetch(new Request(new URL('/index.html', request.url), request));
+        return fetchWithIsolationHeaders(assets, new Request(new URL('/index.html', request.url), request));
       }
       if (routePath === '/desktop') {
-        return assets.fetch(new Request(new URL('/desktop.html', request.url), request));
+        return fetchWithIsolationHeaders(assets, new Request(new URL('/desktop.html', request.url), request));
       }
       if (routePath === '/editor') {
-        return assets.fetch(new Request(new URL('/editor.html', request.url), request));
+        return fetchWithIsolationHeaders(assets, new Request(new URL('/editor.html', request.url), request));
       }
       if (routePath === '/privacy') {
-        return assets.fetch(new Request(new URL('/privacy.html', request.url), request));
+        return fetchWithIsolationHeaders(assets, new Request(new URL('/privacy.html', request.url), request));
       }
       if (routePath === '/terms') {
-        return assets.fetch(new Request(new URL('/terms.html', request.url), request));
+        return fetchWithIsolationHeaders(assets, new Request(new URL('/terms.html', request.url), request));
       }
 
       // 5. Shortlink support: e.g. /1, /project-id -> /index.html with dynamic OpenGraph meta tags
@@ -109,13 +131,13 @@ export default {
 
         if (project) {
           const origin = url.origin;
-          const projectName = (project.name || 'Untitled Project').replace(/["<>]/g, '');
-          const specs = (project.specs || '').replace(/["<>]/g, '');
-          const size = (project.size || '').replace(/["<>]/g, '');
-          const aspect = (project.aspectRatio || '').replace(/["<>]/g, '');
+          const projectName = escapeHtmlAttr(project.name || 'Untitled Project');
+          const specs = escapeHtmlAttr(project.specs || '');
+          const size = escapeHtmlAttr(project.size || '');
+          const aspect = escapeHtmlAttr(project.aspectRatio || '');
           const desc = [specs, size, aspect].filter(Boolean).join(' • ');
-          const thumbUrl = `${origin}/api/project?id=${cleanPath}&thumb=1`;
-          const shareUrl = `${origin}/${cleanPath}`;
+          const thumbUrl = `${origin}/api/project?id=${encodeURIComponent(cleanPath)}&thumb=1`;
+          const shareUrl = `${origin}/${encodeURIComponent(cleanPath)}`;
 
           const ogTags = `
     <!-- Essential OpenGraph & App Links Metadata -->
@@ -148,16 +170,22 @@ export default {
           status: 200,
           headers: {
             'Content-Type': 'text/html; charset=utf-8',
-            'Cache-Control': 'public, max-age=60'
+            'Cache-Control': 'public, max-age=60',
+            'Cross-Origin-Opener-Policy': 'same-origin',
+            'Cross-Origin-Embedder-Policy': 'credentialless',
+            'X-Content-Type-Options': 'nosniff'
           }
         });
       }
 
       // 6. Default: serve static assets from directory
-      return assets.fetch(request);
+      return fetchWithIsolationHeaders(assets, request);
     } catch (err) {
       console.error('[Worker Fatal Error]', err);
-      return new Response(err.stack || err.message, { status: 500 });
+      return new Response('Internal Server Error', {
+        status: 500,
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' }
+      });
     }
   }
 };

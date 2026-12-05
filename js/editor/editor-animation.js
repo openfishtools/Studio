@@ -665,12 +665,226 @@
       return getCompMarkerObject();
     }
 
+    const _exprHostPool = [];
+    let _exprHostDepth = 0;
+
+    function createExprHostSlot() {
+      const thisLayer = Object.create(null);
+      const thisComp = Object.create(null);
+      const env = Object.create(null);
+      const slot = {
+        baseProps: null,
+        layer: null,
+        currentSec: 0,
+        visited: null,
+        pool: null,
+        pps: 80,
+        thisLayer,
+        thisComp,
+        env,
+        effectFn: null
+      };
+
+      slot.effectFn = function effect(nameOrIndex) {
+        const bp = slot.baseProps;
+        const lyr = slot.layer;
+        const effectsList = (bp && Array.isArray(bp.effects)) ? bp.effects : (lyr && Array.isArray(lyr.effects) ? lyr.effects : []);
+        let targetFx = null;
+        if (typeof nameOrIndex === 'number') {
+          targetFx = effectsList[nameOrIndex - 1] || effectsList[nameOrIndex];
+        } else if (typeof nameOrIndex === 'string') {
+          const q = nameOrIndex.trim().toLowerCase();
+          const qClean = q.replace(/[\s_-]/g, '');
+          for (let i = 0; i < effectsList.length; i++) {
+            const fx = effectsList[i];
+            const n = (fx.name || fx.type || '').toLowerCase();
+            const t = (fx.type || '').toLowerCase();
+            if (n === q || t === q || n.replace(/[\s_-]/g, '') === qClean) {
+              targetFx = fx;
+              break;
+            }
+          }
+          if (!targetFx) {
+            for (let j = 0; j < effectsList.length; j++) {
+              const fx2 = effectsList[j];
+              if ((fx2.name || '').toLowerCase().includes(q) || (fx2.type || '').toLowerCase().includes(q)) {
+                targetFx = fx2;
+                break;
+              }
+            }
+          }
+        }
+        if (!targetFx) {
+          return createExpressionDummy();
+        }
+        return createEffectProxy(targetFx);
+      };
+
+      thisLayer.effect = slot.effectFn;
+
+      thisComp.layer = function lookupCompLayer(nameOrIndex) {
+        const pool = slot.pool || [];
+        const pps = slot.pps || 80;
+        const sec = slot.currentSec;
+        const vis = slot.visited;
+        let otherLayer = null;
+        if (typeof nameOrIndex === 'number') {
+          otherLayer = pool[nameOrIndex - 1];
+        } else if (typeof nameOrIndex === 'string') {
+          const q = nameOrIndex.trim().toLowerCase();
+          for (let i = 0; i < pool.length; i++) {
+            if (((pool[i] && pool[i].name) || '').toLowerCase() === q) {
+              otherLayer = pool[i];
+              break;
+            }
+          }
+        }
+        if (!otherLayer) {
+          if (!_cachedEmptyMarkerObj) _cachedEmptyMarkerObj = createMarkerObject([]);
+          const emptyProxy = Object.create(null);
+          emptyProxy.marker = _cachedEmptyMarkerObj;
+          emptyProxy.inPoint = 0;
+          emptyProxy.outPoint = 100;
+          emptyProxy.effect = () => createEffectProxy(null);
+          emptyProxy.transform = { position: [0, 0, 0], rotation: 0, scale: [100, 100], opacity: 100 };
+          return emptyProxy;
+        }
+        const otherInPoint = otherLayer.startSec !== undefined ? otherLayer.startSec : ((otherLayer.startPx || 0) / pps);
+        const otherDur = otherLayer.durationSec !== undefined ? otherLayer.durationSec : ((otherLayer.widthPx || 320) / pps);
+        const otherOutPoint = Number((otherInPoint + otherDur).toFixed(4));
+        const otherMarkerObj = (otherLayer.type !== 'null' && Array.isArray(otherLayer.markers) && otherLayer.markers.length > 0)
+          ? getLayerMarkerObject(otherLayer)
+          : (_cachedEmptyMarkerObj || (_cachedEmptyMarkerObj = createMarkerObject([])));
+
+        let _otherEff = null;
+        function getOtherEff() {
+          if (!_otherEff) {
+            _otherEff = (typeof getLayerEffectivePropsAtTime === 'function')
+              ? getLayerEffectivePropsAtTime(otherLayer, sec, vis, pool)
+              : otherLayer;
+          }
+          return _otherEff;
+        }
+
+        const otherProxy = Object.create(null);
+        otherProxy.marker = otherMarkerObj;
+        otherProxy.inPoint = otherInPoint;
+        otherProxy.outPoint = otherOutPoint;
+        otherProxy.effect = function(fxName) {
+          const eff = getOtherEff();
+          const fxList = eff.effects || otherLayer.effects || [];
+          let target = null;
+          if (typeof fxName === 'number') {
+            target = fxList[fxName - 1] || fxList[fxName];
+          } else if (typeof fxName === 'string') {
+            const q = fxName.trim().toLowerCase();
+            const qClean = q.replace(/[\s_-]/g, '');
+            target = fxList.find(f => {
+              const n = (f.name || f.type || '').toLowerCase();
+              return n === q || n.replace(/[\s_-]/g, '') === qClean || n.includes(q);
+            });
+          }
+          return createEffectProxy(target);
+        };
+        Object.defineProperty(otherProxy, 'transform', {
+          enumerable: true,
+          get() {
+            const eff = getOtherEff();
+            return {
+              position: [eff.posX || 0, eff.posY || 0, eff.posZ || 0],
+              rotation: eff.rotZ || 0,
+              scale: [eff.scaleW || 100, eff.scaleH || 100],
+              opacity: (eff.opacity !== undefined ? eff.opacity : 1) * 100
+            };
+          }
+        });
+        return otherProxy;
+      };
+
+      env.effect = slot.effectFn;
+      env.thisLayer = thisLayer;
+      env.thisComp = thisComp;
+      return slot;
+    }
+
+    function runExpressionInSandbox(trimmed, val, isColor, baseProps, layer, currentSec, visited, layerPool) {
+      const sandbox = window.FishExpressionSandbox;
+      if (!sandbox || typeof sandbox.compile !== 'function' || _exprHostDepth >= 16) return undefined;
+      const compiledFn = sandbox.compile(trimmed);
+      if (!compiledFn) return undefined;
+
+      let slot = _exprHostPool[_exprHostDepth];
+      if (!slot) {
+        slot = createExprHostSlot();
+        _exprHostPool[_exprHostDepth] = slot;
+      }
+
+      const pool = (Array.isArray(layerPool) && layerPool.length > 0) ? layerPool : (currentProjectState.layers || []);
+      let layerIdx = -1;
+      for (let i = 0; i < pool.length; i++) {
+        if (pool[i] && pool[i].id === layer.id) { layerIdx = i; break; }
+      }
+      const index = (layerIdx >= 0) ? (layerIdx + 1) : 1;
+      const pps = window.currentPixelsPerSecond || 80;
+      const inPoint = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
+      const durationSec = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 320) / pps);
+      const outPoint = Number((inPoint + durationSec).toFixed(4));
+
+      slot.baseProps = baseProps;
+      slot.layer = layer;
+      slot.currentSec = currentSec;
+      slot.visited = visited;
+      slot.pool = pool;
+      slot.pps = pps;
+
+      const tl = slot.thisLayer;
+      tl.width = layer.mediaWidth || layer.widthPx || 1920;
+      tl.height = layer.mediaHeight || layer.heightPx || 1080;
+      tl.index = index;
+      tl.name = layer.name || 'Layer';
+      tl.inPoint = inPoint;
+      tl.outPoint = outPoint;
+      tl.marker = getLayerMarkerObject(layer);
+      tl.time = currentSec;
+
+      const tc = slot.thisComp;
+      const compDims = (typeof window.getProjectDimensions === 'function' && currentProjectState)
+        ? window.getProjectDimensions(currentProjectState.resolution || '1080p', currentProjectState.aspectRatio || '16:9')
+        : [1920, 1080];
+      tc.numLayers = pool.length;
+      tc.marker = getCompMarkerObject();
+      tc.width = compDims[0] || 1920;
+      tc.height = compDims[1] || 1080;
+      tc.frameRate = (currentProjectState && currentProjectState.fps) || 60;
+      tc.duration = (currentProjectState && currentProjectState.durationSec) || 5;
+
+      const env = slot.env;
+      env.time = currentSec;
+      env.value = val;
+      env.isColor = !!isColor;
+      env.inPoint = inPoint;
+      env.outPoint = outPoint;
+      env.index = index;
+
+      _exprHostDepth++;
+      try {
+        return sandbox.execute(compiledFn, env);
+      } catch (_) {
+        return undefined;
+      } finally {
+        slot.baseProps = null;
+        slot.layer = null;
+        slot.visited = null;
+        slot.pool = null;
+        env.value = null;
+        _exprHostDepth--;
+      }
+    }
+
     function evaluateLayerExpression(code, prop, baseProps, layer, currentSec, visited = null, layerPool = null) {
       if (!code || typeof code !== 'string') return;
       const trimmed = code.trim();
       if (!trimmed) return;
-
-      const time = currentSec;
 
       let val;
       if (prop === 'move') {
@@ -683,218 +897,17 @@
         val = [baseProps.skewX || 0, baseProps.skewY || 0];
       } else if (prop === 'opacity') {
         val = baseProps.opacity !== undefined ? baseProps.opacity : 1.0;
+      } else if (prop === 'volume') {
+        val = baseProps.volume !== undefined ? baseProps.volume : 1.0;
+      } else if (prop === 'speed') {
+        val = baseProps.speed !== undefined ? baseProps.speed : 1.0;
+      } else if (prop === 'timeRemap') {
+        val = baseProps.timeRemap !== undefined ? baseProps.timeRemap : 0;
       } else {
         val = 0;
       }
 
-      function wiggle(freq, amp) {
-        const f = Number(freq) || 1;
-        const a = Number(amp) || 10;
-        const t = time * f;
-        const noise1 = Math.sin(t * 6.28318) * 0.7 + Math.sin(t * 11.623) * 0.3;
-        const noise2 = Math.cos(t * 6.28318) * 0.7 + Math.sin(t * 14.137) * 0.3;
-        if (Array.isArray(val)) {
-          return [val[0] + noise1 * a, val[1] + noise2 * a, (val[2] || 0) + (noise1 + noise2) * 0.5 * a];
-        }
-        return val + noise1 * a;
-      }
-
-      function effect(nameOrIndex) {
-        const effectsList = (baseProps && Array.isArray(baseProps.effects)) ? baseProps.effects : (layer && Array.isArray(layer.effects) ? layer.effects : []);
-        let targetFx = null;
-        if (typeof nameOrIndex === 'number') {
-          targetFx = effectsList[nameOrIndex - 1] || effectsList[nameOrIndex];
-        } else if (typeof nameOrIndex === 'string') {
-          const q = nameOrIndex.trim().toLowerCase();
-          targetFx = effectsList.find(fx => {
-            const n = (fx.name || fx.type || '').toLowerCase();
-            const t = (fx.type || '').toLowerCase();
-            return n === q || t === q || n.replace(/[\s_-]/g, '') === q.replace(/[\s_-]/g, '');
-          });
-          if (!targetFx) {
-            targetFx = effectsList.find(fx => (fx.name || '').toLowerCase().includes(q) || (fx.type || '').toLowerCase().includes(q));
-          }
-        }
-        if (!targetFx) {
-          return createExpressionDummy();
-        }
-        return createEffectProxy(targetFx);
-      }
-
-      function linear(t, tMin, tMax, vMin, vMax) {
-        if (t <= tMin) return vMin;
-        if (t >= tMax) return vMax;
-        const norm = (t - tMin) / (tMax - tMin);
-        return vMin + (vMax - vMin) * norm;
-      }
-
-      function clamp(v, minVal, maxVal) {
-        return Math.max(minVal, Math.min(maxVal, v));
-      }
-
-      function addVec(a, b) {
-        if (Array.isArray(a) && Array.isArray(b)) {
-          return [a[0] + b[0], a[1] + (b[1] !== undefined ? b[1] : b[0]), (a[2] || 0) + (b[2] || 0)];
-        }
-        if (Array.isArray(a) && typeof b === 'number') {
-          return [a[0] + b, a[1] + b, (a[2] || 0) + b];
-        }
-        if (typeof a === 'number' && Array.isArray(b)) {
-          return [a + b[0], a + (b[1] !== undefined ? b[1] : b[0]), a + (b[2] || 0)];
-        }
-        return a + b;
-      }
-
-      const pool = (Array.isArray(layerPool) && layerPool.length > 0) ? layerPool : (currentProjectState.layers || []);
-      const layerIdx = pool.findIndex(l => l.id === layer.id);
-      const index = (layerIdx >= 0) ? (layerIdx + 1) : 1;
-
-      const pps = window.currentPixelsPerSecond || 80;
-      const inPoint = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
-      const durationSec = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 320) / pps);
-      const outPoint = Number((inPoint + durationSec).toFixed(4));
-
-      const compMarkerObj = getCompMarkerObject();
-      const layerMarkerObj = getLayerMarkerObject(layer);
-
-      const thisLayer = {
-        effect,
-        width: layer.mediaWidth || layer.widthPx || 1920,
-        height: layer.mediaHeight || layer.heightPx || 1080,
-        index: index,
-        name: layer.name || 'Layer',
-        inPoint,
-        outPoint,
-        marker: layerMarkerObj,
-        time
-      };
-
-      const thisComp = {
-        numLayers: pool.length,
-        marker: compMarkerObj,
-        layer: function(nameOrIndex) {
-          let otherLayer = null;
-          if (typeof nameOrIndex === 'number') {
-            // In AE, layer indices are 1-based: layer(1) is first layer in pool
-            otherLayer = pool[nameOrIndex - 1];
-          } else if (typeof nameOrIndex === 'string') {
-            const q = nameOrIndex.trim().toLowerCase();
-            otherLayer = pool.find(l => (l.name || '').toLowerCase() === q);
-          }
-          if (!otherLayer) {
-            if (!_cachedEmptyMarkerObj) _cachedEmptyMarkerObj = createMarkerObject([]);
-            return {
-              marker: _cachedEmptyMarkerObj,
-              inPoint: 0,
-              outPoint: 100,
-              effect: () => createEffectProxy(null),
-              transform: { position: [0, 0, 0], rotation: 0, scale: [100, 100], opacity: 100 }
-            };
-          }
-          const otherInPoint = otherLayer.startSec !== undefined ? otherLayer.startSec : ((otherLayer.startPx || 0) / pps);
-          const otherDur = otherLayer.durationSec !== undefined ? otherLayer.durationSec : ((otherLayer.widthPx || 320) / pps);
-          const otherOutPoint = Number((otherInPoint + otherDur).toFixed(4));
-
-          let otherMarkerObj;
-          if (otherLayer.type !== 'null' && Array.isArray(otherLayer.markers) && otherLayer.markers.length > 0) {
-            otherMarkerObj = getLayerMarkerObject(otherLayer);
-          } else {
-            if (!_cachedEmptyMarkerObj) _cachedEmptyMarkerObj = createMarkerObject([]);
-            otherMarkerObj = _cachedEmptyMarkerObj;
-          }
-
-          let _otherEff = null;
-          function getOtherEff() {
-            if (!_otherEff) {
-              _otherEff = (typeof getLayerEffectivePropsAtTime === 'function')
-                ? getLayerEffectivePropsAtTime(otherLayer, currentSec, visited, pool)
-                : otherLayer;
-            }
-            return _otherEff;
-          }
-
-          return {
-            marker: otherMarkerObj,
-            inPoint: otherInPoint,
-            outPoint: otherOutPoint,
-            effect: function(fxName) {
-              const eff = getOtherEff();
-              const fxList = eff.effects || otherLayer.effects || [];
-              let target = null;
-              if (typeof fxName === 'number') {
-                target = fxList[fxName - 1] || fxList[fxName];
-              } else if (typeof fxName === 'string') {
-                const q = fxName.trim().toLowerCase();
-                target = fxList.find(f => {
-                  const n = (f.name || f.type || '').toLowerCase();
-                  return n === q || n.replace(/[\s_-]/g, '') === q.replace(/[\s_-]/g, '') || n.includes(q);
-                });
-              }
-              return createEffectProxy(target);
-            },
-            get transform() {
-              const eff = getOtherEff();
-              return {
-                position: [eff.posX || 0, eff.posY || 0, eff.posZ || 0],
-                rotation: eff.rotZ || 0,
-                scale: [eff.scaleW || 100, eff.scaleH || 100],
-                opacity: (eff.opacity !== undefined ? eff.opacity : 1) * 100
-              };
-            }
-          };
-        },
-        width: 1920,
-        height: 1080,
-        frameRate: currentProjectState.fps || 60,
-        duration: currentProjectState.durationSec || 5
-      };
-
-      let compiledFn = _compiledExpressionCache.get(trimmed);
-      if (!compiledFn) {
-        let script = trimmed.replace(/\b([a-zA-Z0-9_$]+)\s*\+\s*\[([^\]]+)\]/g, (m, g1, g2) => `addVec(${g1}, [${g2}])`);
-        try {
-          compiledFn = new Function(
-            'time', 'value', 'effect', 'wiggle', 'linear', 'clamp', 'thisLayer', 'thisComp',
-            'inPoint', 'outPoint', 'index', 'addVec',
-            'sin', 'cos', 'tan', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'PI', 'min', 'max', 'random',
-            'return eval(' + JSON.stringify(script) + ');'
-          );
-        } catch (_) {
-          try {
-            let fallbackScript = trimmed;
-            if (!fallbackScript.includes('return ') && !fallbackScript.includes('return\n')) {
-              const lines = fallbackScript.split('\n');
-              const lastIdx = lines.length - 1;
-              lines[lastIdx] = 'return (' + lines[lastIdx].replace(/;$/, '') + ');';
-              fallbackScript = lines.join('\n');
-            }
-            compiledFn = new Function(
-              'time', 'value', 'effect', 'wiggle', 'linear', 'clamp', 'thisLayer', 'thisComp',
-              'inPoint', 'outPoint', 'index', 'addVec',
-              'sin', 'cos', 'tan', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'PI', 'min', 'max', 'random',
-              fallbackScript
-            );
-          } catch (e) {
-            compiledFn = () => undefined;
-          }
-        }
-        if (_compiledExpressionCache.size > 200) {
-          _compiledExpressionCache.clear();
-        }
-        _compiledExpressionCache.set(trimmed, compiledFn);
-      }
-
-      let result;
-      try {
-        result = compiledFn(
-          time, val, effect, wiggle, linear, clamp, thisLayer, thisComp,
-          inPoint, outPoint, index, addVec,
-          Math.sin, Math.cos, Math.tan, Math.abs, Math.floor, Math.ceil, Math.round, Math.sqrt, Math.PI, Math.min, Math.max, Math.random
-        );
-      } catch (e) {
-        return;
-      }
-
+      const result = runExpressionInSandbox(trimmed, val, false, baseProps, layer, currentSec, visited, layerPool);
       if (result === undefined || result === null || (typeof result === 'number' && isNaN(result))) return;
 
       if (prop === 'move') {
@@ -933,6 +946,21 @@
         if (!isNaN(op)) {
           baseProps.opacity = (op > 1.0) ? (op / 100) : Math.max(0, Math.min(1, op));
         }
+      } else if (prop === 'volume') {
+        const v = Number(Array.isArray(result) ? result[0] : result);
+        if (!isNaN(v)) {
+          baseProps.volume = Math.max(0, Math.min(2, v));
+        }
+      } else if (prop === 'speed') {
+        const sp = Number(Array.isArray(result) ? result[0] : result);
+        if (!isNaN(sp)) {
+          baseProps.speed = sp;
+        }
+      } else if (prop === 'timeRemap') {
+        const tr = Number(Array.isArray(result) ? result[0] : result);
+        if (!isNaN(tr)) {
+          baseProps.timeRemap = Math.max(0, tr);
+        }
       }
     }
     window.evaluateLayerExpression = evaluateLayerExpression;
@@ -942,7 +970,6 @@
       const trimmed = code.trim();
       if (!trimmed) return;
 
-      const time = currentSec;
       const type = paramDef ? (paramDef.type || 'number') : 'number';
 
       // Determine initial value & coordinate pair context
@@ -986,219 +1013,7 @@
         val = Number(fxEff[paramId]) || 0;
       }
 
-      function wiggle(freq, amp) {
-        const f = Number(freq) || 1;
-        const a = Number(amp) || 10;
-        const t = time * f;
-        const noise1 = Math.sin(t * 6.28318) * 0.7 + Math.sin(t * 11.623) * 0.3;
-        const noise2 = Math.cos(t * 6.28318) * 0.7 + Math.sin(t * 14.137) * 0.3;
-        const noise3 = Math.sin(t * 8.412) * 0.7 + Math.cos(t * 13.2) * 0.3;
-        if (type === 'color' && Array.isArray(val)) {
-          const factor = a / 100;
-          return [
-            Math.max(0, Math.min(1, val[0] + noise1 * factor)),
-            Math.max(0, Math.min(1, val[1] + noise2 * factor)),
-            Math.max(0, Math.min(1, val[2] + noise3 * factor)),
-            val[3] !== undefined ? val[3] : 1
-          ];
-        }
-        if (Array.isArray(val)) {
-          return [val[0] + noise1 * a, val[1] + noise2 * a];
-        }
-        return val + noise1 * a;
-      }
-
-      function effect(nameOrIndex) {
-        const effectsList = (baseProps && Array.isArray(baseProps.effects)) ? baseProps.effects : (layer && Array.isArray(layer.effects) ? layer.effects : []);
-        let targetFx = null;
-        if (typeof nameOrIndex === 'number') {
-          targetFx = effectsList[nameOrIndex - 1] || effectsList[nameOrIndex];
-        } else if (typeof nameOrIndex === 'string') {
-          const q = nameOrIndex.trim().toLowerCase();
-          targetFx = effectsList.find(fx => {
-            const n = (fx.name || fx.type || '').toLowerCase();
-            const t = (fx.type || '').toLowerCase();
-            return n === q || t === q || n.replace(/[\s_-]/g, '') === q.replace(/[\s_-]/g, '');
-          });
-          if (!targetFx) {
-            targetFx = effectsList.find(fx => (fx.name || '').toLowerCase().includes(q) || (fx.type || '').toLowerCase().includes(q));
-          }
-        }
-        if (!targetFx) {
-          return createExpressionDummy();
-        }
-        return createEffectProxy(targetFx);
-      }
-
-      function linear(t, tMin, tMax, vMin, vMax) {
-        if (t <= tMin) return vMin;
-        if (t >= tMax) return vMax;
-        const norm = (t - tMin) / (tMax - tMin);
-        if (Array.isArray(vMin) && Array.isArray(vMax)) {
-          return vMin.map((vm, idx) => vm + ((vMax[idx] !== undefined ? vMax[idx] : vm) - vm) * norm);
-        }
-        return vMin + (vMax - vMin) * norm;
-      }
-
-      function clamp(v, minVal, maxVal) {
-        return Math.max(minVal, Math.min(maxVal, v));
-      }
-
-      function addVec(a, b) {
-        if (Array.isArray(a) && Array.isArray(b)) {
-          return [a[0] + b[0], a[1] + (b[1] !== undefined ? b[1] : b[0]), (a[2] || 0) + (b[2] || 0)];
-        }
-        if (Array.isArray(a) && typeof b === 'number') {
-          return [a[0] + b, a[1] + b, (a[2] || 0) + b];
-        }
-        if (typeof a === 'number' && Array.isArray(b)) {
-          return [a + b[0], a + (b[1] !== undefined ? b[1] : b[0]), a + (b[2] || 0)];
-        }
-        return a + b;
-      }
-
-      const pool = (Array.isArray(layerPool) && layerPool.length > 0) ? layerPool : (currentProjectState.layers || []);
-      const layerIdx = pool.findIndex(l => l.id === layer.id);
-      const index = (layerIdx >= 0) ? (layerIdx + 1) : 1;
-      const pps = window.currentPixelsPerSecond || 80;
-      const inPoint = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
-      const durationSec = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 320) / pps);
-      const outPoint = Number((inPoint + durationSec).toFixed(4));
-      const compMarkerObj = getCompMarkerObject();
-      const layerMarkerObj = getLayerMarkerObject(layer);
-
-      const thisLayer = {
-        effect,
-        width: layer.mediaWidth || layer.widthPx || 1920,
-        height: layer.mediaHeight || layer.heightPx || 1080,
-        index: index,
-        name: layer.name || 'Layer',
-        inPoint,
-        outPoint,
-        marker: layerMarkerObj,
-        time
-      };
-
-      const thisComp = {
-        numLayers: pool.length,
-        marker: compMarkerObj,
-        layer: function(nameOrIndex) {
-          let otherLayer = null;
-          if (typeof nameOrIndex === 'number') {
-            otherLayer = pool[nameOrIndex - 1];
-          } else if (typeof nameOrIndex === 'string') {
-            const q = nameOrIndex.trim().toLowerCase();
-            otherLayer = pool.find(l => (l.name || '').toLowerCase() === q);
-          }
-          if (!otherLayer) {
-            if (!_cachedEmptyMarkerObj) _cachedEmptyMarkerObj = createMarkerObject([]);
-            return {
-              marker: _cachedEmptyMarkerObj,
-              inPoint: 0,
-              outPoint: 100,
-              effect: () => createEffectProxy(null),
-              transform: { position: [0, 0, 0], rotation: 0, scale: [100, 100], opacity: 100 }
-            };
-          }
-          const otherInPoint = otherLayer.startSec !== undefined ? otherLayer.startSec : ((otherLayer.startPx || 0) / pps);
-          const otherDur = otherLayer.durationSec !== undefined ? otherLayer.durationSec : ((otherLayer.widthPx || 320) / pps);
-          const otherOutPoint = Number((otherInPoint + otherDur).toFixed(4));
-          const otherMarkerObj = (otherLayer.type !== 'null' && Array.isArray(otherLayer.markers) && otherLayer.markers.length > 0)
-            ? getLayerMarkerObject(otherLayer)
-            : (_cachedEmptyMarkerObj || (_cachedEmptyMarkerObj = createMarkerObject([])));
-
-          let _otherEff = null;
-          function getOtherEff() {
-            if (!_otherEff) {
-              _otherEff = (typeof getLayerEffectivePropsAtTime === 'function')
-                ? getLayerEffectivePropsAtTime(otherLayer, currentSec, visited, pool)
-                : otherLayer;
-            }
-            return _otherEff;
-          }
-
-          return {
-            marker: otherMarkerObj,
-            inPoint: otherInPoint,
-            outPoint: otherOutPoint,
-            effect: function(fxName) {
-              const eff = getOtherEff();
-              const fxList = eff.effects || otherLayer.effects || [];
-              let target = null;
-              if (typeof fxName === 'number') {
-                target = fxList[fxName - 1] || fxList[fxName];
-              } else if (typeof fxName === 'string') {
-                const q = fxName.trim().toLowerCase();
-                target = fxList.find(f => {
-                  const n = (f.name || f.type || '').toLowerCase();
-                  return n === q || n.replace(/[\s_-]/g, '') === q.replace(/[\s_-]/g, '') || n.includes(q);
-                });
-              }
-              return createEffectProxy(target);
-            },
-            get transform() {
-              const eff = getOtherEff();
-              return {
-                position: [eff.posX || 0, eff.posY || 0, eff.posZ || 0],
-                rotation: eff.rotZ || 0,
-                scale: [eff.scaleW || 100, eff.scaleH || 100],
-                opacity: (eff.opacity !== undefined ? eff.opacity : 1) * 100
-              };
-            }
-          };
-        },
-        width: 1920,
-        height: 1080,
-        frameRate: currentProjectState.fps || 60,
-        duration: currentProjectState.durationSec || 5
-      };
-
-      let compiledFn = _compiledExpressionCache.get(trimmed);
-      if (!compiledFn) {
-        let script = trimmed.replace(/\b([a-zA-Z0-9_$]+)\s*\+\s*\[([^\]]+)\]/g, (m, g1, g2) => `addVec(${g1}, [${g2}])`);
-        try {
-          compiledFn = new Function(
-            'time', 'value', 'effect', 'wiggle', 'linear', 'clamp', 'thisLayer', 'thisComp',
-            'inPoint', 'outPoint', 'index', 'addVec',
-            'sin', 'cos', 'tan', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'PI', 'min', 'max', 'random',
-            'return eval(' + JSON.stringify(script) + ');'
-          );
-        } catch (_) {
-          try {
-            let fallbackScript = trimmed;
-            if (!fallbackScript.includes('return ') && !fallbackScript.includes('return\n')) {
-              const lines = fallbackScript.split('\n');
-              const lastIdx = lines.length - 1;
-              lines[lastIdx] = 'return (' + lines[lastIdx].replace(/;$/, '') + ');';
-              fallbackScript = lines.join('\n');
-            }
-            compiledFn = new Function(
-              'time', 'value', 'effect', 'wiggle', 'linear', 'clamp', 'thisLayer', 'thisComp',
-              'inPoint', 'outPoint', 'index', 'addVec',
-              'sin', 'cos', 'tan', 'abs', 'floor', 'ceil', 'round', 'sqrt', 'PI', 'min', 'max', 'random',
-              fallbackScript
-            );
-          } catch (e) {
-            compiledFn = () => undefined;
-          }
-        }
-        if (_compiledExpressionCache.size > 200) {
-          _compiledExpressionCache.clear();
-        }
-        _compiledExpressionCache.set(trimmed, compiledFn);
-      }
-
-      let result;
-      try {
-        result = compiledFn(
-          time, val, effect, wiggle, linear, clamp, thisLayer, thisComp,
-          inPoint, outPoint, index, addVec,
-          Math.sin, Math.cos, Math.tan, Math.abs, Math.floor, Math.ceil, Math.round, Math.sqrt, Math.PI, Math.min, Math.max, Math.random
-        );
-      } catch (e) {
-        return;
-      }
-
+      const result = runExpressionInSandbox(trimmed, val, type === 'color', baseProps, layer, currentSec, visited, layerPool);
       if (result === undefined || result === null || (typeof result === 'number' && isNaN(result))) return;
 
       // Coerce result according to parameter type
@@ -1647,7 +1462,10 @@
           { target: 'rotate', keys: ['rotate', 'rotation', 'rotz', 'adbe rotate z', 'adberotatez'] },
           { target: 'scale', keys: ['scale', 'adbe scale', 'adbescale'] },
           { target: 'skew', keys: ['skew'] },
-          { target: 'opacity', keys: ['opacity', 'adbe opacity', 'adbeopacity'] }
+          { target: 'opacity', keys: ['opacity', 'adbe opacity', 'adbeopacity'] },
+          { target: 'volume', keys: ['volume', 'audio levels', 'audiolevels'] },
+          { target: 'speed', keys: ['speed'] },
+          { target: 'timeRemap', keys: ['timeRemap', 'timeremap', 'time remap'] }
         ];
         for (const mapping of propMappings) {
           let code = null;

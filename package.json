@@ -1,6 +1,6 @@
 {
   "name": "openfishtools-studio",
-  "version": "0.8.8",
+  "version": "0.9.1",
   "description": "Professional lightweight browser-based motion graphics video editor in the browser",
   "main": "js/app/main.js",
   "scripts": {
@@ -11,6 +11,8 @@
     "bump": "node scripts/sync-version.js",
     "version:sync": "node scripts/sync-version.js",
     "sync:effects": "node scripts/sync-effects.js",
+    "thumbs:audit": "node scripts/generate-effect-thumbnails.js --audit",
+    "thumbs:categories": "node scripts/generate-effect-thumbnails.js --categories",
     "prepare:wrangler": "node scripts/prepare-wrangler.js",
     "deploy": "node scripts/prepare-wrangler.js && npx wrangler deploy",
     "serve": "npx serve .",

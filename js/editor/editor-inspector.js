@@ -387,6 +387,9 @@
 
     function is3DMeshLayer(layer) {
       if (!layer) return false;
+      if (layer.type === 'text' && layer.is3D && window.Fish3DText && typeof window.Fish3DText.isAdvance3DActive === 'function' && window.Fish3DText.isAdvance3DActive(layer)) {
+        return true;
+      }
       const meshShapeTypes = ['3d_box', '3d_cone', '3d_cylinder', '3d_torus', '3d_pyramid', '3d_sphere', '3d_triangle', '3d_model'];
       if (layer.type === 'shape' && meshShapeTypes.includes(layer.shapeType)) return true;
       if (Array.isArray(layer.effects)) {
@@ -1233,8 +1236,11 @@
         }
         return false;
       });
-      const is3DScale = has3DFx || !!(layer && (layer.shapeType === '3d_box' || (layer.is3D && layer.type === 'shape')));
-      const defaultZ = Math.round(Math.min(Math.abs(curScaleW), Math.abs(curScaleH)));
+      const isAdvText3D = !!(layer && layer.type === 'text' && layer.is3D && window.Fish3DText && typeof window.Fish3DText.isAdvance3DActive === 'function' && window.Fish3DText.isAdvance3DActive(layer));
+      const is3DScale = has3DFx || isAdvText3D || !!(layer && (layer.shapeType === '3d_box' || (layer.is3D && layer.type === 'shape')));
+      const defaultZ = isAdvText3D
+        ? Math.max(1, Math.round(window.Fish3DText.getText3DParams(layer).rawTotalZ * (layer.transformScaleZ || 1)))
+        : Math.round(Math.min(Math.abs(curScaleW), Math.abs(curScaleH)));
       if (is3DScale && layer.scaleZ === undefined) {
         layer.scaleZ = defaultZ;
       }
@@ -2504,6 +2510,10 @@
           if (targetL.scaleZ !== undefined && w !== 0) {
             const factor = Math.abs(newW) / Math.abs(w);
             targetL.scaleZ = Math.max(1, Math.round(z * factor));
+            if (targetL.type === 'text' && window.Fish3DText) {
+              const rawZ = window.Fish3DText.getText3DParams(targetL).rawTotalZ;
+              if (rawZ > 0) targetL.transformScaleZ = targetL.scaleZ / rawZ;
+            }
             const valZ = document.getElementById('val-scale-z');
             if (valZ) valZ.textContent = targetL.scaleZ.toFixed(1);
           }
@@ -2714,6 +2724,10 @@
           if (!targetL) return;
           let newZ = Math.max(1, Math.round(z - deltaX * 2));
           targetL.scaleZ = newZ;
+          if (targetL.type === 'text' && window.Fish3DText) {
+            const rawZ = window.Fish3DText.getText3DParams(targetL).rawTotalZ;
+            if (rawZ > 0) targetL.transformScaleZ = newZ / rawZ;
+          }
           recordLayerPropertyChange(targetL, 'scale');
           const valZ = document.getElementById('val-scale-z');
           if (valZ) valZ.textContent = targetL.scaleZ.toFixed(1);
@@ -3279,6 +3293,10 @@
             recordLayerPropertyChange(targetL, 'scale');
           } else if (propType === 'scale-z') {
             targetL.scaleZ = Math.max(1, Math.round(val));
+            if (targetL.type === 'text' && window.Fish3DText) {
+              const rawZ = window.Fish3DText.getText3DParams(targetL).rawTotalZ;
+              if (rawZ > 0) targetL.transformScaleZ = targetL.scaleZ / rawZ;
+            }
             recordLayerPropertyChange(targetL, 'scale');
           } else if (isRotate) {
             const newRot = (Math.abs(val - Math.round(val)) < 0.001) ? Math.round(val) : Number(val.toFixed(1));

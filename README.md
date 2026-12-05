@@ -6,7 +6,7 @@
 
   **Browser-based motion graphics and video editing application.**
 
-  [![Version: 0.8.8](https://img.shields.io/badge/version-0.8.8-9DFF00.svg)](version.json)
+  [![Version: 0.9.1](https://img.shields.io/badge/version-0.9.1-9DFF00.svg)](version.json)
   [![Category: Web App](https://img.shields.io/badge/category-Web_App-blue.svg)](#)
   [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%203.0-blue.svg)](LICENSE)
   [![Node.js](https://img.shields.io/badge/node-%3E%3D18.0.0-blue.svg)](https://nodejs.org/)
@@ -23,7 +23,7 @@
 
 > **Pembaruan lisensi:** mulai dari **v0.5.133**, FishTools Studio dilisensikan di bawah **[GNU AGPLv3](LICENSE)**, bukan lagi MIT. Perangkat lunak bebas & open source dengan perlindungan *network copyleft* (siapapun yang memodifikasi dan men-deploy di web wajib membuka seluruh kode sumbernya). Versi sebelum v0.5.133 tetap MIT. Lihat [Lisensi](#lisensi).
 >
-> **Efek kini open source!** Mulai dari **v0.8.8**, seluruh efek bawaan (70 efek) dirilis sebagai berkas JavaScript biasa di `effects/*.js`, tidak lagi dikompilasi ke `effects.wasm`. Tidak ada lagi pengunci domain maupun watermark: silakan *fork*, deploy sendiri, pelajari, ubah, dan kontribusikan efek Anda. Lihat [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Efek kini open source!** Mulai dari **v0.8.8**, seluruh efek bawaan (80 efek) dirilis sebagai berkas JavaScript biasa di `effects/*.js`, tidak lagi dikompilasi ke `effects.wasm`. Tidak ada lagi pengunci domain maupun watermark: silakan *fork*, deploy sendiri, pelajari, ubah, dan kontribusikan efek Anda. Lihat [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Ringkasan
 OpenFishTools Studio adalah aplikasi grafis gerak (motion graphics) dan penyunting video non-linear berbasis web yang dibangun menggunakan teknologi web murni (*vanilla*). Menyediakan editor non-linear (NLE) dengan *compositing* layer, animasi *keyframe* pada multi-track timeline, sistem plugin efek visual modular, dan rendering video berbasis akselerasi perangkat keras langsung di sisi klien (*client-side*).
@@ -82,7 +82,7 @@ OpenFishTools Studio adalah aplikasi grafis gerak (motion graphics) dan penyunti
 ├── Extension/       # Kartu ekstensi modular format .jsx (actions, toolbox, dll.)
 ├── fticons/         # Ikon vektor dan glif font kustom
 ├── js/              # Modul fungsional terstruktur berdasarkan domain
-│   ├── app/         # Entri aplikasi (main.js, desktop.js, template-editor.js, pwa-install.js)
+│   ├── app/         # Entri aplikasi (main.js, desktop.js, template-editor.js)
 │   ├── core/        # Mesin matriks 2D/3D & rendering (fishtool-engine.js, text-engine.js, dll.)
 │   ├── media/       # Mesin audio/video, ekspor WebCodecs, dan cache RAM
 │   ├── editor/      # 11 modul editor non-linear modular (< 400 KB per modul)
@@ -163,7 +163,7 @@ Teks yang mengikat secara hukum adalah file [`LICENSE`](LICENSE); ringkasan ini 
 
 > **License update:** starting from **v0.5.133**, FishTools Studio is licensed under **[GNU AGPLv3](LICENSE)** instead of MIT. Free and open-source software protected by *network copyleft* (anyone who modifies and hosts it on the web must release the complete source code). Versions before v0.5.133 stay under MIT. See [License](#license).
 >
-> **Effects are finally open source!** Starting from **v0.8.8**, all 70 built-in effects are released as plain JavaScript files in `effects/*.js` instead of being compiled into `effects.wasm`. No more domain lock or watermark: fork it, self-host it, read it, modify it, and contribute your own effects. See [CONTRIBUTING.md](CONTRIBUTING.md).
+> **Effects are finally open source!** Starting from **v0.8.8**, all 80 built-in effects are released as plain JavaScript files in `effects/*.js` instead of being compiled into `effects.wasm`. No more domain lock or watermark: fork it, self-host it, read it, modify it, and contribute your own effects. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ### Overview
 OpenFishTools Studio is a browser-based motion graphics and video editing application built with vanilla web technologies. It provides a non-linear editor (NLE) with layer compositing, multi-track timeline keyframing, an extensible visual effect registry, and client-side hardware-accelerated video rendering.
@@ -222,7 +222,7 @@ OpenFishTools Studio is a browser-based motion graphics and video editing applic
 ├── Extension/       # Standalone .jsx extension cards (actions, toolbox, etc.)
 ├── fticons/         # Custom vector icon font glyphs and assets
 ├── js/              # Domain-categorized application subsystems
-│   ├── app/         # Application entrypoints (main.js, desktop.js, template-editor.js, pwa-install.js)
+│   ├── app/         # Application entrypoints (main.js, desktop.js, template-editor.js)
 │   ├── core/        # Core 2D/3D affine matrix and rendering engines (fishtool-engine.js, text-engine.js, etc.)
 │   ├── media/       # Audio/video processing, WebCodecs export engine, and RAM cache
 │   ├── editor/      # 11 modular NLE subsystems (< 400 KB each)

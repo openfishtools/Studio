@@ -17,6 +17,7 @@
   // --- WebGL 2.0 / 1.0 GPU Acceleration Engine ---
   let _glCanvas = null;
   let _gl = null;
+  let _glGen = -1;
   let _extractProg = null;
   let _blurProg = null;
   let _compProg = null;
@@ -67,28 +68,34 @@
   }
 
   function initHazeGL() {
-    if (_gl && !_gl.isContextLost() && _extractProg && _blurProg && _compProg) return true;
-    if (_gl && _gl.isContextLost()) resetHazeGL();
     if (_glFailed || typeof document === 'undefined') return false;
+    const shared = (window && window.FishEffects && typeof window.FishEffects.getSharedGL === 'function')
+      ? window.FishEffects.getSharedGL({ flipY: false, premultiplyUnpack: true })
+      : null;
+
+    if (shared) {
+      if (_gl === shared.gl && _glGen === shared.gen && _extractProg && _blurProg && _compProg) return true;
+      resetHazeGL();
+      _glCanvas = shared.canvas;
+      _gl = shared.gl;
+      _glGen = shared.gen;
+    } else {
+      if (_gl && !_gl.isContextLost() && _extractProg && _blurProg && _compProg) return true;
+      if (_gl && _gl.isContextLost()) resetHazeGL();
+    }
 
     try {
-      if (!_glCanvas) {
-        _glCanvas = document.createElement('canvas');
-        _glCanvas.addEventListener('webglcontextlost', (e) => {
-          e.preventDefault();
-          resetHazeGL();
-        }, false);
-        _glCanvas.addEventListener('webglcontextrestored', () => {
-          resetHazeGL();
-          initHazeGL();
-        }, false);
+      let gl = _gl;
+      if (!shared) {
+        if (!_glCanvas) {
+          _glCanvas = document.createElement('canvas');
+          _glCanvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); resetHazeGL(); }, false);
+        }
+        const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true };
+        gl = _glCanvas.getContext('webgl2', opts) || _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
+        if (!gl || gl.isContextLost()) { resetHazeGL(); return false; }
+        _gl = gl;
       }
-      const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true };
-      const gl = _glCanvas.getContext('webgl2', opts) ||
-                 _glCanvas.getContext('webgl', opts) ||
-                 _glCanvas.getContext('experimental-webgl', opts);
-      if (!gl || gl.isContextLost()) { resetHazeGL(); return false; }
-      _gl = gl;
 
       const vs = [
         'attribute vec2 a_pos;',

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require('fs');
 const path = require('path');
+const assert = require('assert');
 const { execFileSync } = require('child_process');
 
 console.log('--- OpenFishTools Studio Comprehensive Test Suite ---');
@@ -22,20 +23,19 @@ function getJsFilesRecursive(dir, excludes = []) {
   }
   return files;
 }
-const walkJsFiles = getJsFilesRecursive;
 
 const vendorExcludes = ['vendor', 'node_modules', '.git', '.min.js', 'jszip.min.js'];
-const targetDirs = ['js', 'Extension', 'extension-builder', 'effects', 'scripts', 'element', 'shapes', 'text', 'functions'];
+const targetDirs = ['js', 'Extension', 'extension-builder', 'effects', 'scripts', 'element', 'shapes', 'text', 'functions', 'tools'];
 let allJsFiles = [];
 targetDirs.forEach(d => {
   allJsFiles.push(...getJsFilesRecursive(d, vendorExcludes));
 });
-['server.js', 'sw.js', '_worker.js'].forEach(f => {
+['server.js', '_worker.js'].forEach(f => {
   if (fs.existsSync(f)) allJsFiles.push(f);
 });
 allJsFiles = Array.from(new Set(allJsFiles)).sort();
 
-console.log(`\n[1/4] Syntax Verification (node --check) across ${allJsFiles.length} JS files...`);
+console.log(`\n[1/5] Syntax Verification (node --check) across ${allJsFiles.length} JS files...`);
 let syntaxFailures = 0;
 allJsFiles.forEach(file => {
   try {
@@ -52,7 +52,7 @@ if (syntaxFailures === 0) {
   process.exit(1);
 }
 
-console.log('\n[2/4] AST Scope & Undeclared Reference Audit...');
+console.log('\n[2/5] AST Scope & Undeclared Reference Audit...');
 try {
   const auditScript = path.join(__dirname, 'static-scope-audit.js');
   const tmpListPath = path.join(__dirname, '.audit-files.tmp');
@@ -72,27 +72,31 @@ try {
   }
   console.log(`  PASS: All ${allJsFiles.length} application files passed scope audit with 0 undeclared references.`);
 } catch (err) {
+  if (err && err.stdout) console.error(String(err.stdout));
+  if (err && err.stderr) console.error(String(err.stderr));
   console.error('  FAIL: Scope audit execution failed:', err.message);
   process.exit(1);
 }
 
-console.log('\n[3/4] Synchronizers & System Sanity Check...');
+console.log('\n[3/5] Synchronizers, Effects Audit & System Sanity Check...');
 try {
   execFileSync('node', ['scripts/sync-effects.js'], { stdio: 'pipe' });
+  execFileSync('node', ['scripts/audit-effects.js'], { stdio: 'pipe' });
   execFileSync('node', ['scripts/sync-version.js'], { stdio: 'pipe' });
   execFileSync('node', ['scripts/verify-videocomp-and-cache.js'], { stdio: 'pipe' });
-  console.log('  PASS: Synchronizers and VideoCompEngine/Cache deep verification tests executed cleanly.');
+  console.log('  PASS: Synchronizers, Effects Audit, and VideoCompEngine/Cache deep verification tests executed cleanly.');
 } catch (err) {
   console.error('  FAIL: Synchronizers or functional verification failed:', err.message);
   process.exit(1);
 }
 
-console.log('\n[4/4] HTML File Integrity & Structure Check...');
+console.log('\n[4/5] HTML & Shared UI Module Integrity Check...');
 const expectedHtmlFiles = [
-  { file: 'index.html', minLines: 2500 },
+  { file: 'index.html', minLines: 1100 },
   { file: 'editor.html', minLines: 4500 },
   { file: 'desktop.html', minLines: 4500 },
-  { file: 'extension-builder.html', minLines: 120 }
+  { file: 'extension-builder.html', minLines: 120 },
+  { file: 'tools/effect-thumb-generator.html', minLines: 120 }
 ];
 
 let htmlFailures = 0;
@@ -115,8 +119,303 @@ for (const item of expectedHtmlFiles) {
   }
 }
 
+const requiredSharedModules = [
+  { file: 'js/ui/welcome-modal.js', minLines: 3200, label: 'shared changelog module' },
+  { file: 'js/ui/progress-modals.js', minLines: 50, label: 'shared progress modals module' },
+  { file: 'js/core/vendor-loader.js', minLines: 80, label: 'on-demand vendor loader' },
+  { file: 'js/core/expression-sandbox.js', minLines: 400, label: 'safe expression sandbox' }
+];
+
+for (const mod of requiredSharedModules) {
+  if (!fs.existsSync(mod.file)) {
+    console.error(`  FAIL: Missing required module ${mod.file}`);
+    htmlFailures++;
+  } else {
+    const modLines = fs.readFileSync(mod.file, 'utf8').split('\n').length;
+    if (modLines < mod.minLines) {
+      console.error(`  FAIL: ${mod.file} line count ${modLines} is below minimum threshold ${mod.minLines}!`);
+      htmlFailures++;
+    } else {
+      console.log(`  PASS: ${mod.file} verified (${modLines} lines, ${mod.label}).`);
+    }
+  }
+}
+
 if (htmlFailures > 0) {
-  console.error(`  FAIL: ${htmlFailures} HTML integrity check(s) failed.`);
+  console.error(`  FAIL: ${htmlFailures} HTML/module integrity check(s) failed.`);
+  process.exit(1);
+}
+
+console.log('\n[5/5] Security, MP4 Rotation, RES_MAP & Expression Sandbox Unit Tests...');
+try {
+  // 5a. Safe Expression Sandbox: AE compatibility + XSS/RCE rejection
+  const sandbox = require('../js/core/expression-sandbox.js');
+  const baseEnv = {
+    time: 2.0,
+    value: 100,
+    effect: () => ({ param: () => 42 }),
+    thisLayer: Object.freeze({ index: 1, inPoint: 0, outPoint: 5, width: 1920, height: 1080 }),
+    thisComp: Object.freeze({ width: 1920, height: 1080, duration: 10, frameDuration: 1 / 60, fps: 60 }),
+    inPoint: 0,
+    outPoint: 5,
+    index: 1,
+    isColor: false
+  };
+
+  // Valid AE expressions (implicit local vars, wiggle, linear, posterizeTime, vector addition)
+  assert.strictEqual(sandbox.validate('freq = 3; amp = 20; wiggle(freq, amp)').ok, true, 'AE implicit variable assignment should validate');
+  const aeImplicitFn = sandbox.compile('freq = 3; amp = 20; wiggle(freq, amp)');
+  const wigVal = sandbox.execute(aeImplicitFn, baseEnv);
+  assert(typeof wigVal === 'number' && Math.abs(wigVal - 100) <= 25, 'wiggle(freq, amp) must return bounded numeric result');
+
+  const aeLinearFn = sandbox.compile('linear(time, 0, 4, 10, 50)');
+  assert.strictEqual(sandbox.execute(aeLinearFn, baseEnv), 30, 'linear(2, 0, 4, 10, 50) must equal 30');
+
+  const aePosterizeFn = sandbox.compile('t = posterizeTime(2); wiggle(4, 20)');
+  const postA = sandbox.execute(aePosterizeFn, Object.assign({}, baseEnv, { time: 1.1 }));
+  const postB = sandbox.execute(aePosterizeFn, Object.assign({}, baseEnv, { time: 1.4 }));
+  assert.strictEqual(postA, postB, 'posterizeTime(2) must hold wiggle output constant within the same 0.5s frame step');
+
+  const aeVecFn = sandbox.compile('addVec(value, [15, -25])');
+  assert.deepStrictEqual(sandbox.execute(aeVecFn, Object.assign({}, baseEnv, { value: [100, 200] })), [115, 175], 'addVec([100,200], [15,-25]) mismatch');
+
+  // Malicious / RCE escape vectors MUST be blocked at validation/compile time
+  const blockedPayloads = [
+    'window.location',
+    'document.cookie',
+    'globalThis.fetch("https://evil.example")',
+    'eval("1+1")',
+    'Function("return process")()',
+    '(0).constructor.constructor("return 1")()',
+    'thisLayer.__proto__',
+    'Object.prototype',
+    '\\u0065val("1")'
+  ];
+  for (const payload of blockedPayloads) {
+    const vRes = sandbox.validate(payload);
+    assert.strictEqual(vRes.ok, false, `Malicious expression must fail validation: ${payload}`);
+    const cFn = sandbox.compile(payload);
+    assert.strictEqual(sandbox.execute(cFn, baseEnv), undefined, `Blocked payload must compile to safe no-op: ${payload}`);
+  }
+
+  // Dynamic computed property escape `(0)['con' + 'structor']` must throw inside __idx guard
+  const dynSubFn = sandbox.compile("(0)['con' + 'structor']");
+  assert.throws(
+    () => sandbox.execute(dynSubFn, baseEnv),
+    /Blocked unsafe property key/,
+    'Dynamic ["constructor"] lookup must be blocked by __idx runtime guard'
+  );
+  console.log('  PASS: FishExpressionSandbox AE parity and sandbox escape prevention verified.');
+
+  // 5b. MP4Demuxer synthetic moov/tkhd rotation matrix (0, 90, 180, 270 deg) & elst edit list tests
+  const { MP4Demuxer } = require('../js/media/video-decoder-worker.js');
+
+  function mp4Box(type, payload) {
+    const buf = Buffer.alloc(8 + payload.length);
+    buf.writeUInt32BE(buf.length, 0);
+    buf.write(type, 4, 4, 'ascii');
+    payload.copy(buf, 8);
+    return buf;
+  }
+
+  function buildSyntheticMp4(opts) {
+    const rot = opts.rotation || 0;
+    const codedW = opts.codedW || 1920;
+    const codedH = opts.codedH || 1080;
+
+    // mvhd v0 (timescale = 1000)
+    const mvhdPayload = Buffer.alloc(100);
+    mvhdPayload.writeUInt32BE(1000, 12);
+    mvhdPayload.writeUInt32BE(2000, 16);
+
+    // tkhd v0: matrix at offset 40 (36 bytes), width/height 16.16 fixed-point at offset 76
+    const tkhdPayload = Buffer.alloc(84);
+    let a = 0x00010000, b = 0, c = 0, d = 0x00010000;
+    if (rot === 90)       { a = 0;           b = 0x00010000;  c = -0x00010000; d = 0; }
+    else if (rot === 180) { a = -0x00010000; b = 0;           c = 0;           d = -0x00010000; }
+    else if (rot === 270) { a = 0;           b = -0x00010000; c = 0x00010000;  d = 0; }
+    tkhdPayload.writeInt32BE(a, 40);
+    tkhdPayload.writeInt32BE(b, 44);
+    tkhdPayload.writeInt32BE(0, 48);
+    tkhdPayload.writeInt32BE(c, 52);
+    tkhdPayload.writeInt32BE(d, 56);
+    tkhdPayload.writeInt32BE(0, 60);
+    tkhdPayload.writeInt32BE(0, 64);
+    tkhdPayload.writeInt32BE(0, 68);
+    tkhdPayload.writeInt32BE(0x40000000, 72);
+    tkhdPayload.writeUInt32BE(codedW * 65536, 76);
+    tkhdPayload.writeUInt32BE(codedH * 65536, 80);
+
+    // Optional edts/elst box
+    let edtsBox = Buffer.alloc(0);
+    if (Array.isArray(opts.elstEntries) && opts.elstEntries.length > 0) {
+      const elstPayload = Buffer.alloc(8 + opts.elstEntries.length * 12);
+      elstPayload.writeUInt32BE(opts.elstEntries.length, 4);
+      opts.elstEntries.forEach((ent, idx) => {
+        const off = 8 + idx * 12;
+        elstPayload.writeUInt32BE(ent.segDur >>> 0, off);
+        elstPayload.writeInt32BE(ent.mediaTime | 0, off + 4);
+        elstPayload.writeInt16BE(1, off + 8);
+      });
+      edtsBox = mp4Box('edts', mp4Box('elst', elstPayload));
+    }
+
+    // mdhd v0 (timescale = 1000) + hdlr ('vide')
+    const mdhdPayload = Buffer.alloc(24);
+    mdhdPayload.writeUInt32BE(1000, 12);
+    mdhdPayload.writeUInt32BE(1000, 16);
+    const hdlrPayload = Buffer.alloc(24);
+    hdlrPayload.write('vide', 8, 4, 'ascii');
+
+    // stsd ('avc1' sample entry with codedW / codedH)
+    const avc1Payload = Buffer.alloc(78);
+    avc1Payload.writeUInt16BE(codedW, 24);
+    avc1Payload.writeUInt16BE(codedH, 26);
+    const avc1Box = mp4Box('avc1', avc1Payload);
+    const stsdHeader = Buffer.alloc(8);
+    stsdHeader.writeUInt32BE(1, 4);
+    const stsdBox = mp4Box('stsd', Buffer.concat([stsdHeader, avc1Box]));
+
+    // stts: 4 samples * 500 ticks (curDts = 2000)
+    const sttsPayload = Buffer.alloc(16);
+    sttsPayload.writeUInt32BE(1, 4);
+    sttsPayload.writeUInt32BE(4, 8);
+    sttsPayload.writeUInt32BE(500, 12);
+
+    // Optional ctts
+    let cttsBox = Buffer.alloc(0);
+    if (opts.cttsOffset !== undefined) {
+      const cttsPayload = Buffer.alloc(16);
+      cttsPayload.writeUInt32BE(1, 4);
+      cttsPayload.writeUInt32BE(4, 8);
+      cttsPayload.writeInt32BE(opts.cttsOffset, 12);
+      cttsBox = mp4Box('ctts', cttsPayload);
+    }
+
+    // stsc: 1 chunk of 4 samples
+    const stscPayload = Buffer.alloc(20);
+    stscPayload.writeUInt32BE(1, 4);
+    stscPayload.writeUInt32BE(1, 8);
+    stscPayload.writeUInt32BE(4, 12);
+    stscPayload.writeUInt32BE(1, 16);
+
+    // stsz: 4 samples of 16 bytes each
+    const stszPayload = Buffer.alloc(12);
+    stszPayload.writeUInt32BE(16, 4);
+    stszPayload.writeUInt32BE(4, 8);
+
+    // stco: 1 chunk at offset 0 (mdat placed after moov; we append 64 trailing mdat bytes)
+    const stcoPayload = Buffer.alloc(12);
+    stcoPayload.writeUInt32BE(1, 4);
+    stcoPayload.writeUInt32BE(8, 8);
+
+    const stblBox = mp4Box('stbl', Buffer.concat([
+      stsdBox,
+      mp4Box('stts', sttsPayload),
+      cttsBox,
+      mp4Box('stsc', stscPayload),
+      mp4Box('stsz', stszPayload),
+      mp4Box('stco', stcoPayload)
+    ]));
+    const minfBox = mp4Box('minf', stblBox);
+    const mdiaBox = mp4Box('mdia', Buffer.concat([mp4Box('mdhd', mdhdPayload), mp4Box('hdlr', hdlrPayload), minfBox]));
+    const trakBox = mp4Box('trak', Buffer.concat([mp4Box('tkhd', tkhdPayload), edtsBox, mdiaBox]));
+    const moovBox = mp4Box('moov', Buffer.concat([mp4Box('mvhd', mvhdPayload), trakBox]));
+    const mdatBox = mp4Box('mdat', Buffer.alloc(64));
+    const full = Buffer.concat([mdatBox, moovBox]);
+    return full.buffer.slice(full.byteOffset, full.byteOffset + full.byteLength);
+  }
+
+  for (const deg of [0, 90, 180, 270]) {
+    const demux = new MP4Demuxer(buildSyntheticMp4({ rotation: deg, codedW: 1920, codedH: 1080 }));
+    assert(demux.videoTrack, `MP4Demuxer must parse videoTrack for rotation=${deg}`);
+    assert.strictEqual(demux.videoTrack.rotation, deg, `Parsed rotation mismatch for ${deg}`);
+    assert.strictEqual(demux.videoTrack.codedWidth, 1920, 'codedWidth must remain unswapped 1920');
+    assert.strictEqual(demux.videoTrack.codedHeight, 1080, 'codedHeight must remain unswapped 1080');
+    if (deg === 90 || deg === 270) {
+      assert.strictEqual(demux.videoTrack.width, 1080, `Display width must swap to 1080 for ${deg} deg`);
+      assert.strictEqual(demux.videoTrack.height, 1920, `Display height must swap to 1920 for ${deg} deg`);
+    } else {
+      assert.strictEqual(demux.videoTrack.width, 1920, `Display width must remain 1920 for ${deg} deg`);
+      assert.strictEqual(demux.videoTrack.height, 1080, `Display height must remain 1080 for ${deg} deg`);
+    }
+  }
+
+  const demuxElst = new MP4Demuxer(buildSyntheticMp4({
+    rotation: 0,
+    codedW: 1920,
+    codedH: 1080,
+    cttsOffset: 500,
+    elstEntries: [
+      { segDur: 250, mediaTime: -1 },
+      { segDur: 1000, mediaTime: 1000 }
+    ]
+  }));
+  // Sample 0 has rawCts=500 (< baseCts=1000 -> clamped to 0); Sample 1 has rawCts=1000 -> (1000 - 1000)/1000 + 0.25 = 0.25s
+  assert(Math.abs(demuxElst.videoTrack.samples[1].pts - 0.25) < 1e-6, 'elst mediaTime + empty dwell lead must normalize sample[1].pts to 0.25s');
+  assert(Math.abs(demuxElst.videoTrack.samples[2].pts - 0.75) < 1e-6, 'elst mediaTime + empty dwell lead must normalize sample[2].pts to 0.75s');
+  console.log('  PASS: MP4Demuxer tkhd rotation matrices (0/90/180/270) and elst edit lists verified.');
+
+  // 5c. Canonical RES_MAP parity & even H.264 dimensions check
+  const stateSrc = fs.readFileSync(path.join(__dirname, '../js/editor/editor-state.js'), 'utf8');
+  const exportSrc = fs.readFileSync(path.join(__dirname, '../js/media/fish-export-engine.js'), 'utf8');
+  const extractResBlock = (src, marker) => {
+    const idx = src.indexOf(marker);
+    assert(idx !== -1, `Could not locate ${marker}`);
+    const openBrace = src.indexOf('{', idx);
+    let depth = 0;
+    for (let i = openBrace; i < src.length; i++) {
+      if (src[i] === '{') depth++;
+      else if (src[i] === '}') {
+        depth--;
+        if (depth === 0) return src.slice(openBrace, i + 1);
+      }
+    }
+    throw new Error(`Unclosed brace for ${marker}`);
+  };
+  const stateMap = JSON.parse(extractResBlock(stateSrc, 'let _resMap =').replace(/'/g, '"'));
+  const exportMap = JSON.parse(extractResBlock(exportSrc, 'const FALLBACK_RES_MAP =').replace(/'/g, '"'));
+  assert.deepStrictEqual(stateMap, exportMap, 'editor-state.js RES_MAP and fish-export-engine.js FALLBACK_RES_MAP must match 1:1');
+  assert.deepStrictEqual(stateMap['4K']['1:1'], [2160, 2160], '4K 1:1 must be [2160, 2160]');
+  assert.deepStrictEqual(stateMap['2K']['1:1'], [1440, 1440], '2K 1:1 must be [1440, 1440]');
+  for (const [tier, ratios] of Object.entries(stateMap)) {
+    for (const [ar, dims] of Object.entries(ratios)) {
+      assert.strictEqual(dims[0] % 2, 0, `${tier} ${ar} width ${dims[0]} must be even`);
+      assert.strictEqual(dims[1] % 2, 0, `${tier} ${ar} height ${dims[1]} must be even`);
+    }
+  }
+  console.log('  PASS: Canonical RES_MAP 1:1 parity and even H.264 dimensions verified.');
+
+  // 5d. Server security helpers (XSS escaping & dev-only loopback gate)
+  const serverApp = require('../server.js');
+  assert.strictEqual(
+    serverApp.escapeHtml('<img src=x onerror="alert(1)">'),
+    '&lt;img src=x onerror=&quot;alert(1)&quot;&gt;',
+    'server.escapeHtml must neutralize HTML/XSS payloads'
+  );
+  assert.strictEqual(
+    serverApp.isDirectLocalDevRequest({ headers: {}, socket: { remoteAddress: '127.0.0.1' } }),
+    true,
+    'Loopback request without proxy headers must be allowed in local dev'
+  );
+  assert.strictEqual(
+    serverApp.isDirectLocalDevRequest({ headers: { 'cf-connecting-ip': '203.0.113.5' }, socket: { remoteAddress: '127.0.0.1' } }),
+    false,
+    'Tunneled Cloudflare request must be blocked from dev-only endpoints'
+  );
+  assert.strictEqual(
+    serverApp.isDirectLocalDevRequest({ headers: { 'x-forwarded-for': '198.51.100.9' }, socket: { remoteAddress: '::1' } }),
+    false,
+    'Proxied X-Forwarded-For request must be blocked from dev-only endpoints'
+  );
+  assert.strictEqual(
+    serverApp.isDirectLocalDevRequest({ headers: {}, socket: { remoteAddress: '192.168.1.42' } }),
+    false,
+    'Non-loopback LAN socket must be blocked from dev-only endpoints'
+  );
+  console.log('  PASS: Server XSS escaping and loopback dev-endpoint access controls verified.');
+} catch (unitErr) {
+  console.error('  FAIL: Unit test failure:', unitErr && (unitErr.stack || unitErr.message || unitErr));
   process.exit(1);
 }
 

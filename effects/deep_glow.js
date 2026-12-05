@@ -334,20 +334,33 @@
 
   function ensureGL(ew, eh) {
     if (_glState === false) return null;
-    if (_glState && _glState.gl && _glState.gl.isContextLost()) {
+    const shared = (window && window.FishEffects && typeof window.FishEffects.getSharedGL === 'function')
+      ? window.FishEffects.getSharedGL({ requireWebGL2: true, flipY: true, premultiplyUnpack: false })
+      : null;
+
+    if (shared) {
+      if (_glState && (_glState.gl !== shared.gl || _glState.gen !== shared.gen)) {
+        _glState = null;
+      }
+    } else if (_glState && _glState.gl && _glState.gl.isContextLost()) {
       _glState = null;
     }
+
     if (!_glState) {
       try {
-        const canvas = document.createElement('canvas');
-        const gl = canvas.getContext('webgl2', {
-          alpha: true,
-          antialias: false,
-          depth: false,
-          stencil: false,
-          premultipliedAlpha: true,
-          preserveDrawingBuffer: true
-        });
+        let canvas = shared ? shared.canvas : null;
+        let gl = shared ? shared.gl : null;
+        if (!gl) {
+          canvas = document.createElement('canvas');
+          gl = canvas.getContext('webgl2', {
+            alpha: true,
+            antialias: false,
+            depth: false,
+            stencil: false,
+            premultipliedAlpha: true,
+            preserveDrawingBuffer: false
+          });
+        }
         if (!gl) { _glState = false; return null; }
 
         const vs = compileShader(gl, gl.VERTEX_SHADER, VS_QUAD);
@@ -405,7 +418,7 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 
         _glState = {
-          canvas, gl, vao, srcTex, pyr, upPyr, w: 0, h: 0,
+          canvas, gl, gen: shared ? shared.gen : 0, vao, srcTex, pyr, upPyr, w: 0, h: 0,
           pExtract, pDown, pUp, pComp,
           uExt: {
             src: gl.getUniformLocation(pExtract, 'u_src'),

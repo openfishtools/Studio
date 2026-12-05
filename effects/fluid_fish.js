@@ -25,6 +25,7 @@
 
   let glCanvas = null;
   let gl = null;
+  let glGen = -1;
   let prog = null;
   let uLocs = {};
   let posBuf = null;
@@ -252,32 +253,35 @@
   }
 
   function initWebGL() {
-    if (gl && gl.isContextLost && gl.isContextLost()) {
-      gl = null;
-      prog = null;
-      glFailed = false;
-      texFirst = null;
-      texDest = null;
-      posBuf = null;
-      uvBuf = null;
-      idxBuf = null;
-      lineIdxBuf = null;
+    if (glFailed || typeof document === 'undefined') return false;
+    const shared = (global && global.FishEffects && typeof global.FishEffects.getSharedGL === 'function')
+      ? global.FishEffects.getSharedGL({ flipY: false, premultiplyUnpack: true })
+      : null;
+
+    if (shared) {
+      if (gl === shared.gl && glGen === shared.gen && prog) return true;
+      glCanvas = shared.canvas;
+      gl = shared.gl;
+      glGen = shared.gen;
+      prog = null; texFirst = null; texDest = null; posBuf = null; uvBuf = null; idxBuf = null; lineIdxBuf = null;
+    } else {
+      if (gl && gl.isContextLost && gl.isContextLost()) {
+        gl = null; prog = null; glFailed = false;
+        texFirst = null; texDest = null; posBuf = null; uvBuf = null; idxBuf = null; lineIdxBuf = null;
+      }
+      if (gl && prog) return true;
     }
-    if (glFailed) return false;
-    if (gl && prog) return true;
+
     try {
-      if (typeof document === 'undefined') return false;
-      glCanvas = document.createElement('canvas');
-      gl = glCanvas.getContext('webgl', {
-        alpha: true,
-        premultipliedAlpha: true,
-        antialias: true,
-        preserveDrawingBuffer: false
-      });
-      if (!gl) {
-        glFailed = true;
-        setTimeout(() => { glFailed = false; }, 1000);
-        return false;
+      if (!shared) {
+        glCanvas = document.createElement('canvas');
+        const opts = { alpha: true, premultipliedAlpha: true, antialias: true, preserveDrawingBuffer: false };
+        gl = glCanvas.getContext('webgl2', opts) || glCanvas.getContext('webgl', opts);
+        if (!gl) {
+          glFailed = true;
+          setTimeout(() => { glFailed = false; }, 1000);
+          return false;
+        }
       }
 
       const vs = [
@@ -493,7 +497,7 @@
     id: 'fluid-fish',
     name: 'Fluid Fish',
     category: 'warp',
-    icon: 'assets/effects/thumbs/fluid-fish.png',
+    icon: 'assets/effects/thumbs/fluid-fish.webp',
     description: 'Fluid app open, close & window transitions with Morph (iOS curvature) and Genie (macOS suction) physics',
     isExpanding: true,
     motionParams: ['progress'],

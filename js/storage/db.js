@@ -1452,7 +1452,6 @@ window.FishDatabase = (function () {
           // Attach transaction completion handlers BEFORE issuing store request
           tx.oncomplete = function () {
             _invalidateProjectMediaCache(mediaItem.projectId);
-            saveMetaToLocal(mediaItem);
             finish(mediaItem);
           };
           tx.onerror = function (err) {
@@ -1470,7 +1469,6 @@ window.FishDatabase = (function () {
           if (req) {
             req.onsuccess = function () {
               _invalidateProjectMediaCache(mediaItem.projectId);
-              saveMetaToLocal(mediaItem);
             };
             req.onerror = function (err) {
               console.warn('[FishDatabase] ⚠️ saveMedia req.onerror for:', mediaItem.name, err);
@@ -2615,6 +2613,9 @@ window.FishDatabase = (function () {
    * @returns {Promise<boolean>}
    */
   async function exportProjectToOFTS(projectId, options) {
+    if (!window.JSZip && typeof window.ensureJSZip === 'function') {
+      await window.ensureJSZip();
+    }
     if (!window.JSZip) throw new Error("JSZip not loaded");
 
     var onProgress = typeof options === 'function' ? options : (options && options.onProgress);
@@ -2640,14 +2641,17 @@ window.FishDatabase = (function () {
       reportProgress(12, 'Preparing media archive...');
 
       var zip = new JSZip();
-      zip.file("project.json", pkg.projectJson);
+      zip.file("project.json", pkg.projectJson, {
+        compression: "DEFLATE",
+        compressionOptions: { level: 6 }
+      });
 
-      // Pack HD thumbnail into archive root
+      // Pack HD thumbnail into archive root (already JPEG/WebP compressed -> STORE)
       if (options && options.thumbnailBlob) {
-        zip.file("thumbnail.jpg", options.thumbnailBlob);
+        zip.file("thumbnail.jpg", options.thumbnailBlob, { compression: "STORE" });
       } else if (pkg.project && pkg.project.thumbnail && pkg.project.thumbnail.startsWith('data:image/')) {
         var tBlob = dataUrlToBlob(pkg.project.thumbnail);
-        if (tBlob) zip.file("thumbnail.jpg", tBlob);
+        if (tBlob) zip.file("thumbnail.jpg", tBlob, { compression: "STORE" });
       }
       if (pkg.mediaItems && pkg.mediaItems.length > 0) {
         var mediaFolder = zip.folder("media");
@@ -2748,25 +2752,33 @@ window.FishDatabase = (function () {
 
           if (binaryData) {
             var targetName = item.archiveFilename || ('media_' + item.id + '_' + (item.name || 'asset').replace(/[^a-zA-Z0-9._-]/g, '_'));
-            mediaFolder.file(targetName, binaryData);
+            var lowerTarget = targetName.toLowerCase();
+            var isTextLike = item.type === '3d_model' ||
+              lowerTarget.endsWith('.json') || lowerTarget.endsWith('.svg') ||
+              lowerTarget.endsWith('.xml') || lowerTarget.endsWith('.txt') || lowerTarget.endsWith('.obj') || lowerTarget.endsWith('.mtl');
+            mediaFolder.file(
+              targetName,
+              binaryData,
+              isTextLike
+                ? { compression: "DEFLATE", compressionOptions: { level: 6 } }
+                : { compression: "STORE" }
+            );
           } else {
-            console.warn('[FishDatabase] ⚠️ Could not find binary payload for media item:', item.name, item.id);
+            console.warn('[FishDatabase] Could not find binary payload for media item:', item.name, item.id);
           }
         }
       }
 
-      reportProgress(20, 'Compressing archive (DEFLATE 9)...');
+      reportProgress(25, 'Building .ofts bundle...');
 
-      // Maximum compression level (DEFLATE level 9) with live progress tracking
+      // Use STORE by default so pre-compressed video/audio/image streams pack in milliseconds;
+      // per-entry DEFLATE options on project.json and .fish3d.json still compress text payloads cleanly.
       var zipBlob = await zip.generateAsync({
         type: "blob",
-        compression: "DEFLATE",
-        compressionOptions: {
-          level: 9
-        }
+        compression: "STORE"
       }, function (metadata) {
-        var pct = Math.min(96, 20 + Math.round((metadata.percent || 0) * 0.76));
-        reportProgress(pct, 'Compressing (' + Math.round(metadata.percent || 0) + '%)...');
+        var pct = Math.min(96, 25 + Math.round((metadata.percent || 0) * 0.71));
+        reportProgress(pct, 'Packing (' + Math.round(metadata.percent || 0) + '%)...');
       });
 
       if (!isShareMode) {
@@ -2802,6 +2814,9 @@ window.FishDatabase = (function () {
    * @returns {Promise<Object>} The imported project record
    */
   async function importOFTSPackage(file, onProgress) {
+    if (!window.JSZip && typeof window.ensureJSZip === 'function') {
+      await window.ensureJSZip();
+    }
     if (!window.JSZip) throw new Error("JSZip not loaded");
     if (!file || !file.name.endsWith('.ofts')) return null;
 
@@ -3004,18 +3019,22 @@ window.FishDatabase = (function () {
           continue;
         }
 
-        // Extract raw binary ArrayBuffer directly from archive
-        var buffer = null;
+        // Extract directly as Blob to avoid holding duplicate ArrayBuffer + Blob copies in memory
+        var blob = null;
         try {
-          buffer = await zipEntry.async("arraybuffer");
+          var rawBlob = await zipEntry.async("blob");
+          if (rawBlob) {
+            blob = (mime && rawBlob.type !== mime) ? new Blob([rawBlob], { type: mime }) : rawBlob;
+          }
         } catch (_) {}
-
-        var blob = buffer ? new Blob([buffer], { type: mime || 'application/octet-stream' }) : null;
 
         var blobUrl = '';
         if (blob) {
           try {
-            blobUrl = URL.createObjectURL(blob);
+            var rawUrl = URL.createObjectURL(blob);
+            blobUrl = (typeof window !== 'undefined' && typeof window.trackStudioObjectUrl === 'function')
+              ? window.trackStudioObjectUrl(rawUrl)
+              : rawUrl;
           } catch (_) {}
         }
 
@@ -3025,13 +3044,13 @@ window.FishDatabase = (function () {
           name: displayName,
           type: type,
           mimeType: mime || (blob && blob.type) || '',
-          size: (buffer && buffer.byteLength) || (blob && blob.size) || matchDesc.size || 0,
+          size: (blob && blob.size) || matchDesc.size || 0,
           width: matchDesc.width || null,
           height: matchDesc.height || null,
           duration: matchDesc.duration || null,
           dataUrl: blobUrl,
           blob: blob,
-          buffer: buffer,
+          buffer: null,
           thumbUrl: (type === 'image' ? blobUrl : ''),
           createdAt: new Date().toISOString()
         };
@@ -3039,11 +3058,26 @@ window.FishDatabase = (function () {
         if (typeof window !== 'undefined') {
           window._activeMediaMap = window._activeMediaMap || new Map();
           window._activeMediaMap.set(mediaId, mediaItem);
+          if (type === 'video' && blob && typeof window.inspectVideoMetadata === 'function') {
+            (function (targetItem, targetBlob, targetUrl) {
+              setTimeout(function () {
+                window.inspectVideoMetadata(targetBlob, targetUrl).then(function (meta) {
+                  if (meta && meta.thumbUrl && !targetItem.thumbUrl) {
+                    targetItem.thumbUrl = meta.thumbUrl;
+                    if (!targetItem.width && meta.width > 0) targetItem.width = meta.width;
+                    if (!targetItem.height && meta.height > 0) targetItem.height = meta.height;
+                    if (!targetItem.duration && meta.duration > 0) targetItem.duration = meta.duration;
+                    saveMedia(targetItem).catch(function () {});
+                    if (typeof window.renderMediaGrid === 'function') window.renderMediaGrid(true);
+                  }
+                }).catch(function () {});
+              }, 120);
+            })(mediaItem, blob, blobUrl);
+          }
         }
 
         await saveMedia(mediaItem);
         blob = null;
-        buffer = null;
         mediaItem = null;
       }
     }

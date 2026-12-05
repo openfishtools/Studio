@@ -226,7 +226,7 @@ export async function onRequestPost(context) {
       specs: sanitizedSpecs,
       size: sanitizedSize,
       aspectRatio: sanitizedAspect,
-      thumbnail: thumbUrl,
+      thumbnail: thumbUrl || sanitizedThumbnail,
       fileUrl: catboxUrl,
       createdAt: Date.now()
     };

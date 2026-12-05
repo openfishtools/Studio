@@ -189,10 +189,13 @@
           : (layer.mediaId || layer.dataUrl || layer.id);
         const mediaSrc = (media && media.blob) || layer.dataUrl || (media && media.src) || null;
         const lowerName = (layer.name || '').toLowerCase();
+        const lowerMime = (layer.mimeType || '').toLowerCase();
         const lowerUrl = (typeof layer.dataUrl === 'string') ? layer.dataUrl.slice(0, 64).toLowerCase() : '';
-        const isWebM = lowerName.endsWith('.webm') || lowerUrl.startsWith('data:video/webm');
+        const isNonMp4 = (typeof window !== 'undefined' && typeof window.isNonMp4FallbackContainer === 'function')
+          ? window.isNonMp4FallbackContainer(layer)
+          : (lowerName.endsWith('.webm') || lowerName.endsWith('.mkv') || lowerName.endsWith('.ogv') || lowerMime.includes('webm') || lowerMime.includes('matroska') || lowerUrl.startsWith('data:video/webm'));
 
-        if (!isWebM && sourceKey && !vsm.isFailed(sourceKey)) {
+        if (!isNonMp4 && sourceKey && !vsm.isFailed(sourceKey)) {
           usingWebCodecsStream = true;
           if (!vsm.hasStream(sourceKey) && mediaSrc) {
             vsm.ensureLoaded(sourceKey, mediaSrc);
@@ -259,10 +262,17 @@
         return { el: null, timeInClip, hasUnreadyMedia: true };
       }
 
-      // Priority 2: Native <video> fallback (for .webm, Safari < 17, unsupported containers, or unit tests)
-      if (!el && !usingWebCodecsStream && media) {
+      // Priority 2: Native <video> fallback (for .webm, .mkv, fMP4, Safari < 17, unsupported codecs, or unit tests)
+      if (!el && !usingWebCodecsStream && (media || layer.dataUrl)) {
         const isHtmlEl = (typeof HTMLElement !== 'undefined' && media instanceof HTMLElement) || !!(media && media.tagName);
-        const vidEl = (media && media.el) ? media.el : (isHtmlEl ? media : null);
+        let vidEl = (media && media.videoEl)
+          ? media.videoEl
+          : ((media && media.el && (!media.el.tagName || media.el.tagName === 'VIDEO'))
+            ? media.el
+            : (isHtmlEl ? media : null));
+        if (!vidEl && typeof window !== 'undefined' && typeof window.ensureFallbackVideoElement === 'function' && layer.dataUrl) {
+          vidEl = window.ensureFallbackVideoElement(layer, media && !isHtmlEl ? media : null);
+        }
         if (vidEl && vidEl.videoWidth > 0 && vidEl.readyState >= 2) {
           if (!isExporting && !isIdleCache && vidEl.tagName === 'VIDEO') {
             const isPlaying = (typeof window !== 'undefined' && !!window.isTimelinePlaying);

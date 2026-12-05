@@ -6,6 +6,7 @@
   // --- WebGL GPU Engine for Optical Camera Lens Bokeh Blur ---
   let _glCanvas = null;
   let _gl = null;
+  let _glGen = -1;
   let _progs = {};
   let _posBuf = null;
   let _uvBuf = null;
@@ -15,39 +16,39 @@
   let _scratchCtx = null;
 
   function initGLContext() {
-    if (_gl && _gl.isContextLost && _gl.isContextLost()) {
-      _gl = null; _progs = {}; _posBuf = null; _uvBuf = null; _tex = null;
-    }
-    if (_gl && _posBuf && _uvBuf && _tex) return true;
     if (_glFailed || typeof document === 'undefined') return false;
+    const shared = (window && window.FishEffects && typeof window.FishEffects.getSharedGL === 'function')
+      ? window.FishEffects.getSharedGL({ flipY: false, premultiplyUnpack: true })
+      : null;
+
+    if (shared) {
+      if (_gl === shared.gl && _glGen === shared.gen && _posBuf && _uvBuf && _tex) return true;
+      _glCanvas = shared.canvas;
+      _gl = shared.gl;
+      _glGen = shared.gen;
+      _progs = {}; _posBuf = null; _uvBuf = null; _tex = null;
+    } else {
+      if (_gl && _gl.isContextLost && _gl.isContextLost()) {
+        _gl = null; _progs = {}; _posBuf = null; _uvBuf = null; _tex = null;
+      }
+      if (_gl && _posBuf && _uvBuf && _tex) return true;
+    }
 
     try {
-      if (!_glCanvas) {
-        _glCanvas = document.createElement('canvas');
-        _glCanvas.addEventListener('webglcontextlost', function(e) {
-          if (e && e.preventDefault) e.preventDefault();
-          _gl = null; _progs = {}; _posBuf = null; _uvBuf = null; _tex = null;
-        }, false);
+      let gl = _gl;
+      if (!shared) {
+        if (!_glCanvas) {
+          _glCanvas = document.createElement('canvas');
+          _glCanvas.addEventListener('webglcontextlost', function(e) {
+            if (e && e.preventDefault) e.preventDefault();
+            _gl = null; _progs = {}; _posBuf = null; _uvBuf = null; _tex = null;
+          }, false);
+        }
+        const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
+        gl = _glCanvas.getContext('webgl2', opts) || _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
+        if (!gl) { _glFailed = true; return false; }
+        _gl = gl;
       }
-
-      const opts = {
-        alpha: true,
-        depth: false,
-        stencil: false,
-        antialias: false,
-        premultipliedAlpha: true,
-        preserveDrawingBuffer: false
-      };
-
-      const gl = _glCanvas.getContext('webgl2', opts) ||
-                 _glCanvas.getContext('webgl', opts) ||
-                 _glCanvas.getContext('experimental-webgl', opts);
-
-      if (!gl) {
-        _glFailed = true;
-        return false;
-      }
-      _gl = gl;
 
       const positions = new Float32Array([
         -1.0,  1.0,

@@ -729,9 +729,31 @@
           localFrame = Math.round(clipSec * fps);
           h = this._hashStrFnv1a(h, `|VID:${l.mediaId || l.dataUrl || ''}:${localFrame}`);
         } else if (l.shapeType === '3d_model') {
-          h = this._hashStrFnv1a(h, `|3DM:${l.modelMediaId || ''}:${l.materialSlots ? this._fastObjectSig(l.materialSlots) : ''}`);
+          const mdlBundle = (typeof window !== 'undefined' && window.Fish3DLoader && typeof window.Fish3DLoader.getModel === 'function')
+            ? window.Fish3DLoader.getModel(l.modelMediaId)
+            : null;
+          const mdlAnimTag = (mdlBundle && Array.isArray(mdlBundle.animations) && mdlBundle.animations.length > 0)
+            ? (`:f${Math.round(Math.max(0, sec - startSec) * fps)}:${l.modelAnimIndex || 0}`)
+            : '';
+          h = this._hashStrFnv1a(h, `|3DM:${l.modelMediaId || ''}:${l.materialSlots ? this._fastObjectSig(l.materialSlots) : ''}${mdlAnimTag}`);
         } else if (l.type === 'text') {
-          h = this._hashStrFnv1a(h, `|TXT:${l.textProps ? this._fastObjectSig(l.textProps) : (l.name || '')}`);
+          const tp = l.textProps || {};
+          const rawIn = tp.animIn || tp.animation || 'none';
+          const rawMid = tp.animMid || 'none';
+          const rawOut = tp.animOut || 'none';
+          const hasTextAnim = (rawIn !== 'none') || (rawMid !== 'none') || (rawOut !== 'none');
+          let txtTimeTag = '';
+          if (hasTextAnim) {
+            const localSec = Math.max(0, sec - startSec);
+            const inDur = Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8);
+            const outDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
+            const outStart = Math.max(inDur, durSec - outDur);
+            const isCont = (rawIn === 'glitch' || rawOut === 'glitch' || rawMid !== 'none');
+            const inActive = (rawIn !== 'none') && localSec <= inDur + 0.05;
+            const outActive = (rawOut !== 'none') && localSec >= outStart - 0.05;
+            txtTimeTag = (isCont || inActive || outActive) ? (`:f${Math.round(localSec * fps)}`) : ':steady';
+          }
+          h = this._hashStrFnv1a(h, `|TXT:${tp ? this._fastObjectSig(tp) : (l.name || '')}:${l.materialSlots ? this._fastObjectSig(l.materialSlots) : ''}${txtTimeTag}`);
         } else {
           h = this._hashStrFnv1a(h, `|${l.type}:${l.shapeType || ''}:${l.mediaId || l.fillMediaId || l.fillColor || ''}:${l.lightType || ''}:${eff.intensity !== undefined ? Math.round(eff.intensity) : (l.intensity || 0)}:${eff.cameraLens || l.cameraLens || 0}:${eff.cameraZoom || l.cameraZoom || 0}`);
         }
@@ -742,11 +764,12 @@
         const pz = Math.round((eff.posZ !== undefined ? eff.posZ : (l.posZ || 0)) * 10);
         const sw = Math.round((eff.scaleW !== undefined ? eff.scaleW : (l.scaleW || 0)) * 10);
         const sh = Math.round((eff.scaleH !== undefined ? eff.scaleH : (l.scaleH || 0)) * 10);
+        const sz = Math.round((eff.scaleZ !== undefined ? eff.scaleZ : (l.scaleZ || 0)) * 10);
         const rx = Math.round((eff.rotX !== undefined ? eff.rotX : (l.rotX || 0)) * 10);
         const ry = Math.round((eff.rotY !== undefined ? eff.rotY : (l.rotY || 0)) * 10);
         const rz = Math.round((eff.rotZ !== undefined ? eff.rotZ : (eff.rotation !== undefined ? eff.rotation : (l.rotation || 0))) * 10);
         const op = Math.round((eff.opacity !== undefined ? eff.opacity : (l.opacity !== undefined ? l.opacity : 1)) * 1000);
-        h = this._hashStrFnv1a(h, `:${px},${py},${pz},${sw},${sh},${rx},${ry},${rz},${op}:${l.blendMode || ''}:${l.is3D ? 1 : 0}:${l.roundness || 0}`);
+        h = this._hashStrFnv1a(h, `:${px},${py},${pz},${sw},${sh},${sz},${rx},${ry},${rz},${op}:${l.blendMode || ''}:${l.is3D ? 1 : 0}:${l.roundness || 0}`);
         const effFx = Array.isArray(eff.effects) ? eff.effects : l.effects;
         if (Array.isArray(effFx) && effFx.length > 0) {
           h = this._hashStrFnv1a(h, this._fastObjectSig(effFx));
@@ -1010,9 +1033,12 @@
       const activeCanvas = document.getElementById('editor-active-canvas');
       const w = Math.max(16, Number(width) || (activeCanvas && activeCanvas.width) || 640);
       const h = Math.max(16, Number(height) || (activeCanvas && activeCanvas.height) || 360);
+      const activePrecomp = (typeof window !== 'undefined' && window.currentActivePrecomp) ? window.currentActivePrecomp : null;
       const ps = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
-      const bg = bgColor || (ps && ps.bgColor) || '#0a0d07';
-      const effectiveBg = (bg && bg !== 'transparent') ? bg : '#0a0d07';
+      const resolvedBg = bgColor !== null && bgColor !== undefined
+        ? bgColor
+        : ((activePrecomp && activePrecomp.bgColor !== undefined) ? activePrecomp.bgColor : ((ps && ps.bgColor) || 'transparent'));
+      const effectiveBg = (resolvedBg && resolvedBg !== 'transparent') ? resolvedBg : 'transparent';
 
       if (!this._audioOnlyCanvas) {
         this._audioOnlyCanvas = document.createElement('canvas');
@@ -1024,8 +1050,10 @@
         const ctx = this._audioOnlyCanvas.getContext('2d');
         if (ctx) {
           ctx.clearRect(0, 0, w, h);
-          ctx.fillStyle = effectiveBg;
-          ctx.fillRect(0, 0, w, h);
+          if (effectiveBg !== 'transparent') {
+            ctx.fillStyle = effectiveBg;
+            ctx.fillRect(0, 0, w, h);
+          }
         }
       }
       return this._audioOnlyCanvas;
@@ -1054,8 +1082,9 @@
       const currentFps = this.fps || 60;
       const totalFrames = Math.ceil(totalDur * currentFps);
       const pool = this.getPool(targetComp);
+      const activePrecomp = (typeof window !== 'undefined' && window.currentActivePrecomp) ? window.currentActivePrecomp : null;
       const ps = this._resolveProjectState(projectState);
-      const bg = (ps && ps.bgColor) || '#0a0d07';
+      const bg = (activePrecomp && activePrecomp.bgColor !== undefined) ? activePrecomp.bgColor : ((ps && ps.bgColor) || 'transparent');
 
       // Fast check if already fully populated for this exact audio-only duration and background
       if (
@@ -1558,7 +1587,9 @@
         layer.isFrozen ? 1 : 0,
         Number(layer.freezeTime || 0).toFixed(3),
         (layer.motionBlur || layer.mblur) ? 1 : 0,
-        layer.trackMatte || ''
+        layer.trackMatte || '',
+        Number(layer.transformScaleZ ?? 1).toFixed(3),
+        (Array.isArray(layer.materialSlots) && layer.materialSlots.length > 0) ? this._fastObjectSig(layer.materialSlots) : ''
       ].join('|');
     }
 
@@ -2551,9 +2582,12 @@
 
         let isFrameReady = true;
         if (typeof window.renderCanvasFrame === 'function') {
+          const activeCompBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
+            ? window.currentActivePrecomp.bgColor
+            : (window.currentProjectState ? window.currentProjectState.bgColor : 'transparent');
           const res = window.renderCanvasFrame(
             offscreen,
-            window.currentProjectState ? window.currentProjectState.bgColor : 'transparent',
+            activeCompBg,
             targetW,
             targetH,
             'idle-cache',
@@ -2621,9 +2655,12 @@
       }
 
       if (typeof window.renderCanvasFrame === 'function') {
+        const activeCompBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
+          ? window.currentActivePrecomp.bgColor
+          : (window.currentProjectState ? window.currentProjectState.bgColor : 'transparent');
         const res = window.renderCanvasFrame(
           offscreen,
-          window.currentProjectState ? window.currentProjectState.bgColor : 'transparent',
+          activeCompBg,
           targetW,
           targetH,
           'lookahead-cache',
@@ -2765,9 +2802,12 @@
         let isFrameReady = true;
         const tFrame0 = (typeof performance !== 'undefined') ? performance.now() : Date.now();
         if (typeof window.renderCanvasFrame === 'function') {
+          const activeCompBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
+            ? window.currentActivePrecomp.bgColor
+            : (window.currentProjectState ? window.currentProjectState.bgColor : 'transparent');
           const res = window.renderCanvasFrame(
             offscreen,
-            window.currentProjectState ? window.currentProjectState.bgColor : 'transparent',
+            activeCompBg,
             targetW,
             targetH,
             'lookahead-cache',

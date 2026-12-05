@@ -254,7 +254,7 @@
       }
 
       vec3 specTint = mix(vec3(1.0), baseColor.rgb, metallic);
-      float specBoost = specCoeff + glossy * 0.85;
+      float specBoost = (specCoeff + glossy * 0.85) * baseColor.a;
       vec3 litRgb;
       if (u_numLights > 0) {
         litRgb = baseColor.rgb * totalDiffuseLight * diffCoeff * (1.0 - metallic * 0.85) + totalSpecularLight * specTint * specBoost;
@@ -284,9 +284,9 @@
         }
         if (envWeight > 0.001) {
           float fresnel = mix(0.04, 1.0, pow(max(1.0 - nDotV, 0.00001), 5.0));
-          float coatAmt = mix(fresnel, 1.0, glossy * 0.55) * glossy * envStrength * envWeight;
-          vec3 metalEnv = envCol * mix(baseColor.rgb, vec3(1.0), fresnel * 0.35) * (metallic * envStrength * envWeight);
-          litRgb = mix(litRgb, envCol, clamp(coatAmt * 0.85, 0.0, 0.92)) + metalEnv;
+          float coatAmt = mix(fresnel, 1.0, glossy * 0.55) * glossy * envStrength * envWeight * baseColor.a;
+          vec3 metalEnv = envCol * mix(baseColor.rgb, vec3(1.0) * baseColor.a, fresnel * 0.35) * (metallic * envStrength * envWeight);
+          litRgb = mix(litRgb, envCol * baseColor.a, clamp(coatAmt * 0.85, 0.0, 0.92)) + metalEnv;
         }
       }
 
@@ -1359,7 +1359,11 @@
         }
       }
       if (mode === 'solid' && slot && slot.color) {
-        const sc = hexToRgb(slot.color);
+        if (slot._cachedHex !== slot.color || !slot._cachedRgb) {
+          slot._cachedHex = slot.color;
+          slot._cachedRgb = hexToRgb(slot.color);
+        }
+        const sc = slot._cachedRgb;
         gl.uniform1i(loc.mode, 1);
         gl.vertexAttrib4f(loc.color, sc.r / 255, sc.g / 255, sc.b / 255, finalOpacity);
         return false;
@@ -1378,6 +1382,18 @@
       gl.uniform1i(loc.mode, 1);
       gl.vertexAttrib4f(loc.color, baseColorRgb.r / 255, baseColorRgb.g / 255, baseColorRgb.b / 255, finalOpacity);
       return false;
+    }
+
+    _isAdvance3DText(layer) {
+      return Boolean(
+        layer &&
+        layer.type === 'text' &&
+        layer.is3D &&
+        typeof window !== 'undefined' &&
+        window.Fish3DText &&
+        typeof window.Fish3DText.isAdvance3DActive === 'function' &&
+        window.Fish3DText.isAdvance3DActive(layer)
+      );
     }
 
     _applyLightingUniforms(gl, layer, camera, bounds, vw, vh, slotOverride = null) {
@@ -1403,7 +1419,8 @@
         layer && (
           layer.shapeType === '3d_model' ||
           (typeof layer.shapeType === 'string' && layer.shapeType.startsWith('3d_')) ||
-          (Number(layer.extrudeDepth) || 0) > 0
+          (Number(layer.extrudeDepth) || 0) > 0 ||
+          this._isAdvance3DText(layer)
         )
       );
       const useDefaultAdvanceRig = Boolean(isAdvance && acceptsLights && customNumLights === 0 && is3DMeshLayer);
@@ -2160,7 +2177,7 @@
       const nh = (el.naturalHeight || el.videoHeight || el.height || Math.abs(bounds.h) || 500);
       let w = Math.max(1, Math.round(nw));
       let h = Math.max(1, Math.round(nh));
-      if (activeFx.some(f => f.type === 'particle-engine')) {
+      if (activeFx.some(f => f.type === 'particle-engine' || f.type === 'grid-action')) {
         const bw = Math.abs(bounds.absW || bounds.w || 0);
         const bh = Math.abs(bounds.absH || bounds.h || 0);
         if (bw >= 1 && bh >= 1) {
@@ -2182,9 +2199,21 @@
         let maxRad = 80;
         const dg = activeFx.find(f => f.type === 'deep-glow' && (f.outLayer === 1 || f.outLayer === true || f.outLayer === '1' || f.outLayer === 'true' || f.outLayer === 'on'));
         if (dg && dg.radius !== undefined) maxRad = Math.max(maxRad, Number(dg.radius) || 80);
-        const pad = Math.min(600, Math.ceil(maxRad * 1.1 + 24));
-        padX = pad;
-        padY = pad;
+        for (let fi = 0; fi < activeFx.length; fi++) {
+          const af = activeFx[fi];
+          const ad = (window.FishEffectsRegistry && window.FishEffectsRegistry.get) ? window.FishEffectsRegistry.get(af.type) : null;
+          if (ad && typeof ad.getExpandPadding === 'function') {
+            try {
+              const reqPad = Number(ad.getExpandPadding(af, 1)) || 0;
+              if (reqPad > maxRad) maxRad = reqPad;
+            } catch (_) {}
+          }
+        }
+        const maxSidePadX = Math.max(0, Math.floor((4096 - w) / 2));
+        const maxSidePadY = Math.max(0, Math.floor((4096 - h) / 2));
+        const rawPad = Math.min(2048, Math.ceil(maxRad * 1.1 + 24));
+        padX = Math.min(rawPad, maxSidePadX);
+        padY = Math.min(rawPad, maxSidePadY);
       }
 
       const fullW = w + padX * 2;
@@ -2275,9 +2304,10 @@
       if (!(vw > 0 && vh > 0)) return;
       const src = this.glCanvas;
       if (!src || !src.width || !src.height) return;
+      const bScale = (bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : 1;
       let maxPad = 0;
       for (let i = 0; i < dgList.length; i++) {
-        const r = Math.max(2, Number(dgList[i].radius) || 80);
+        const r = Math.max(2, (Number(dgList[i].radius) || 80) * bScale);
         if (!isNaN(r)) maxPad = Math.max(maxPad, Math.min(600, Math.ceil(r * 1.1 + 24)));
       }
       const ax = Math.round(bounds.x);
@@ -2322,7 +2352,7 @@
         const expNum = Number(dg.exposure);
         const baseExp = (dg.exposure === undefined || dg.exposure === null || isNaN(expNum)) ? 150 : Math.max(10, Math.min(500, expNum));
         const glowFx = Object.assign({}, dg, { glowOnly: true, outLayer: true, opacity: baseOp * normOp, exposure: Math.min(500, baseExp * boost) });
-        try { def.render(ctx, this._dgSnapCanvas, layer, { x: cx0, y: cy0, w: cw, h: ch }, glowFx, sec); } catch (_) {}
+        try { def.render(ctx, this._dgSnapCanvas, layer, { x: cx0, y: cy0, w: cw, h: ch, bufferScale: bScale, unitScale: bScale }, glowFx, sec); } catch (_) {}
       }
     }
 
@@ -2883,11 +2913,15 @@
 
       if (mvp) {
         const isNative3DShape = (typeof layer.shapeType === 'string' && (layer.shapeType === '3d_box' || layer.shapeType.startsWith('3d_')));
+        const isAdvText3D = this._isAdvance3DText(layer);
         const active3DFx = Array.isArray(layer.effects)
           ? layer.effects.find(f => f && !f.disabled && (f.type === 'box_3d' || f.type === '3d_box' || f.type === 'extrude_3d' || f.type === 'pyramid_3d' || f.type === 'sphere_3d' || f.type === 'cone_3d' || f.type === 'cylinder_3d' || f.type === 'torus_3d'))
           : (isNative3DShape ? { type: layer.shapeType } : null);
         let meshD = 0;
-        if (active3DFx || isNative3DShape) {
+        if (isAdvText3D) {
+          const t3d = window.Fish3DText.getText3DParams(layer);
+          meshD = Math.max(1, t3d.totalDepth * bufferScale);
+        } else if (active3DFx || isNative3DShape) {
           const lDepth = (layer && layer.scaleZ !== undefined) ? layer.scaleZ : (layer && layer.depth !== undefined ? layer.depth : undefined);
           if (isNative3DShape || (active3DFx && (active3DFx.type === 'box_3d' || active3DFx.type === '3d_box' || active3DFx.type === 'sphere_3d' || active3DFx.type === 'cone_3d' || active3DFx.type === 'cylinder_3d' || active3DFx.type === 'torus_3d'))) {
             const defaultD = Math.round(Math.min(absW || (300 * bufferScale), absH || (300 * bufferScale)));
@@ -2926,7 +2960,7 @@
             all3DCorners.length = 0;
             corners.forEach(p => { if (p && !p.isBehind) all3DCorners.push(p); });
             backCorners.forEach(p => { if (p && !p.isBehind) all3DCorners.push(p); });
-          } else if (isNative3DShape || (active3DFx && (active3DFx.type === '3d_box' || active3DFx.type === 'box_3d' || active3DFx.type === 'sphere_3d' || active3DFx.type === 'cone_3d' || active3DFx.type === 'cylinder_3d' || active3DFx.type === 'torus_3d'))) {
+          } else if (isAdvText3D || isNative3DShape || (active3DFx && (active3DFx.type === '3d_box' || active3DFx.type === 'box_3d' || active3DFx.type === 'sphere_3d' || active3DFx.type === 'cone_3d' || active3DFx.type === 'cylinder_3d' || active3DFx.type === 'torus_3d'))) {
             const f3d = typeof window !== 'undefined' ? window.Fish3DEngine : null;
             const res3d = (f3d && typeof f3d.compute3DBoxCorners === 'function')
               ? f3d.compute3DBoxCorners(projectQuad, meshD)
@@ -3195,6 +3229,7 @@
 
       // Pre-process 2D effects onto local offscreen canvas before 3D perspective projection
       const layerSec = (typeof currentSec === 'number' && !isNaN(currentSec)) ? currentSec : ((layer && typeof layer._currentSec === 'number') ? layer._currentSec : null);
+      if (typeof layerSec === 'number') this._currentRenderSec = layerSec;
       const processed = this._getEffectProcessedElement(el, layer, bounds, layerSec);
       const sourceEl = processed.el;
 
@@ -3222,12 +3257,46 @@
       if (this.glCanvas.width !== vw || this.glCanvas.height !== vh) {
         this.glCanvas.width = vw;
         this.glCanvas.height = vh;
-        gl.viewport(0, 0, vw, vh);
       }
 
+      const tileFx = Array.isArray(layer.effects)
+        ? layer.effects.find(f => f.type === 'tile' && !f.disabled)
+        : null;
+
+      const mfxMb = this._resolveMeshFx(layer, this._meshFxScratch || (this._meshFxScratch = {}));
+      const boxFx = mfxMb.b, extrudeFx = mfxMb.e, pyramidFx = mfxMb.p, sphereFx = mfxMb.s;
+      const coneFx = mfxMb.c, cylinderFx = mfxMb.cyl, torusFx = mfxMb.t, modelFx = mfxMb.m, text3dFx = mfxMb.txt;
+      const is3DMesh = !!(boxFx || extrudeFx || pyramidFx || sphereFx || coneFx || cylinderFx || torusFx || modelFx || text3dFx);
+
+      if (!tileFx && !layer._dofBlur) {
+        const hasSpillFx = Array.isArray(layer.effects) && layer.effects.some(f => f && !f.disabled && (f.type === 'drop-shadow' || f.type === 'deep-glow' || f.type === 'rgb-split' || f.type === 'blur'));
+        if (!hasSpillFx) {
+          const zRange = this._getLayerMeshZRange(layer, bounds, boxFx, extrudeFx, pyramidFx, sphereFx, coneFx, cylinderFx, torusFx, modelFx, text3dFx);
+          if (this._isOutsideFrustum(mvp, zRange[0], zRange[1], this._getLensDistort(camera))) {
+            return;
+          }
+        }
+      }
+
+      // Upload/resolve texture before FBO setup
+      const tex = this._getOrCreateTexture(sourceEl);
+      if (!tex) return;
+
+      const isThumbRender = !!(layer && typeof layer.id === 'string' && layer.id.startsWith('_thumb_'));
+      const psLayer = (!isThumbRender && typeof window !== 'undefined')
+        ? (window.currentActivePrecomp || window.currentProjectState || null)
+        : null;
+      const aoModeLayer = (psLayer && psLayer.threeDEngine === 'advance' && (psLayer.ambientOcclusion === 'low' || psLayer.ambientOcclusion === 'medium' || psLayer.ambientOcclusion === 'high'))
+        ? psLayer.ambientOcclusion
+        : 'disabled';
+      const useAOLayer = Boolean(is3DMesh && aoModeLayer !== 'disabled' && this.isWebGL2 && this._ensureAOGl(vw, vh));
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, useAOLayer ? this._aoSceneFbo : null);
       gl.viewport(0, 0, vw, vh);
       gl.clearColor(0, 0, 0, 0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
 
       const prevLayerCam = this._activeCamera;
       const prevLayerVw = this._activeVw;
@@ -3252,9 +3321,6 @@
 
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.buffers.index);
 
-      // Upload/Bind texture
-      const tex = this._getOrCreateTexture(sourceEl);
-      if (!tex) return;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, tex);
       gl.uniform1i(this.locations.texture, 0);
@@ -3263,51 +3329,12 @@
       gl.uniform1f(this.locations.opacity, normLayerOp);
       if (this.locations.lensDistort) gl.uniform1f(this.locations.lensDistort, this._getLensDistort(camera));
 
-      const tileFx = Array.isArray(layer.effects)
-        ? layer.effects.find(f => f.type === 'tile' && !f.disabled)
-        : null;
-
-      const boxFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'box_3d' || f.type === '3d_box'))
-        : null) || (layer.shapeType === '3d_box' ? { type: '3d_box' } : null);
-      const extrudeFx = Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && f.type === 'extrude_3d')
-        : null;
-      const pyramidFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'pyramid_3d' || f.type === '3d_pyramid'))
-        : null) || (layer.shapeType === '3d_pyramid' || layer.shapeType === '3d_triangle' ? { type: '3d_pyramid', sideMode: 'solid color' } : null);
-      const sphereFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'sphere_3d' || f.type === '3d_sphere'))
-        : null) || (layer.shapeType === '3d_sphere' ? { type: '3d_sphere', sideMode: 'solid color' } : null);
-      const coneFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'cone_3d' || f.type === '3d_cone'))
-        : null) || (layer.shapeType === '3d_cone' ? { type: '3d_cone', sideMode: 'solid color' } : null);
-      const cylinderFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'cylinder_3d' || f.type === '3d_cylinder'))
-        : null) || (layer.shapeType === '3d_cylinder' ? { type: '3d_cylinder', sideMode: 'solid color' } : null);
-      const torusFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'torus_3d' || f.type === '3d_torus'))
-        : null) || (layer.shapeType === '3d_torus' ? { type: '3d_torus', sideMode: 'solid color' } : null);
-      const modelFx = (layer.shapeType === '3d_model' && layer.modelMediaId) ? { type: '3d_model' } : null;
-
-      if (!tileFx && !layer._dofBlur) {
-        const hasSpillFx = Array.isArray(layer.effects) && layer.effects.some(f => f && !f.disabled && (f.type === 'drop-shadow' || f.type === 'deep-glow' || f.type === 'rgb-split' || f.type === 'blur'));
-        if (!hasSpillFx) {
-          const zRange = this._getLayerMeshZRange(layer, bounds, boxFx, extrudeFx, pyramidFx, sphereFx, coneFx, cylinderFx, torusFx, modelFx);
-          if (this._isOutsideFrustum(mvp, zRange[0], zRange[1], this._getLensDistort(camera))) {
-            this._activeCamera = prevLayerCam;
-            this._activeVw = prevLayerVw;
-            this._activeVh = prevLayerVh;
-            return;
-          }
-        }
-      }
-
-      if (boxFx || extrudeFx || pyramidFx || sphereFx || coneFx || cylinderFx || torusFx || modelFx) {
+      if (is3DMesh) {
         gl.enable(gl.DEPTH_TEST);
         gl.depthFunc(gl.LEQUAL);
-        gl.depthMask(true);
-        if (modelFx) this._draw3DModelMesh(gl, mvp, bounds, normLayerOp, layer, sourceEl);
+        gl.depthMask(normLayerOp >= 0.999);
+        if (text3dFx) this._draw3DTextMesh(gl, mvp, bounds, normLayerOp, layer, sourceEl);
+        else if (modelFx) this._draw3DModelMesh(gl, mvp, bounds, normLayerOp, layer, sourceEl);
         else if (boxFx) this._draw3DBoxMesh(gl, mvp, boxFx, bounds, normLayerOp, layer, sourceEl);
         else if (extrudeFx) this._draw3DExtrudeMesh(gl, mvp, extrudeFx, bounds, normLayerOp, layer, sourceEl);
         else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, bounds, normLayerOp, layer);
@@ -3315,7 +3342,12 @@
         else if (coneFx) this._draw3DConeMesh(gl, mvp, coneFx, bounds, normLayerOp, layer, sourceEl);
         else if (cylinderFx) this._draw3DCylinderMesh(gl, mvp, cylinderFx, bounds, normLayerOp, layer, sourceEl);
         else if (torusFx) this._draw3DTorusMesh(gl, mvp, torusFx, bounds, normLayerOp, layer, sourceEl);
-        gl.disable(gl.DEPTH_TEST);
+        gl.depthMask(true);
+        if (useAOLayer) {
+          this._runAOPostPass(gl, vw, vh, bufferScale, camera, aoModeLayer);
+        } else {
+          gl.disable(gl.DEPTH_TEST);
+        }
       } else {
         gl.disable(gl.DEPTH_TEST);
         gl.disable(gl.CULL_FACE);
@@ -3453,7 +3485,7 @@
       return allOut !== 0;
     }
 
-    _getLayerMeshZRange(layer, bounds, bFx, eFx, pFx, sFx, cFx, cylFx, tFx, mFx) {
+    _getLayerMeshZRange(layer, bounds, bFx, eFx, pFx, sFx, cFx, cylFx, tFx, mFx, txtFx = null) {
       const out = this._zRangeScratch || (this._zRangeScratch = new Float32Array(2));
       const bScale = (bounds && bounds.bufferScale) ? bounds.bufferScale : 1;
       const w = (bounds && bounds.w) ? bounds.w : (300 * bScale);
@@ -3462,7 +3494,11 @@
         ? (layer.scaleZ * bScale)
         : ((layer && layer.depth !== undefined) ? (layer.depth * bScale) : null);
 
-      if (bFx || cFx || cylFx || mFx) {
+      if (txtFx) {
+        const d = Math.max(1, (typeof window !== 'undefined' && window.Fish3DText ? window.Fish3DText.getText3DParams(layer).totalDepth : 40) * bScale);
+        out[0] = -d * 0.5;
+        out[1] = d * 0.5;
+      } else if (bFx || cFx || cylFx || mFx) {
         const d = Math.max(1, lDepth !== null ? lDepth : ((bFx && bFx.depth !== undefined) ? bFx.depth * bScale : Math.round(Math.min(w, h))));
         out[0] = -d * 0.5;
         out[1] = d * 0.5;
@@ -4008,6 +4044,14 @@
       if (typeof window !== 'undefined' && window.Fish3DLoader && typeof window.Fish3DLoader.draw3DModelMesh === 'function') {
         this._applyLightingUniforms(gl, layer, null, bounds, bounds && bounds.w, bounds && bounds.h);
         window.Fish3DLoader.draw3DModelMesh(gl, this.locations, mvp, bounds, layerOpacity, layer, el, this._currentModelMatrix, this);
+      }
+      this._restoreMeshQuadState(gl);
+    }
+
+    _draw3DTextMesh(gl, mvp, bounds, layerOpacity, layer = null, el = null) {
+      if (typeof window !== 'undefined' && window.Fish3DText && typeof window.Fish3DText.draw3DTextMesh === 'function') {
+        this._applyLightingUniforms(gl, layer, null, bounds, bounds && bounds.w, bounds && bounds.h);
+        window.Fish3DText.draw3DTextMesh(gl, this.locations, mvp, bounds, layerOpacity, layer, el, this._currentModelMatrix, this);
       }
       this._restoreMeshQuadState(gl);
     }
@@ -4746,7 +4790,7 @@
       const curEff = (typeof window.getLayerEffectivePropsAtTime === 'function')
         ? window.getLayerEffectivePropsAtTime(layer, evalSec, null, pool)
         : null;
-      const animLayer = curEff ? Object.assign({}, layer, curEff) : layer;
+      const animLayer = curEff ? Object.assign({}, layer, curEff, { _rawLayer: layer._rawLayer || layer }) : layer;
       animLayer._currentSec = evalSec;
 
       const targetCanvas = ctx.canvas;
@@ -4855,35 +4899,16 @@
         ? layer.effects.find(f => f.type === 'tile' && !f.disabled)
         : null;
 
-      const boxFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'box_3d' || f.type === '3d_box'))
-        : null) || (layer.shapeType === '3d_box' ? { type: '3d_box' } : null);
-      const extrudeFx = Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && f.type === 'extrude_3d')
-        : null;
-      const pyramidFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'pyramid_3d' || f.type === '3d_pyramid'))
-        : null) || (layer.shapeType === '3d_pyramid' || layer.shapeType === '3d_triangle' ? { type: '3d_pyramid', sideMode: 'solid color' } : null);
-      const sphereFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'sphere_3d' || f.type === '3d_sphere'))
-        : null) || (layer.shapeType === '3d_sphere' ? { type: '3d_sphere', sideMode: 'solid color' } : null);
-      const coneFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'cone_3d' || f.type === '3d_cone'))
-        : null) || (layer.shapeType === '3d_cone' ? { type: '3d_cone', sideMode: 'solid color' } : null);
-      const cylinderFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'cylinder_3d' || f.type === '3d_cylinder'))
-        : null) || (layer.shapeType === '3d_cylinder' ? { type: '3d_cylinder', sideMode: 'solid color' } : null);
-      const torusFx = (Array.isArray(layer.effects)
-        ? layer.effects.find(f => f && !f.disabled && (f.type === 'torus_3d' || f.type === '3d_torus'))
-        : null) || (layer.shapeType === '3d_torus' ? { type: '3d_torus', sideMode: 'solid color' } : null);
-      const modelFx = (layer.shapeType === '3d_model' && layer.modelMediaId) ? { type: '3d_model' } : null;
+      const mfxMb = this._resolveMeshFx(layer, this._meshFxScratch || (this._meshFxScratch = {}));
+      const boxFx = mfxMb.b, extrudeFx = mfxMb.e, pyramidFx = mfxMb.p, sphereFx = mfxMb.s;
+      const coneFx = mfxMb.c, cylinderFx = mfxMb.cyl, torusFx = mfxMb.t, modelFx = mfxMb.m, text3dFx = mfxMb.txt;
 
       const camLayer = (camera && camera._rawCamera)
         || (camera && camera.type === 'camera' ? camera : null)
         || (pool && pool.find(l => l && l.type === 'camera' && !l.hidden))
         || null;
 
-      const is3DMesh = !!(boxFx || extrudeFx || pyramidFx || sphereFx || coneFx || cylinderFx || torusFx || modelFx);
+      const is3DMesh = !!(boxFx || extrudeFx || pyramidFx || sphereFx || coneFx || cylinderFx || torusFx || modelFx || text3dFx);
       const psMb = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
       const aoModeMb = (psMb && psMb.threeDEngine === 'advance' && (psMb.ambientOcclusion === 'low' || psMb.ambientOcclusion === 'medium' || psMb.ambientOcclusion === 'high'))
         ? psMb.ambientOcclusion
@@ -4902,6 +4927,7 @@
       for (let s = 0; s < samples; s++) {
         const u = (s + 0.5) / samples;
         const subSec = tStart + u * exposureTime;
+        this._currentRenderSec = subSec;
 
         const subCamera = (camLayer && typeof window.getLayerEffectivePropsAtTime === 'function')
           ? window.getLayerEffectivePropsAtTime(camLayer, subSec, null, pool)
@@ -4913,10 +4939,10 @@
           ? window.getLayerEffectivePropsAtTime(srcLayer, subSec, null, pool)
           : null;
         let subAnimLayer = subEff
-          ? Object.assign({}, layer, subEff, { is3D: !!(srcLayer.is3D || bounds.is3D) })
-          : Object.assign({}, animLayer, { is3D: !!(srcLayer.is3D || bounds.is3D) });
+          ? Object.assign({}, layer, subEff, { is3D: !!(srcLayer.is3D || bounds.is3D), _rawLayer: srcLayer })
+          : Object.assign({}, animLayer, { is3D: !!(srcLayer.is3D || bounds.is3D), _rawLayer: srcLayer });
         subAnimLayer._currentSec = subSec;
-        if (subAnimLayer.type === 'text' && window.FishMotionBlurEngine && typeof window.FishMotionBlurEngine.compensateTextPad === 'function') {
+        if (!text3dFx && subAnimLayer.type === 'text' && window.FishMotionBlurEngine && typeof window.FishMotionBlurEngine.compensateTextPad === 'function') {
           subAnimLayer = window.FishMotionBlurEngine.compensateTextPad(layer, sourceEl, subAnimLayer);
         }
 
@@ -4961,7 +4987,8 @@
           gl.bindTexture(gl.TEXTURE_2D, tex);
           gl.uniform1i(this.locations.texture, 0);
 
-          if (modelFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
+          if (text3dFx) this._draw3DTextMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
+          else if (modelFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
           else if (boxFx) this._draw3DBoxMesh(gl, mvp, boxFx, subBounds, normOp, subAnimLayer);
           else if (extrudeFx) this._draw3DExtrudeMesh(gl, mvp, extrudeFx, subBounds, normOp, subAnimLayer, sourceEl);
           else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, subBounds, normOp, subAnimLayer);
@@ -5015,7 +5042,8 @@
         }
 
         if (is3DMesh) {
-          if (modelFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
+          if (text3dFx) this._draw3DTextMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
+          else if (modelFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
           else if (boxFx) this._draw3DBoxMesh(gl, mvp, boxFx, subBounds, normOp, subAnimLayer);
           else if (extrudeFx) this._draw3DExtrudeMesh(gl, mvp, extrudeFx, subBounds, normOp, subAnimLayer, sourceEl);
           else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, subBounds, normOp, subAnimLayer);
@@ -5212,7 +5240,7 @@
           const lyr = run[mi] && run[mi].item && (run[mi].item.animLayer || run[mi].item.layer);
           if (lyr) {
             const mf = this._resolveMeshFx(lyr, fxScratchMb);
-            if (mf.b || mf.e || mf.p || mf.s || mf.c || mf.cyl || mf.t || mf.m) {
+            if (mf.b || mf.e || mf.p || mf.s || mf.c || mf.cyl || mf.t || mf.m || mf.txt) {
               has3DMeshSceneMb = true;
               break;
             }
@@ -5226,6 +5254,7 @@
       let completed = 0;
       for (let s = 0; s < samples; s++) {
         const subSec = tStart + ((s + 0.5) / samples) * exposureTime;
+        this._currentRenderSec = subSec;
         const subCamera = (camLayer && typeof getEff === 'function')
           ? getEff(camLayer, subSec, null, pool)
           : camera;
@@ -5264,8 +5293,9 @@
             ? getEff(srcLayer, subSec, null, pool)
             : null;
           let subAnimLayer = Object.assign({}, m.item.animLayer || m.item.layer, subEff || {});
+          subAnimLayer._rawLayer = srcLayer;
           subAnimLayer._currentSec = subSec;
-          if (subAnimLayer.type === 'text' && window.FishMotionBlurEngine && typeof window.FishMotionBlurEngine.compensateTextPad === 'function') {
+          if (!this._isAdvance3DText(subAnimLayer) && subAnimLayer.type === 'text' && window.FishMotionBlurEngine && typeof window.FishMotionBlurEngine.compensateTextPad === 'function') {
             subAnimLayer = window.FishMotionBlurEngine.compensateTextPad(m.item.layer, srcEl, subAnimLayer);
           }
           const subBounds = this.getBounds(subAnimLayer, bufferScale, subCamera, vw, vh);
@@ -5287,9 +5317,10 @@
 
           const mfxSub = this._resolveMeshFx(subAnimLayer, this._meshFxScratch || (this._meshFxScratch = {}));
           const bFx = mfxSub.b, eFx = mfxSub.e, pFx = mfxSub.p, sFx = mfxSub.s;
-          const cFx = mfxSub.c, cylFx = mfxSub.cyl, tFx = mfxSub.t, mFx = mfxSub.m;
+          const cFx = mfxSub.c, cylFx = mfxSub.cyl, tFx = mfxSub.t, mFx = mfxSub.m, txtFx = mfxSub.txt;
 
-          if (mFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, srcEl);
+          if (txtFx) this._draw3DTextMesh(gl, mvp, subBounds, normOp, subAnimLayer, srcEl);
+          else if (mFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, srcEl);
           else if (bFx) this._draw3DBoxMesh(gl, mvp, bFx, subBounds, normOp, subAnimLayer, srcEl);
           else if (eFx) this._draw3DExtrudeMesh(gl, mvp, eFx, subBounds, normOp, subAnimLayer, srcEl);
           else if (pFx) this._draw3DPyramidMesh(gl, mvp, pFx, subBounds, normOp, subAnimLayer);
@@ -5477,9 +5508,10 @@
         cone: { type: '3d_cone', sideMode: 'solid color' },
         cyl: { type: '3d_cylinder', sideMode: 'solid color' },
         tor: { type: '3d_torus', sideMode: 'solid color' },
-        mdl: { type: '3d_model' }
+        mdl: { type: '3d_model' },
+        txt: { type: '3d_text' }
       });
-      out.b = out.e = out.p = out.s = out.c = out.cyl = out.t = out.m = null;
+      out.b = out.e = out.p = out.s = out.c = out.cyl = out.t = out.m = out.txt = null;
       const fxs = layer.effects;
       if (Array.isArray(fxs)) {
         for (let i = 0; i < fxs.length; i++) {
@@ -5503,6 +5535,7 @@
       if (!out.cyl && st === '3d_cylinder') out.cyl = K.cyl;
       if (!out.t && st === '3d_torus') out.t = K.tor;
       out.m = (st === '3d_model' && layer.modelMediaId) ? K.mdl : null;
+      out.txt = this._isAdvance3DText(layer) ? K.txt : null;
       return out;
     }
 
@@ -5641,6 +5674,9 @@
      */
     renderScene(ctx, renderList, bufferScale = 1, camera = null, currentSec = null) {
       if (!ctx || !renderList || renderList.length === 0) return;
+      if (typeof currentSec === 'number' && !isNaN(currentSec)) {
+        this._currentRenderSec = currentSec;
+      }
 
       const targetCanvas = ctx.canvas;
       const vp = this._getProjectViewport(bufferScale);
@@ -5971,7 +6007,7 @@
           const lyr = entry && entry.item && (entry.item.animLayer || entry.item.layer);
           if (lyr) {
             const mf = this._resolveMeshFx(lyr, fxScratchBatch);
-            if (mf.b || mf.e || mf.p || mf.s || mf.c || mf.cyl || mf.t || mf.m) {
+            if (mf.b || mf.e || mf.p || mf.s || mf.c || mf.cyl || mf.t || mf.m || mf.txt) {
               has3DMeshBatch = true;
               break;
             }
@@ -6032,7 +6068,7 @@
             el: null,
             bounds: null,
             layerOpacity: 1.0,
-            bFx: null, eFx: null, pFx: null, sFx: null, cFx: null, cylFx: null, tFx: null, mFx: null,
+            bFx: null, eFx: null, pFx: null, sFx: null, cFx: null, cylFx: null, tFx: null, mFx: null, txtFx: null,
             ndcZ: 0
           };
           pool[poolUsed] = entry;
@@ -6044,9 +6080,9 @@
 
         const mfxB = this._resolveMeshFx(layer, this._meshFxScratch || (this._meshFxScratch = {}));
         const bFx = mfxB.b, eFx = mfxB.e, pFx = mfxB.p, sFx = mfxB.s;
-        const cFx = mfxB.c, cylFx = mfxB.cyl, tFx = mfxB.t, mFx = mfxB.m;
+        const cFx = mfxB.c, cylFx = mfxB.cyl, tFx = mfxB.t, mFx = mfxB.m, txtFx = mfxB.txt;
 
-        const zRange = this._getLayerMeshZRange(layer, bounds, bFx, eFx, pFx, sFx, cFx, cylFx, tFx, mFx);
+        const zRange = this._getLayerMeshZRange(layer, bounds, bFx, eFx, pFx, sFx, cFx, cylFx, tFx, mFx, txtFx);
         if (this._isOutsideFrustum(mvp, zRange[0], zRange[1], lensDistort)) {
           continue;
         }
@@ -6061,17 +6097,24 @@
         entry.el = el;
         entry.bounds = bounds;
         entry.layerOpacity = layerOpacity;
-        entry.bFx = bFx; entry.eFx = eFx; entry.pFx = pFx; entry.sFx = sFx; entry.cFx = cFx; entry.cylFx = cylFx; entry.tFx = tFx; entry.mFx = mFx;
+        entry.bFx = bFx; entry.eFx = eFx; entry.pFx = pFx; entry.sFx = sFx; entry.cFx = cFx; entry.cylFx = cylFx; entry.tFx = tFx; entry.mFx = mFx; entry.txtFx = txtFx;
         entry.ndcZ = mvp[14] / Math.max(0.001, mvp[15]);
         poolUsed++;
 
-        const hasClosedMesh = !!(bFx || pFx || sFx || cFx || cylFx || tFx || mFx);
+        const hasClosedMesh = !!(bFx || pFx || sFx || cFx || cylFx || tFx || mFx || txtFx);
         const isTextured = !!(el !== gl.canvas && (
           layer.type === 'video' || layer.type === 'image' || layer.type === 'precomp' ||
           layer.fillType === 'gradient' || layer.fillType === 'media' ||
           (layer.type === 'shape' && (layer.fillType === 'gradient' || layer.fillType === 'media' || (layer.strokeWidth && layer.strokeWidth > 0)))
         ));
-        if (hasClosedMesh && layerOpacity >= 0.999 && !isTextured) {
+        const hasTextAlphaAnim = Boolean(
+          txtFx &&
+          typeof window !== 'undefined' &&
+          window.Fish3DText &&
+          typeof window.Fish3DText.hasActiveOpacity === 'function' &&
+          window.Fish3DText.hasActiveOpacity(layer, this._currentRenderSec)
+        );
+        if (hasClosedMesh && layerOpacity >= 0.999 && !isTextured && !hasTextAlphaAnim) {
           opaqueList.push(entry);
         } else {
           transList.push(entry);
@@ -6083,9 +6126,9 @@
       }
 
       const drawBatchEntry = (entry, mvpOverride = null) => {
-        const { layer, el, bounds, mvp, layerOpacity, bFx, eFx, pFx, sFx, cFx, cylFx, tFx, mFx } = entry;
+        const { layer, el, bounds, mvp, layerOpacity, bFx, eFx, pFx, sFx, cFx, cylFx, tFx, mFx, txtFx } = entry;
         const useMvp = mvpOverride || mvp;
-        const isCutoutQuad = (layer.type === 'image' || layer.type === 'text');
+        const isCutoutQuad = !txtFx && (layer.type === 'image' || layer.type === 'text');
         if (!this._inShadowPass || isCutoutQuad) {
           const tex = this._getOrCreateTexture(el);
           if (!tex) return;
@@ -6102,7 +6145,8 @@
         if (this.locations.lensDistort) gl.uniform1f(this.locations.lensDistort, this._inShadowPass ? 0.0 : lensDistort);
         gl.uniformMatrix4fv(this.locations.matrix, false, useMvp);
 
-        if (mFx) this._draw3DModelMesh(gl, useMvp, bounds, layerOpacity, layer, el);
+        if (txtFx) this._draw3DTextMesh(gl, useMvp, bounds, layerOpacity, layer, el);
+        else if (mFx) this._draw3DModelMesh(gl, useMvp, bounds, layerOpacity, layer, el);
         else if (bFx) this._draw3DBoxMesh(gl, useMvp, bFx, bounds, layerOpacity, layer, el);
         else if (eFx) this._draw3DExtrudeMesh(gl, useMvp, eFx, bounds, layerOpacity, layer, el);
         else if (pFx) this._draw3DPyramidMesh(gl, useMvp, pFx, bounds, layerOpacity, layer);

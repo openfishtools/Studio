@@ -60,8 +60,8 @@ function parseLatestChangelogSection() {
     } else if (trimmed.startsWith('### Changed') || trimmed.startsWith('### [Changed]') || trimmed.startsWith('### Improved') || trimmed.startsWith('### [Improved]')) {
       currentCategory = 'Improved';
     } else if (trimmed.startsWith('- **')) {
-      // e.g. - **Title**: Description or - **Title** — Description
-      const bulletMatch = trimmed.match(/^-\s*\*\*([^*]+)\*\*(?::|—|-)?\s*(.*)$/);
+      // e.g. - **Title**: Description or - **Title** - Description
+      const bulletMatch = trimmed.match(/^-\s*\*\*([^*]+)\*\*(?::|\u2014|-)?\s*(.*)$/);
       if (bulletMatch) {
         items.push({
           badge: currentCategory === 'New' ? 'badge-new' : currentCategory === 'Fixed' ? 'badge-fixed' : 'badge-improved',
@@ -129,8 +129,14 @@ function syncHtmlChangelogFeed(filePath, changelogInfo) {
   const feedMatch = content.match(/<div class="welcome-changelog-feed">(\r?\n)/);
   if (feedMatch) {
     const insertIdx = feedMatch.index + feedMatch[0].length;
-    const newContent = content.slice(0, insertIdx) + blockHtml + '\n' + content.slice(insertIdx);
-    if (newContent.length < content.length * 0.95 || !newContent.includes('</html>')) {
+    const safeBlock = filePath.endsWith('.js')
+      ? blockHtml.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${')
+      : blockHtml;
+    const newContent = content.slice(0, insertIdx) + safeBlock + '\n' + content.slice(insertIdx);
+    const hasClosingAnchor = filePath.endsWith('.html')
+      ? newContent.includes('</html>')
+      : newContent.includes('welcome-changelog-feed');
+    if (newContent.length < content.length * 0.95 || !hasClosingAnchor) {
       throw new Error(`[SyncVersion] Integrity check failed for changelog feed in ${filePath}`);
     }
     const tmpPath = filePath + '.tmp.' + Date.now() + Math.random().toString(36).substring(2, 6);
@@ -195,7 +201,7 @@ function syncVersion(specifiedVersion) {
 
   // 3. Update HTML files (badges, cachebusters, changelog feed)
   const changelogInfo = parseLatestChangelogSection();
-  const htmlFiles = ['index.html', 'editor.html', 'demo.html', 'desktop.html'];
+  const htmlFiles = ['index.html', 'editor.html', 'demo.html', 'desktop.html', 'tools/effect-thumb-generator.html'];
 
   for (const relPath of htmlFiles) {
     const fullPath = path.join(ROOT, relPath);
@@ -207,6 +213,9 @@ function syncVersion(specifiedVersion) {
     // Update #studio-version-badge
     content = content.replace(/(<span[^>]*id="studio-version-badge"[^>]*>)([^<]*)(<\/span>)/g, `$1${targetVersion}$3`);
 
+    // Update #settings-version-tag
+    content = content.replace(/(<span[^>]*id="settings-version-tag"[^>]*>)([^<]*)(<\/span>)/g, `$1v${targetVersion}$3`);
+
     // Update .welcome-badge
     content = content.replace(/(<span class="welcome-badge">)([^<]*)(<\/span>)/g, `$1v${targetVersion}$3`);
 
@@ -215,7 +224,19 @@ function syncVersion(specifiedVersion) {
       content = content.replace(/(<span class="badge-pre-alpha">)([^<]*)(<\/span>)/g, `$1${targetVersion}$3`);
     }
 
-    // Update script cachebusters (?v=0.x.x)
+    // Normalize local CSS stylesheet cachebusters (css/*, fticons/*, and tools/*)
+    content = content.replace(
+      /(<link\b[^>]*?\bhref=["'])((?:css|fticons|tools)\/[^"'?#]+)(?:\?[^"']*)?(["'][^>]*>)/gi,
+      `$1$2?v=${targetVersion}$3`
+    );
+
+    // Normalize local JS script cachebusters (js/*, effects/*, Extension/*, and tools/*)
+    content = content.replace(
+      /(<script\b[^>]*?\bsrc=["'])((?:js|effects|Extension|tools)\/[^"'?#]+)(?:\?[^"']*)?(["'][^>]*>)/gi,
+      `$1$2?v=${targetVersion}$3`
+    );
+
+    // Update any remaining ?v=0.x.x cachebusters
     content = content.replace(/(\?v=)[0-9]+\.[0-9]+\.[0-9]+[^"'\s]*/g, `$1${targetVersion}`);
 
     // Strict integrity guard: abort if content shrank unexpectedly or lost closing tags
@@ -234,33 +255,21 @@ function syncVersion(specifiedVersion) {
     }
   }
 
-  // 4. Update sw.js CACHE_NAME and header version (single source of truth: version.json)
-  const swPath = path.join(ROOT, 'sw.js');
-  if (fs.existsSync(swPath)) {
-    try {
-      let swContent = fs.readFileSync(swPath, 'utf8');
-      swContent = swContent.replace(/const CACHE_NAME = 'oft-studio-v[^']*';/, `const CACHE_NAME = 'oft-studio-v${targetVersion}';`);
-      swContent = swContent.replace(/\* Version: [0-9]+\.[0-9]+\.[0-9]+[^\n]*/, `* Version: ${targetVersion}`);
-      fs.writeFileSync(swPath, swContent, 'utf8');
-    } catch (e) {
-      console.error('[SyncVersion] Error updating sw.js:', e);
+  // 4. Update shared Welcome Modal module (js/ui/welcome-modal.js)
+  const welcomeModalPath = path.join(ROOT, 'js', 'ui', 'welcome-modal.js');
+  if (fs.existsSync(welcomeModalPath)) {
+    let wmContent = fs.readFileSync(welcomeModalPath, 'utf8');
+    const origWmLen = wmContent.length;
+    wmContent = wmContent.replace(/(<span class="welcome-badge">)([^<]*)(<\/span>)/g, `$1v${targetVersion}$3`);
+    if (wmContent.length < origWmLen * 0.95 || !wmContent.includes('welcome-changelog-feed')) {
+      throw new Error(`[SyncVersion] Integrity check failed for js/ui/welcome-modal.js`);
     }
-  }
+    const tmpWmPath = welcomeModalPath + '.tmp.' + Date.now() + Math.random().toString(36).substring(2, 6);
+    fs.writeFileSync(tmpWmPath, wmContent, 'utf8');
+    fs.renameSync(tmpWmPath, welcomeModalPath);
 
-  // 4b. Update js/pwa-install.js CACHE_NAME (must match sw.js or standalone
-  // resource check loops forever against a cache bucket the SW never fills)
-  const pwaCandidates = [
-    path.join(ROOT, 'js', 'app', 'pwa-install.js'),
-    path.join(ROOT, 'js', 'pwa-install.js')
-  ];
-  const pwaPath = pwaCandidates.find(p => fs.existsSync(p));
-  if (pwaPath) {
-    try {
-      let pwaContent = fs.readFileSync(pwaPath, 'utf8');
-      pwaContent = pwaContent.replace(/var CACHE_NAME = 'oft-studio-v[^']*';/, `var CACHE_NAME = 'oft-studio-v${targetVersion}';`);
-      fs.writeFileSync(pwaPath, pwaContent, 'utf8');
-    } catch (e) {
-      console.error('[SyncVersion] Error updating pwa-install.js:', e);
+    if (changelogInfo && changelogInfo.version === targetVersion) {
+      syncHtmlChangelogFeed(welcomeModalPath, changelogInfo);
     }
   }
 

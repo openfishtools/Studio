@@ -403,6 +403,10 @@ const Popover = (function () {
     if (activePopover.contains(e.target)) return; // Clicked inside popover
     if (activeTrigger && typeof activeTrigger.contains === 'function' && activeTrigger.contains(e.target)) return; // Clicked active trigger
 
+    // Keep popover open when interacting with a body-portaled dropdown menu owned by this popover
+    const portaledMenu = e.target && e.target.closest && e.target.closest('.custom-dropdown-menu.is-portal-open');
+    if (portaledMenu && portaledMenu._portalOwner && activePopover.contains(portaledMenu._portalOwner)) return;
+
     // If clicking any other popover trigger, do not close via pointerdown! Let the trigger's click switch/toggle smoothly
     const otherTrigger = e.target.closest && e.target.closest('[data-popover-target]');
     if (otherTrigger) return;

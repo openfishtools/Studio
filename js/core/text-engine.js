@@ -49,27 +49,63 @@
     animStagger: 0.5,
     animTarget: 'character',    // 'character' | 'word' | 'line'
     animDuration: 0.8,          // legacy alias for animInDuration
-    animIn: 'none',             // 'none' | 'bounce' | 'overshoot' | 'fade' | 'typewriter' | 'glitch'
+    animIn: 'none',             // 'none' | 'transform' | 'bounce' | 'overshoot' | 'fade' | 'typewriter' | 'glitch'
     animInDuration: 0.8,        // in seconds
-    animOut: 'none',            // 'none' | 'bounce' | 'overshoot' | 'fade' | 'typewriter' | 'glitch'
+    animMid: 'none',            // 'none' | 'linear' | 'smooth' | 'ping_pong' | 'loop' | 'random' | 'glitch'
+    animMidDuration: 1.5,       // in seconds (cycle or sweep pacing)
+    animMidStagger: 0.5,
+    animMidOrder: 'ltr',        // 'rtl' | 'all' | 'ltr'
+    animMidEase: 'ease_in_out',
+    animOut: 'none',            // 'none' | 'transform' | 'bounce' | 'overshoot' | 'fade' | 'typewriter' | 'glitch'
     animOutDuration: 0.6,       // in seconds
-    // ── Text Animator ("Animate From", AE Range Selector style) ──
-    // Neutral defaults = no effect. Applied per glyph on top of IN/OUT presets.
-    animPosX: 0,                // px offset at start of IN / end of OUT
+    // Text Animator IN ("Animate From", active when animIn !== 'none')
+    animPosX: 0,                // px offset at start of IN
     animPosY: 0,                // px
-    animRotation: 0,            // degrees
+    animPosZ: 0,                // px (active when layer.is3D)
+    animRotX: 0,                // degrees (active when layer.is3D)
+    animRotY: 0,                // degrees (active when layer.is3D)
+    animRotation: 0,            // degrees (Z-axis)
     animScale: 100,             // percent
     animOpacity: 100,           // percent
-    animEase: 'ease_out',       // IN ease: 'ease_out' | 'ease_in_out' | 'back' | 'elastic' | 'linear'
-    animInOrder: 'ltr',         // 'ltr' (starts at first glyph) | 'rtl' (starts at last glyph)
-    // ── Text Animator OUT ("Animate To"): separate from the IN values above (animPos* = IN) ──
-    animOutPosX: 0,             // px offset reached at end of OUT (positive Y = down)
+    animEase: 'ease_out',       // 'ease_out' | 'ease_in_out' | 'back' | 'elastic' | 'linear'
+    animInOrder: 'ltr',         // 'rtl' | 'all' | 'ltr'
+    // Text Animator MIDDLE ("In" state -> "Out" state across full layer duration)
+    animMidInPosX: 0,
+    animMidInPosY: 0,
+    animMidInPosZ: 0,
+    animMidInRotX: 0,
+    animMidInRotY: 0,
+    animMidInRotation: 0,
+    animMidInScale: 100,
+    animMidInOpacity: 100,
+    animMidOutPosX: 0,
+    animMidOutPosY: 0,
+    animMidOutPosZ: 0,
+    animMidOutRotX: 0,
+    animMidOutRotY: 0,
+    animMidOutRotation: 0,
+    animMidOutScale: 100,
+    animMidOutOpacity: 100,
+    // Text Animator OUT ("Animate To", active when animOut !== 'none')
+    animOutPosX: 0,             // px offset reached at end of OUT
     animOutPosY: 0,             // px
-    animOutRotation: 0,         // degrees
+    animOutPosZ: 0,             // px (active when layer.is3D)
+    animOutRotX: 0,             // degrees (active when layer.is3D)
+    animOutRotY: 0,             // degrees (active when layer.is3D)
+    animOutRotation: 0,         // degrees (Z-axis)
     animOutScale: 100,          // percent
     animOutOpacity: 100,        // percent
     animOutEase: 'ease_out',
-    animOutOrder: 'ltr',        // 'ltr' | 'rtl'
+    animOutStagger: 0.5,        // 0..1 spread across units in Out
+    animOutOrder: 'ltr',        // 'rtl' | 'all' | 'ltr'
+    // Advance 3D Extrude & Multi-Bevel (Element 3D Bevel Copies 1..5)
+    bevelCopies: 1,
+    bevels: null,
+    extrudeDepth: 40,
+    bevelSize: 4,
+    bevelSegments: 3,
+    bevelProfile: 'round',      // 'round' | 'step' | 'concave'
+    bevelSide: 'both',          // 'both' | 'front'
     presetId: 'default'
   };
 
@@ -91,9 +127,22 @@
 
   function normalizeAnimIn(anim) {
     if (!anim || anim === 'none') return 'none';
+    if (anim === 'transform') return 'transform';
     if (anim === 'bounce' || LEGACY_BOUNCE_IDS[anim]) return 'bounce';
     if (anim === 'overshoot' || anim === 'typewriter' || anim === 'glitch' || anim === 'fade') return anim;
     if (anim === 'fade_up' || anim === 'fade_down' || anim === 'wave' || anim === 'slide_out') return 'fade';
+    return 'none';
+  }
+
+  function normalizeAnimMid(anim) {
+    if (!anim || anim === 'none') return 'none';
+    if (anim === 'linear' || anim === 'smooth' || anim === 'ping_pong' || anim === 'loop' || anim === 'random' || anim === 'glitch') {
+      return anim;
+    }
+    // Map legacy ids cleanly onto pure In-to-Out interpolation modes
+    if (anim === 'transform') return 'smooth';
+    if (anim === 'wave' || anim === 'swing' || anim === 'pulse') return 'ping_pong';
+    if (anim === 'float' || anim === 'jitter') return 'random';
     return 'none';
   }
 
@@ -103,6 +152,7 @@
 
   const ANIMATION_IN_TYPES = [
     { id: 'none',       label: 'None',       desc: 'Static crisp typography' },
+    { id: 'transform',  label: 'Transform',  desc: 'Smooth ease driven by From values' },
     { id: 'bounce',     label: 'Bounce',     desc: 'Spring settle driven by the Animator values' },
     { id: 'overshoot',  label: 'Overshoot',  desc: 'Ease with overshoot, driven by the Animator values' },
     { id: 'fade',       label: 'Fade',       desc: 'Pure opacity fade-in' },
@@ -110,8 +160,19 @@
     { id: 'glitch',     label: 'Glitch',     desc: 'Digital displacement that settles' }
   ];
 
+  const ANIMATION_MID_TYPES = [
+    { id: 'none',      label: 'None',      desc: 'No middle transition' },
+    { id: 'linear',    label: 'Linear',    desc: 'Straight one-way transition from In to Out' },
+    { id: 'smooth',    label: 'Smooth',    desc: 'Eased one-way transition from In to Out' },
+    { id: 'ping_pong', label: 'Ping-Pong', desc: 'Back-and-forth oscillation between In and Out' },
+    { id: 'loop',      label: 'Loop',      desc: 'Repeating one-way cycle from In to Out' },
+    { id: 'random',    label: 'Random',    desc: 'Smooth random drift between In and Out' },
+    { id: 'glitch',    label: 'Glitch',    desc: 'Digital stepped glitch between In and Out' }
+  ];
+
   const ANIMATION_OUT_TYPES = [
     { id: 'none',       label: 'None',       desc: 'Static until end of clip' },
+    { id: 'transform',  label: 'Transform',  desc: 'Smooth exit driven by To values' },
     { id: 'bounce',     label: 'Bounce',     desc: 'Spring exit driven by the Animator values' },
     { id: 'overshoot',  label: 'Overshoot',  desc: 'Windup then exit, driven by the Animator values' },
     { id: 'fade',       label: 'Fade',       desc: 'Pure opacity fade-out' },
@@ -122,8 +183,8 @@
   const ANIMATION_TYPES = ANIMATION_IN_TYPES;
 
   // Range-based types: per-glyph IN/OUT window where the Text Animator applies
-  const UNIT_IN_TYPES  = { bounce: 1, overshoot: 1, fade: 1 };
-  const UNIT_OUT_TYPES = { bounce: 1, overshoot: 1, fade: 1 };
+  const UNIT_IN_TYPES  = { transform: 1, bounce: 1, overshoot: 1, fade: 1 };
+  const UNIT_OUT_TYPES = { transform: 1, bounce: 1, overshoot: 1, fade: 1 };
 
   // ─── Easing helpers (AE-style ease curves) ───────────────────────────────
   const clamp01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
@@ -156,176 +217,340 @@
     return Math.max(longPad, shadowPad, glowPad) + strokePad;
   }
 
+  function fillAnimTarget(out, px, py, pz, rx, ry, rz, scl, op, ez, resScale, is3D) {
+    const num = (v, d) => (v !== undefined && v !== '' && v !== null && isFinite(Number(v))) ? Number(v) : d;
+    const oPx = num(px, 0);
+    const oPy = num(py, 0);
+    const oPz = is3D ? num(pz, 0) : 0;
+    const oRx = is3D ? num(rx, 0) : 0;
+    const oRy = is3D ? num(ry, 0) : 0;
+    const oRz = num(rz, 0);
+    const oScl = num(scl, 100);
+    const oOp = num(op, 100);
+    const hasSpatial = oPx !== 0 || oPy !== 0 || oPz !== 0 || oRx !== 0 || oRy !== 0 || oRz !== 0 || oScl !== 100;
+    const hasOpacity = oOp !== 100;
+    const t = out || {};
+    t.active = hasSpatial || hasOpacity;
+    t.hasSpatial = hasSpatial;
+    t.hasOpacity = hasOpacity;
+    t.posX = oPx * resScale;
+    t.posY = oPy * resScale;
+    t.posZ = oPz * resScale;
+    t.rotX = oRx;
+    t.rotY = oRy;
+    t.rot = oRz;
+    t.scl = oScl / 100;
+    t.op = clamp01(oOp / 100);
+    t.ease = TEXT_EASES[ez] || TEXT_EASES.ease_out;
+    return t;
+  }
+
   /**
    * Build timing config shared by every glyph in one render pass.
    * AE Range Selector model: total IN duration = spread (offset sweep) + per-unit duration.
    * Large per-unit duration vs small step => many glyphs animate simultaneously (smooth overlap).
    */
-  function buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, fontSize, resScale = 1) {
+  function buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, fontSize, resScale = 1, is3D = false, clipDur = 5, outCfg = null) {
+    const inAll  = p.animInOrder === 'all';
+    const midAll = p.animMidOrder === 'all';
+    const outAll = p.animOutOrder === 'all';
+
     const animStagger = Number(p.animStagger) >= 0 ? Number(p.animStagger) : 0.5;
     const spreadRatio = Math.min(0.85, Math.max(0, animStagger));
-    const inSpread = totalUnits > 1 ? inDur * spreadRatio : 0;
-    const inUnitDur = Math.max(inDur * 0.15, inDur - inSpread);
-    const inStep = totalUnits > 1 ? inSpread / (totalUnits - 1) : 0;
+    const inSpread = (!inAll && totalUnits > 1) ? inDur * spreadRatio : 0;
+    const inUnitDur = inAll ? inDur : Math.max(inDur * 0.15, inDur - inSpread);
+    const inStep = (!inAll && totalUnits > 1) ? inSpread / (totalUnits - 1) : 0;
 
-    const outSpread = totalUnits > 1 ? outDur * Math.min(0.55, spreadRatio) : 0;
-    const outUnitDur = Math.max(0.24, outDur - outSpread);
-    const outStep = totalUnits > 1 ? outSpread / (totalUnits - 1) : 0;
+    const rawOutStagger = (p.animOutStagger !== undefined && p.animOutStagger !== '' && p.animOutStagger !== null && Number.isFinite(Number(p.animOutStagger)))
+      ? Number(p.animOutStagger)
+      : 0.5;
+    const outSpreadRatio = Math.min(0.85, Math.max(0, rawOutStagger));
+    const outSpread = (!outAll && totalUnits > 1) ? outDur * outSpreadRatio : 0;
+    const outUnitDur = outAll ? outDur : Math.max(outDur * 0.15, outDur - outSpread);
+    const outStep = (!outAll && totalUnits > 1) ? outSpread / (totalUnits - 1) : 0;
 
-    const num = (v, d) => (v !== undefined && v !== '' && v !== null && isFinite(Number(v))) ? Number(v) : d;
-    const mk = (px, py, rot, scl, op, ez) => {
-      const o = { posX: num(px, 0), posY: num(py, 0), rot: num(rot, 0), scl: num(scl, 100), op: num(op, 100) };
-      return {
-        active: o.posX !== 0 || o.posY !== 0 || o.rot !== 0 || o.scl !== 100 || o.op !== 100,
-        posX: o.posX * resScale, posY: o.posY * resScale, rot: o.rot,
-        scl: o.scl / 100, op: clamp01(o.op / 100),
-        ease: TEXT_EASES[ez] || TEXT_EASES.ease_out
-      };
-    };
-    const aIn  = mk(p.animPosX, p.animPosY, p.animRotation, p.animScale, p.animOpacity, p.animEase);
-    const aOut = mk(p.animOutPosX, p.animOutPosY, p.animOutRotation, p.animOutScale, p.animOutOpacity, p.animOutEase);
+    const normMid = normalizeAnimMid(p.animMid || 'none');
+    const midDur = Math.max(0.15, Number(p.animMidDuration) || 1.5);
+    const midStagger = midAll ? 0 : (Number.isFinite(Number(p.animMidStagger)) ? Math.max(0, Math.min(1, Number(p.animMidStagger))) : 0.5);
+    const safeClipDur = Math.max(0.2, Number(clipDur) || 5);
 
-    // Sensible aesthetic defaults when user selects an animation preset but hasn't customized animator offsets
+    const cfg = outCfg || {};
+    const aIn = fillAnimTarget(cfg.aIn, p.animPosX, p.animPosY, p.animPosZ, p.animRotX, p.animRotY, p.animRotation, p.animScale, p.animOpacity, p.animEase, resScale, is3D);
+    const aOut = fillAnimTarget(cfg.aOut, p.animOutPosX, p.animOutPosY, p.animOutPosZ, p.animOutRotX, p.animOutRotY, p.animOutRotation, p.animOutScale, p.animOutOpacity, p.animOutEase, resScale, is3D);
+    const aMidIn = fillAnimTarget(cfg.aMidIn, p.animMidInPosX, p.animMidInPosY, p.animMidInPosZ, p.animMidInRotX, p.animMidInRotY, p.animMidInRotation, p.animMidInScale, p.animMidInOpacity, p.animMidEase, resScale, is3D);
+    const aMidOut = fillAnimTarget(cfg.aMidOut, p.animMidOutPosX, p.animMidOutPosY, p.animMidOutPosZ, p.animMidOutRotX, p.animMidOutRotY, p.animMidOutRotation, p.animMidOutScale, p.animMidOutOpacity, p.animMidEase, resScale, is3D);
+
+    // Sensible preset defaults ONLY when all From/To sliders are untouched at neutral (0 / 100%).
+    // Opacity behaves 100% identically to Scale, Position, and Rotation: never forced unless
+    // the user sets Opacity < 100% (or explicitly selects the Fade preset).
     if (normIn === 'bounce' && !aIn.active) {
       aIn.active = true;
-      aIn.posY = (p.animPosY !== undefined && p.animPosY !== null && p.animPosY !== '' && isFinite(Number(p.animPosY))) ? (Number(p.animPosY) * resScale) : 0;
+      aIn.hasSpatial = true;
       aIn.scl = 0.85;
-      aIn.ease = TEXT_EASES.ease_out;
     } else if (normIn === 'overshoot' && !aIn.active) {
       aIn.active = true;
-      aIn.posY = (p.animPosY !== undefined && p.animPosY !== null && p.animPosY !== '' && isFinite(Number(p.animPosY))) ? (Number(p.animPosY) * resScale) : 0;
-      aIn.scl = 0.8;
-      aIn.ease = TEXT_EASES.back;
+      aIn.hasSpatial = true;
+      aIn.scl = 0.80;
+    } else if (normIn === 'fade' && !aIn.hasOpacity) {
+      aIn.active = true;
+      aIn.op = 0.0;
+      aIn.hasOpacity = true;
     }
 
-    return {
-      normIn, normOut, inDur, outDur, outStartSec, fontSize, totalUnits,
-      inRtl: p.animInOrder === 'rtl',
-      outRtl: p.animOutOrder === 'rtl',
-      inStep, inUnitDur,
-      inFadeDur: Math.max(0.05, inUnitDur * 0.35),
-      outStep, outUnitDur,
-      decay: Number(p.animDecay) > 0 ? Number(p.animDecay) : 7.0,
-      freq: Number(p.animFreq) > 0 ? Number(p.animFreq) : 3,
-      amp: Number(p.animAmplitude) > 0 ? Number(p.animAmplitude) : 0.6,
-      speed: Number(p.animSpeed) || 1.0,
-      aIn, aOut
-    };
+    if (normOut === 'bounce' && !aOut.active) {
+      aOut.active = true;
+      aOut.hasSpatial = true;
+      aOut.scl = 0.85;
+    } else if (normOut === 'overshoot' && !aOut.active) {
+      aOut.active = true;
+      aOut.hasSpatial = true;
+      aOut.scl = 0.80;
+    } else if (normOut === 'fade' && !aOut.hasOpacity) {
+      aOut.active = true;
+      aOut.op = 0.0;
+      aOut.hasOpacity = true;
+    }
+
+    cfg.normIn = normIn;
+    cfg.normMid = normMid;
+    cfg.normOut = normOut;
+    cfg.inDur = inDur;
+    cfg.midDur = midDur;
+    cfg.outDur = outDur;
+    cfg.outStartSec = outStartSec;
+    cfg.clipDur = safeClipDur;
+    cfg.fontSize = fontSize;
+    cfg.totalUnits = totalUnits;
+    cfg.is3D = Boolean(is3D);
+    cfg.inAll = inAll;
+    cfg.midAll = midAll;
+    cfg.outAll = outAll;
+    cfg.inRtl = p.animInOrder === 'rtl';
+    cfg.midRtl = p.animMidOrder === 'rtl';
+    cfg.outRtl = p.animOutOrder === 'rtl';
+    cfg.midStagger = midStagger;
+    cfg.midEase = TEXT_EASES[p.animMidEase] || TEXT_EASES.ease_in_out;
+    cfg.inStep = inStep;
+    cfg.inUnitDur = inUnitDur;
+    cfg.inFadeDur = Math.max(0.05, inUnitDur * 0.35);
+    cfg.outStep = outStep;
+    cfg.outUnitDur = outUnitDur;
+    cfg.decay = Number(p.animDecay) > 0 ? Number(p.animDecay) : 7.0;
+    cfg.freq = Number(p.animFreq) > 0 ? Number(p.animFreq) : 3;
+    cfg.amp = Number(p.animAmplitude) > 0 ? Number(p.animAmplitude) : 0.6;
+    cfg.speed = Number(p.animSpeed) || 1.0;
+    cfg.aIn = aIn;
+    cfg.aMidIn = aMidIn;
+    cfg.aMidOut = aMidOut;
+    cfg.aOut = aOut;
+    return cfg;
   }
 
   /**
-   * Evaluate one glyph's transform at absolute clip time `sec`.
-   * Single source for main draw + motion blur ghosts (guaranteed identical motion).
+   * Evaluate one glyph's 2D/3D transform at absolute clip time `sec`.
+   * Single source for 2D canvas, Classic 3D, Advance 3D mesh, and motion blur.
    */
-  function evalGlyphAnim(cfg, sec, animIndex, charIndex) {
-    const st = { offX: 0, offY: 0, scaleX: 1, scaleY: 1, alpha: 1, rot: 0 };
-    const { normIn, normOut, fontSize } = cfg;
-    let amtIn = 0;  // 1 = full IN "Animate From" state, 0 = rest
-    let amtOut = 0; // 0 = rest, 1 = full OUT "Animate To" state
-    const idxIn  = cfg.inRtl  ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex;
-    const idxOut = cfg.outRtl ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex;
+  function evalGlyphAnim(cfg, sec, animIndex, charIndex, out) {
+    const st = out || { offX: 0, offY: 0, offZ: 0, scaleX: 1, scaleY: 1, alpha: 1, rotX: 0, rotY: 0, rot: 0 };
+    if (out) {
+      st.offX = 0; st.offY = 0; st.offZ = 0;
+      st.scaleX = 1; st.scaleY = 1; st.alpha = 1;
+      st.rotX = 0; st.rotY = 0; st.rot = 0;
+    }
+    const { normIn, normMid, normOut, fontSize } = cfg;
+    let amtIn = 0;      // Unified IN factor: 1 = full "From" state, 0 = rest (drives Pos, Rot, Scale, AND Opacity!)
+    let amtOut = 0;     // Unified OUT factor: 0 = rest, 1 = full "To" state (drives Pos, Rot, Scale, AND Opacity!)
+    const idxIn  = cfg.inAll  ? 0 : (cfg.inRtl  ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex);
+    const idxMid = cfg.midAll ? 0 : (cfg.midRtl ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex);
+    const idxOut = cfg.outAll ? 0 : (cfg.outRtl ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex);
 
-    // ── IN ──────────────────────────────────────────────────────────────
-    if (normIn === 'glitch') {
-      if (sec < cfg.inDur) {
-        const k = 1 - smoothstep(0.4, 1, sec / cfg.inDur); // intensity settles to 0
-        const quant = Math.floor(sec * 18);
-        const hash  = Math.sin(quant * 9999 + charIndex * 1337);
-        const hash2 = Math.cos(quant * 4321 + charIndex * 777);
-        if (Math.abs(hash) > 0.45) {
-          st.offX = hash * fontSize * 0.15 * k;
-          st.offY = hash2 * fontSize * 0.08 * k;
-          st.alpha = 1 - (1 - (0.55 + Math.abs(hash) * 0.45)) * k;
-          st.scaleX = 1.0 + hash * 0.08 * k;
-        }
-        st.alpha *= smoothstep(0, 0.15, sec / cfg.inDur);
-      }
-    } else if (UNIT_IN_TYPES[normIn]) {
+    // 1. IN (strictly active ONLY when normIn !== 'none')
+    if (normIn !== 'none') {
       const t = sec - cfg.inStep * idxIn;
       const d = cfg.inUnitDur;
       const u = clamp01(t / d);
 
-      if (normIn === 'bounce') {
-        // Spring drives ONLY the Animator state (1 -> 0 with overshoot); tapered to 0 at unit end.
+      if (normIn === 'glitch') {
+        if (sec < cfg.inDur) {
+          const k = 1 - smoothstep(0.4, 1, sec / cfg.inDur);
+          const quant = Math.floor(sec * 18);
+          const hash  = Math.sin(quant * 9999 + charIndex * 1337);
+          const hash2 = Math.cos(quant * 4321 + charIndex * 777);
+          if (Math.abs(hash) > 0.45) {
+            st.offX += hash * fontSize * 0.15 * k;
+            st.offY += hash2 * fontSize * 0.08 * k;
+            st.alpha *= 1 - (1 - (0.55 + Math.abs(hash) * 0.45)) * k;
+            st.scaleX *= 1.0 + hash * 0.08 * k;
+          }
+          if (!cfg.aIn.active) {
+            st.alpha *= smoothstep(0, 0.15, sec / cfg.inDur);
+          }
+        }
+        if (cfg.aIn.active) {
+          amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : (1.0 - cfg.aIn.ease(u)));
+        }
+      } else if (normIn === 'bounce') {
         const tail = 1 - smoothstep(0.5, 1, u);
         const spring = Math.cos(cfg.freq * Math.max(0, t) * 2 * Math.PI) / Math.exp(cfg.decay * Math.max(0, t));
         const k = spring >= 0 ? 1 : Math.min(2, cfg.amp / 0.6);
-        amtIn = (t < 0) ? 1.0 : (t >= d ? 0 : spring * k * tail);
+        amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : spring * k * tail);
       } else if (normIn === 'overshoot') {
         const ez = TEXT_EASES.back;
-        amtIn = (t < 0) ? 1.0 : (t >= d ? 0 : 1 - ez(u));
+        amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : (1.0 - ez(u)));
       } else if (cfg.aIn.active) {
-        amtIn = (t < 0) ? 1.0 : (t >= d ? 0 : 1 - cfg.aIn.ease(u));
-      }
-
-      if (normIn === 'fade') {
-        st.alpha = (t <= 0) ? 0 : (t >= d ? 1 : easeOutCubic(clamp01(u / 0.8)));
-      } else if (cfg.aIn.active && cfg.aIn.op < 0.999) {
-        // If opacity is explicitly animated, maintain initial op until glyph start
-        if (t <= 0) {
-          st.alpha = cfg.aIn.op;
-        }
+        amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : (1.0 - cfg.aIn.ease(u)));
       }
     }
 
-    // ── OUT (additive on top of IN, so no jump at outStart) ─────────────
+    // 2. MIDDLE (purely interpolates user's Middle In <-> Middle Out parameters across the clip)
+    if (normMid !== 'none') {
+      const MI = cfg.aMidIn;
+      const MO = cfg.aMidOut;
+      if (MI.active || MO.active) {
+        const unitRatio = (!cfg.midAll && cfg.totalUnits > 1) ? (idxMid / Math.max(1, cfg.totalUnits - 1)) : 0;
+        const phaseShift = unitRatio * cfg.midStagger;
+        const seedIdx = cfg.midAll ? 0 : charIndex;
+        let wMid = 0.0;
+
+        if (normMid === 'linear' || normMid === 'smooth') {
+          const totalSpan = Math.max(0.2, cfg.clipDur);
+          const spreadFrac = cfg.midAll ? 0 : Math.min(0.75, cfg.midStagger * Math.min(1.2, cfg.midDur / totalSpan));
+          const unitSpan = Math.max(0.1, totalSpan * (1.0 - spreadFrac));
+          const unitStart = unitRatio * (totalSpan - unitSpan);
+          const uM = clamp01((sec - unitStart) / unitSpan);
+          wMid = (normMid === 'linear') ? uM : cfg.midEase(uM);
+        } else if (normMid === 'ping_pong') {
+          // Bolak-balik: In -> Out -> In every midDur seconds
+          const cyc = (sec / cfg.midDur) - phaseShift;
+          const s01 = 0.5 - 0.5 * Math.cos(cyc * Math.PI * 2);
+          wMid = cfg.midEase(clamp01(s01));
+        } else if (normMid === 'loop') {
+          // One-way repeating cycle: In -> Out, In -> Out every midDur seconds
+          const rawCyc = (sec / cfg.midDur) - phaseShift;
+          const s01 = rawCyc < 0 ? 0 : (rawCyc - Math.floor(rawCyc));
+          wMid = cfg.midEase(clamp01(s01));
+        } else if (normMid === 'random') {
+          // Smooth random drift between In and Out
+          const rate = 1.0 / Math.max(0.15, cfg.midDur);
+          const stepT = (sec - phaseShift * cfg.midDur) * rate + seedIdx * 1.73;
+          const i0 = Math.floor(stepT);
+          const frac = smoothstep(0, 1, stepT - i0);
+          const h0 = Math.sin(i0 * 127.1 + seedIdx * 311.7) * 0.5 + 0.5;
+          const h1 = Math.sin((i0 + 1) * 127.1 + seedIdx * 311.7) * 0.5 + 0.5;
+          wMid = cfg.midEase(clamp01(h0 + (h1 - h0) * frac));
+        } else if (normMid === 'glitch') {
+          // Digital stepped glitch snapping between In (0) and Out (1)
+          const rate = Math.max(4, Math.round(16 / Math.max(0.15, cfg.midDur)));
+          const quant = Math.floor((sec - phaseShift * cfg.midDur) * rate);
+          const hA = Math.sin(quant * 9187 + seedIdx * 1597);
+          const hB = Math.cos(quant * 4721 + seedIdx * 883);
+          wMid = Math.abs(hA) > 0.42 ? clamp01(0.35 + 0.65 * Math.abs(hB)) : 0.0;
+        }
+
+        st.offX += MI.posX + (MO.posX - MI.posX) * wMid;
+        st.offY += MI.posY + (MO.posY - MI.posY) * wMid;
+        st.offZ += MI.posZ + (MO.posZ - MI.posZ) * wMid;
+        st.rotX += MI.rotX + (MO.rotX - MI.rotX) * wMid;
+        st.rotY += MI.rotY + (MO.rotY - MI.rotY) * wMid;
+        st.rot  += MI.rot  + (MO.rot  - MI.rot)  * wMid;
+        const scM = Math.max(0, MI.scl + (MO.scl - MI.scl) * wMid);
+        st.scaleX *= scM;
+        st.scaleY *= scM;
+        const opM = clamp01(MI.op + (MO.op - MI.op) * wMid);
+        st.alpha *= opM;
+      }
+    }
+
+    // 3. OUT (strictly active ONLY when normOut !== 'none', additive on top of IN + MIDDLE)
     if (normOut !== 'none' && normOut !== 'typewriter' && sec >= cfg.outStartSec) {
       const tOut = (sec - cfg.outStartSec) - idxOut * cfg.outStep;
       const d = cfg.outUnitDur;
-      if (tOut >= d) {
-        st.alpha = 0;
-        return st;
-      }
-      if (cfg.aOut.active && UNIT_OUT_TYPES[normOut] && tOut > 0) {
-        // Mirror ease for exit: slow start -> fast end
-        amtOut = 1 - (normOut === 'overshoot' ? TEXT_EASES.back : cfg.aOut.ease)(1 - clamp01(tOut / d));
-      } else if (tOut > 0) {
-        const prog = Math.min(1.0, tOut / d);
-
-        if (normOut === 'fade') {
-          st.alpha = Math.min(st.alpha, Math.max(0, 1.0 - Math.pow(prog, 1.4)));
-        } else if (normOut === 'glitch') {
-          const quant = Math.floor(tOut * 20);
-          const hash = Math.sin(quant * 9999 + charIndex * 1337);
-          const hash2 = Math.cos(quant * 4321 + charIndex * 777);
-          if (Math.abs(hash) > 0.35) {
-            st.offX += hash * fontSize * 0.2;
-            st.offY += hash2 * fontSize * 0.12;
-            st.scaleX *= 1.0 + hash * 0.1;
+      if (tOut > 0) {
+        const uOut = clamp01(tOut / d);
+        if (normOut === 'glitch') {
+          if (tOut < d) {
+            const quant = Math.floor(tOut * 20);
+            const hash = Math.sin(quant * 9999 + charIndex * 1337);
+            const hash2 = Math.cos(quant * 4321 + charIndex * 777);
+            if (Math.abs(hash) > 0.35) {
+              st.offX += hash * fontSize * 0.2;
+              st.offY += hash2 * fontSize * 0.12;
+              st.scaleX *= 1.0 + hash * 0.1;
+            }
           }
-          st.alpha = Math.min(st.alpha, Math.max(0, 1.0 - Math.pow(prog, 1.3)));
+          if (!cfg.aOut.active) {
+            st.alpha *= (tOut >= d) ? 0 : Math.max(0, 1.0 - Math.pow(uOut, 1.3));
+          } else {
+            amtOut = (tOut >= d) ? 1.0 : (1.0 - cfg.aOut.ease(1.0 - uOut));
+          }
+        } else if (normOut === 'bounce') {
+          if (tOut >= d) {
+            amtOut = 1.0;
+          } else {
+            const uRem = 1.0 - uOut;
+            const tRem = Math.max(0, d - tOut);
+            const tail = 1 - smoothstep(0.5, 1, uRem);
+            const spring = Math.cos(cfg.freq * tRem * 2 * Math.PI) / Math.exp(cfg.decay * tRem);
+            const k = spring >= 0 ? 1 : Math.min(2, cfg.amp / 0.6);
+            amtOut = spring * k * tail;
+          }
+        } else if (normOut === 'overshoot') {
+          amtOut = (tOut >= d) ? 1.0 : (1.0 - TEXT_EASES.back(1.0 - uOut));
+        } else if (cfg.aOut.active) {
+          amtOut = (tOut >= d) ? 1.0 : (1.0 - cfg.aOut.ease(1.0 - uOut));
         }
       }
     }
 
-    // ── Text Animator: IN = "Animate From", OUT = "Animate To" (independent values) ──
+    // Apply IN ("From") and OUT ("To") offsets uniformly across Position, Rotation, Scale, AND Opacity
     const A = cfg.aIn, O = cfg.aOut;
-    if (amtIn !== 0) {
-      st.offX += A.posX * amtIn;
-      st.offY += A.posY * amtIn;
-      st.rot  += A.rot * amtIn;
-      const sc = Math.max(0, 1 + (A.scl - 1) * amtIn);
-      st.scaleX *= sc; st.scaleY *= sc;
-      st.alpha *= clamp01(1 - (1 - A.op) * clamp01(amtIn));
+    if (normIn !== 'none' && A.active) {
+      if (amtIn !== 0) {
+        st.offX += A.posX * amtIn;
+        st.offY += A.posY * amtIn;
+        st.offZ += A.posZ * amtIn;
+        st.rotX += A.rotX * amtIn;
+        st.rotY += A.rotY * amtIn;
+        st.rot  += A.rot  * amtIn;
+        const sc = Math.max(0, 1 + (A.scl - 1) * amtIn);
+        st.scaleX *= sc; st.scaleY *= sc;
+      }
+      if (A.hasOpacity) {
+        const tIn = sec - cfg.inStep * idxIn;
+        const amtOpIn = (normIn === 'bounce' && tIn > 0 && cfg.freq * tIn >= 0.25) ? 0.0 : clamp01(amtIn);
+        st.alpha *= clamp01(1.0 + (A.op - 1.0) * amtOpIn);
+      }
     }
-    if (amtOut !== 0) {
-      st.offX += O.posX * amtOut;
-      st.offY += O.posY * amtOut;
-      st.rot  += O.rot * amtOut;
-      const sc = Math.max(0, 1 + (O.scl - 1) * amtOut);
-      st.scaleX *= sc; st.scaleY *= sc;
-      st.alpha *= clamp01(1 - (1 - O.op) * clamp01(amtOut));
+    if (normOut !== 'none' && O.active) {
+      if (amtOut !== 0) {
+        st.offX += O.posX * amtOut;
+        st.offY += O.posY * amtOut;
+        st.offZ += O.posZ * amtOut;
+        st.rotX += O.rotX * amtOut;
+        st.rotY += O.rotY * amtOut;
+        st.rot  += O.rot  * amtOut;
+        const sc = Math.max(0, 1 + (O.scl - 1) * amtOut);
+        st.scaleX *= sc; st.scaleY *= sc;
+      }
+      if (O.hasOpacity) {
+        const tRem = cfg.outUnitDur - ((sec - cfg.outStartSec) - idxOut * cfg.outStep);
+        const amtOpOut = (normOut === 'bounce' && tRem > 0 && cfg.freq * tRem >= 0.25) ? 0.0 : clamp01(amtOut);
+        st.alpha *= clamp01(1.0 + (O.op - 1.0) * amtOpOut);
+      }
     }
 
     return st;
   }
 
 
+  const _scratchGlyphAnim2D = { offX: 0, offY: 0, offZ: 0, scaleX: 1, scaleY: 1, alpha: 1, rotX: 0, rotY: 0, rot: 0 };
+
   class FishTextEngine {
     // Registry access — consumed by editor.js renderTextPresetsGrid / addTextLayer
     static get PRESETS() { return _textPresetRegistry; }
     static get ANIMATIONS() { return ANIMATION_IN_TYPES; }
     static get ANIMATION_IN_TYPES() { return ANIMATION_IN_TYPES; }
+    static get ANIMATION_MID_TYPES() { return ANIMATION_MID_TYPES; }
     static get ANIMATION_OUT_TYPES() { return ANIMATION_OUT_TYPES; }
     static get DEFAULT_PROPS() { return DEFAULT_TEXT_PROPS; }
 
@@ -457,6 +682,48 @@
         layer._cachedTextContent = layer.text;
       }
       const p = layer._cachedTextProps;
+      const isAdv3D = Boolean(typeof window !== 'undefined' && window.Fish3DText && typeof window.Fish3DText.isAdvance3DActive === 'function' && window.Fish3DText.isAdvance3DActive(layer));
+      if (layer._lastRenderedAdv3D !== isAdv3D) {
+        layer._textDirty = true;
+        layer._lastRenderedAdv3D = isAdv3D;
+      }
+
+      // Advance 3D Mesh Fast-Path: geometry renders directly via WebGL VBOs/VAOs in Fish3DText.
+      // Keep _textPadX/_textPadY = 0 so wireframe and 3D mesh share identical 1:1 unpadded bounds,
+      // and draw a tiny 1-shot preview only when text changes so timeline micro-thumbnails stay sharp.
+      if (isAdv3D) {
+        if (layer._textDirty && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+          window.Fish3DText.invalidateLayerMesh(layer);
+        }
+        layer._textPadX = 0;
+        layer._textPadY = 0;
+        layer._textNaturalW = Math.max(1, Math.round(targetW || 320));
+        layer._textNaturalH = Math.max(1, Math.round(targetH || 100));
+        layer._textResScaleApplied = 1.0;
+        const fast3dKey = '3d_' + layer._cachedTextPKey;
+        if (!layer._textDirty && canvas._lastRenderKey === fast3dKey && canvas.width > 0 && canvas.height > 0) {
+          return canvas;
+        }
+        const tw = 128;
+        const th = 64;
+        if (canvas.width !== tw || canvas.height !== th) {
+          canvas.width = tw;
+          canvas.height = th;
+        }
+        ctx.clearRect(0, 0, tw, th);
+        ctx.save();
+        ctx.font = (p.fontStyle || 'normal') + ' ' + (p.fontWeight || '700') + ' 22px ' + (p.fontFamily || 'Cal Sans');
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = p.fillColor || '#ffffff';
+        const firstLine = String(p.text || 'Text').split('\n')[0].slice(0, 16);
+        ctx.fillText(firstLine, tw * 0.5, th * 0.5);
+        ctx.restore();
+        canvas._lastRenderKey = fast3dKey;
+        canvas._contentVersion = (canvas._contentVersion || 0) + 1;
+        layer._textDirty = false;
+        return canvas;
+      }
 
       const MAX_BUFFER_DIM = 4096;
       const baseFontSize = Number(p.fontSize) || 64;
@@ -471,26 +738,27 @@
       const normIn = normalizeAnimIn(effectiveAnimIn);
       const inDur = Math.max(0.1, Number(p.animInDuration || p.animDuration) || 0.8);
 
+      const normMid = normalizeAnimMid(p.animMid || 'none');
+
       const effectiveAnimOut = p.animOut || 'none';
       const normOut = normalizeAnimOut(effectiveAnimOut);
       const outDur = Math.max(0.1, Number(p.animOutDuration) || 0.6);
       const outStartSec = Math.max(inDur, clipDur - outDur);
 
-      // Fast-path: if text is static or resting in steady state and properties did not change, bypass re-rendering
-      const isContinuous = (normIn === 'glitch' || normOut === 'glitch');
+      const isContinuous = (normIn === 'glitch' || normOut === 'glitch' || normMid !== 'none');
       const projFps = (typeof window.getProjectFps === 'function') ? window.getProjectFps() : 60;
       const quant = Math.max(30, Math.round(projFps * 2));
       const timeKey = isSubSample
         ? ('sub_' + Math.round(localSec * 24000))
         : (isContinuous
             ? Math.round(localSec * quant)
-            : (normIn === 'none' && normOut === 'none'
+            : ((normIn === 'none' && normOut === 'none')
                 ? 'static'
                 : ((localSec >= inDur && (normOut === 'none' || localSec < outStartSec))
                     ? 'steady'
                     : Math.round(localSec * quant))));
 
-      const pKey = layer._cachedTextPKey;
+      const pKey = layer._cachedTextPKey + (layer.is3D ? '_3d1' : '_3d0');
       const _mbE = (typeof window !== 'undefined') ? window.FishMotionBlurEngine : null;
       let mbSig = '0';
       if (_mbE && layer && typeof _mbE.isLayerActive === 'function' && _mbE.isLayerActive(layer)) {
@@ -526,9 +794,26 @@
 
       // Extra canvas padding so characters can animate/bounce freely outside the text box without clipping (AE style)
       // Clamped to safe range to avoid GPU texture overflow
-      const maxAnimOffsetY = Math.max(Math.abs(Number(p.animPosY) || 0), Math.abs(Number(p.animOutPosY) || 0));
-      const maxAnimOffsetX = Math.max(Math.abs(Number(p.animPosX) || 0), Math.abs(Number(p.animOutPosX) || 0));
-      const maxScale = Math.max(1, (Number(p.animScale) || 100) / 100, (Number(p.animOutScale) || 100) / 100);
+      const maxAnimOffsetY = Math.max(
+        Math.abs(Number(p.animPosY) || 0),
+        Math.abs(Number(p.animOutPosY) || 0),
+        Math.abs(Number(p.animMidInPosY) || 0),
+        Math.abs(Number(p.animMidOutPosY) || 0)
+      );
+      const maxAnimOffsetX = Math.max(
+        Math.abs(Number(p.animPosX) || 0),
+        Math.abs(Number(p.animOutPosX) || 0),
+        Math.abs(Number(p.animMidInPosX) || 0),
+        Math.abs(Number(p.animMidOutPosX) || 0),
+        layer.is3D ? Math.max(Math.abs(Number(p.animPosZ) || 0), Math.abs(Number(p.animOutPosZ) || 0), Math.abs(Number(p.animMidInPosZ) || 0), Math.abs(Number(p.animMidOutPosZ) || 0)) * 0.45 : 0
+      );
+      const maxScale = Math.max(
+        1,
+        (Number(p.animScale) || 100) / 100,
+        (Number(p.animOutScale) || 100) / 100,
+        (Number(p.animMidInScale) || 100) / 100,
+        (Number(p.animMidOutScale) || 100) / 100
+      );
 
       const baseAnimPadX = Math.ceil(Math.max(fontSize * maxScale * 0.75, 40 * resScale));
       const baseAnimPadY = Math.ceil(Math.max(fontSize * maxScale * 1.0, 60 * resScale));
@@ -621,7 +906,7 @@
         for (let i = 0; i < fullText.length; i++) unitIndexByChar.push(i);
       }
 
-      const animCfg = buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, fontSize, resScale);
+      const animCfg = buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, fontSize, resScale, Boolean(layer && layer.is3D), clipDur);
 
       // Full styled glyph (long shadow, glow, drop shadow, stroke, fill) at origin = glyph center.
       const paintGlyph = (g, ch, chW) => {
@@ -734,11 +1019,13 @@
         const rad = Math.min((p.badgeRadius !== undefined ? p.badgeRadius : 12) * resScale, boxH / 2);
 
         let badgeAlpha = 1.0;
-        if (normIn !== 'none' && localSec < inDur) {
-          badgeAlpha = Math.min(1.0, Math.max(0, localSec / Math.max(0.05, inDur * 0.4)));
-        } else if (normOut !== 'none' && localSec >= outStartSec) {
-          const outProg = Math.min(1.0, Math.max(0, (localSec - outStartSec) / outDur));
-          badgeAlpha = Math.max(0, 1.0 - Math.pow(outProg, 1.6));
+        if (normIn !== 'none' && animCfg.aIn.hasOpacity && localSec < inDur) {
+          const uB = clamp01(localSec / inDur);
+          badgeAlpha *= clamp01(1.0 + (animCfg.aIn.op - 1.0) * (1.0 - animCfg.aIn.ease(uB)));
+        }
+        if (normOut !== 'none' && animCfg.aOut.hasOpacity && localSec >= outStartSec) {
+          const uBOut = clamp01((localSec - outStartSec) / outDur);
+          badgeAlpha *= clamp01(1.0 + (animCfg.aOut.op - 1.0) * (1.0 - animCfg.aOut.ease(1.0 - uBOut)));
         }
         ctx.globalAlpha = badgeAlpha;
 
@@ -796,17 +1083,17 @@
             continue;
           }
 
-          // ── Unified glyph animation (IN + OUT) — AE-style overlapping range ──
+          // Unified glyph animation (IN + MIDDLE + OUT) with Classic 3D perspective support
           const animIndex = unitIndexByChar[charIndex] !== undefined ? unitIndexByChar[charIndex] : charIndex;
-          const anim = evalGlyphAnim(animCfg, localSec, animIndex, charIndex);
+          const anim = evalGlyphAnim(animCfg, localSec, animIndex, charIndex, _scratchGlyphAnim2D);
           const offX = anim.offX;
           const offY = anim.offY;
+          const offZ = anim.offZ || 0;
           const scaleX = anim.scaleX;
           const scaleY = anim.scaleY;
-          let charAlpha = anim.alpha;
-          if (isInteracting) {
-            charAlpha = Math.max(0.6, charAlpha);
-          }
+          const charAlpha = anim.alpha;
+          const charRotX = anim.rotX || 0;
+          const charRotY = anim.rotY || 0;
           const charRotation = anim.rot;
 
           if (charAlpha <= 0.001) {
@@ -814,19 +1101,47 @@
             continue;
           }
 
+          const focal = 1000 * resScale;
+          if (animCfg.is3D && offZ >= focal - 40 * resScale) {
+            curX += chW;
+            continue;
+          }
+
           ctx.save();
           ctx.globalAlpha = charAlpha;
 
-          const renderX = curX + (chW / 2) + offX;
-          const renderY = curY + offY;
+          const baseX = curX + (chW / 2) + offX;
+          const baseY = curY + offY;
 
-          ctx.translate(renderX, renderY);
-          if (charRotation !== 0) ctx.rotate(charRotation * Math.PI / 180);
-          if (scaleX !== 1.0 || scaleY !== 1.0) {
-            ctx.scale(scaleX, scaleY);
+          if (animCfg.is3D && (offZ !== 0 || charRotX !== 0 || charRotY !== 0)) {
+            const pScale = focal / Math.max(40 * resScale, focal - offZ);
+            const projX = cx + (baseX - cx) * pScale;
+            const projY = cy + (baseY - cy) * pScale;
+            const deg = Math.PI / 180;
+            const cxA = Math.cos(charRotX * deg), sxA = Math.sin(charRotX * deg);
+            const cyA = Math.cos(charRotY * deg), syA = Math.sin(charRotY * deg);
+            const czA = Math.cos(charRotation * deg), szA = Math.sin(charRotation * deg);
+            const r00 = czA * cyA;
+            const r10 = szA * cyA;
+            const r01 = czA * syA * sxA - szA * cxA;
+            const r11 = szA * syA * sxA + czA * cxA;
+            ctx.transform(
+              pScale * r00 * scaleX,
+              pScale * r10 * scaleX,
+              pScale * r01 * scaleY,
+              pScale * r11 * scaleY,
+              projX,
+              projY
+            );
+          } else {
+            ctx.translate(baseX, baseY);
+            if (charRotation !== 0) ctx.rotate(charRotation * Math.PI / 180);
+            if (scaleX !== 1.0 || scaleY !== 1.0) {
+              ctx.scale(scaleX, scaleY);
+            }
           }
 
-          if (useSprites) {
+          if (useSprites || (charAlpha < 0.999 && (isStrokeOn || p.shadowEnabled || p.longShadow || p.neonGlow))) {
             const sp = getGlyphSprite(ch, chW);
             if (sp && sp.c && sp.c.width > 0 && sp.c.height > 0) {
               ctx.drawImage(sp.c, -sp.ox, -sp.oy);
@@ -882,12 +1197,13 @@
               const seg = (g1, g2) => {
                 const dx = Number.isFinite(g2.offX - g1.offX) ? (g2.offX - g1.offX) : 0;
                 const dy = Number.isFinite(g2.offY - g1.offY) ? (g2.offY - g1.offY) : 0;
-                const dr = Number.isFinite(g2.rot - g1.rot) ? Math.abs(g2.rot - g1.rot) : 0;
+                const dz = Number.isFinite((g2.offZ || 0) - (g1.offZ || 0)) ? ((g2.offZ || 0) - (g1.offZ || 0)) * 0.65 : 0;
+                const dr = (Math.abs((g2.rot || 0) - (g1.rot || 0)) + Math.abs((g2.rotX || 0) - (g1.rotX || 0)) + Math.abs((g2.rotY || 0) - (g1.rotY || 0)));
                 const ds = Math.max(
                   Number.isFinite(g2.scaleX - g1.scaleX) ? Math.abs(g2.scaleX - g1.scaleX) : 0,
                   Number.isFinite(g2.scaleY - g1.scaleY) ? Math.abs(g2.scaleY - g1.scaleY) : 0
                 );
-                return Math.hypot(dx, dy) + dr * Math.PI / 180 * fontSize * 0.5 + ds * fontSize * 0.5;
+                return Math.hypot(dx, dy, dz) + dr * Math.PI / 180 * fontSize * 0.5 + ds * fontSize * 0.5;
               };
               const travel = seg(a, b) + seg(b, c);
               if (Number.isFinite(travel) && travel > maxTravel) maxTravel = travel;
@@ -965,9 +1281,69 @@
   }
 
   FishTextEngine.normalizeAnimIn = normalizeAnimIn;
+  const _probeCfg = { aIn: {}, aMidIn: {}, aMidOut: {}, aOut: {} };
+  const _probeA = { offX: 0, offY: 0, offZ: 0, scaleX: 1, scaleY: 1, alpha: 1, rotX: 0, rotY: 0, rot: 0 };
+  const _probeB = { offX: 0, offY: 0, offZ: 0, scaleX: 1, scaleY: 1, alpha: 1, rotX: 0, rotY: 0, rot: 0 };
+  const _probeC = { offX: 0, offY: 0, offZ: 0, scaleX: 1, scaleY: 1, alpha: 1, rotX: 0, rotY: 0, rot: 0 };
+
+  FishTextEngine.normalizeAnimMid = normalizeAnimMid;
   FishTextEngine.normalizeAnimOut = normalizeAnimOut;
   FishTextEngine.buildAnimConfig = buildAnimConfig;
   FishTextEngine.evalGlyphAnim = evalGlyphAnim;
+  FishTextEngine.evalGlyphAtTime = function (p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, baseFontSize, localSec, unitIdx, charIdx, is3D = false, clipDur = 5) {
+    const cfg = buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, baseFontSize, 1.0, is3D, clipDur);
+    return evalGlyphAnim(cfg, localSec, unitIdx, charIdx);
+  };
+  FishTextEngine.estimateGlyphShutterTravel = function (layer, localT0, localT1, clipDur = 5) {
+    if (!layer || !layer.textProps) return 0;
+    const p = layer.textProps;
+    const normIn = normalizeAnimIn(p.animIn || p.animation || 'none');
+    const normMid = normalizeAnimMid(p.animMid || 'none');
+    const normOut = normalizeAnimOut(p.animOut || 'none');
+    if (normIn === 'none' && normMid === 'none' && normOut === 'none') return 0;
+    const baseFontSize = Math.max(8, Number(p.fontSize) || 64);
+    const inDur = Math.max(0.1, Number(p.animInDuration || p.animDuration) || 0.8);
+    const outDur = Math.max(0.1, Number(p.animOutDuration) || 0.6);
+    const safeDur = Math.max(inDur, Number(clipDur) || 5);
+    const outStartSec = Math.max(inDur, safeDur - outDur);
+    const rawText = (p.text !== undefined && p.text !== null && String(p.text).length > 0) ? String(p.text) : 'Text';
+    let totalChars = 0;
+    let lineCount = 1;
+    for (let i = 0; i < rawText.length; i++) {
+      if (rawText.charCodeAt(i) === 10) lineCount++;
+      else totalChars++;
+    }
+    if (totalChars < 1) totalChars = 1;
+    const animTarget = p.animTarget || 'character';
+    let totalUnits = totalChars;
+    if (animTarget === 'line') totalUnits = lineCount;
+    else if (animTarget === 'word') totalUnits = Math.max(1, rawText.trim().split(/\s+/).length);
+    const cfg = buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, baseFontSize, 1.0, Boolean(layer.is3D), safeDur, _probeCfg);
+    const probeN = Math.min(totalChars, 24);
+    const tMid = (localT0 + localT1) * 0.5;
+    let maxTravel = 0;
+    const radScale = (Math.PI / 180) * baseFontSize * 0.55;
+    const sclScale = baseFontSize * 0.5;
+    const segTravel = (g1, g2) => {
+      const dx = g2.offX - g1.offX;
+      const dy = g2.offY - g1.offY;
+      const dz = (g2.offZ - g1.offZ) * 0.85;
+      const dr = Math.abs(g2.rot - g1.rot) + Math.abs(g2.rotX - g1.rotX) + Math.abs(g2.rotY - g1.rotY);
+      const ds = Math.max(Math.abs(g2.scaleX - g1.scaleX), Math.abs(g2.scaleY - g1.scaleY));
+      const da = Math.abs(g2.alpha - g1.alpha);
+      return Math.hypot(dx, dy, dz) + dr * radScale + ds * sclScale + da * 24;
+    };
+    for (let i = 0; i < probeN; i++) {
+      const ci = Math.floor((i * totalChars) / probeN);
+      const ui = totalUnits < totalChars ? Math.min(totalUnits - 1, Math.floor((ci * totalUnits) / totalChars)) : ci;
+      const a = evalGlyphAnim(cfg, localT0, ui, ci, _probeA);
+      const b = evalGlyphAnim(cfg, tMid, ui, ci, _probeB);
+      const c = evalGlyphAnim(cfg, localT1, ui, ci, _probeC);
+      const tr = segTravel(a, b) + segTravel(b, c);
+      if (tr > maxTravel) maxTravel = tr;
+    }
+    return maxTravel;
+  };
 
   // Export to global window
   window.FishTextEngine = FishTextEngine;

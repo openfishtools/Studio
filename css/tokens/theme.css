@@ -1,7 +1,6 @@
 /* ==========================================================================
    THEME.CSS - Color Tokens, Theming Variables, and Typography
-   Default Palette: OpenFishTools Matcha Tea (1:1 Matched Tokens)
-   bg: #0d1109 | surface: #151a0f | surface2: #1d2415 | border: #2a3321 | accent: #98ce7b
+   Default Palette: Studio Sage (1:1 Logo Palette) + Full Surface Themes & AMOLED
    ========================================================================== */
 
 /* --- Cal Sans Regular / SemiBold Web Font --- */
@@ -62,47 +61,49 @@ textarea,
 }
 
 :root {
-  /* --- Brand & Primary Accent Colors (Default: Studio Sage — 1:1 Logo Palette) --- */
-  --color-primary: #c7dc9c;             /* Logo Highlight Sage-Lime */
-  --color-primary-hover: #d8e9b5;       /* Soft Bright Sage Hover */
-  --color-primary-active: #9cb477;      /* Logo Secondary Leaf Active */
-  --color-accent: #9cb477;              /* Secondary Sage Accent */
-  --color-accent-subtle: #6e8254;       /* Muted Olive Accent */
-  --color-danger: #ef4444;              /* Destructive Red Token */
-  --color-danger-hover: #dc2626;        /* Destructive Red Hover */
+  /* --- Brand & Primary Accent Colors (Default: Studio Sage) --- */
+  --color-primary: #c7dc9c;
+  --color-primary-hover: #d8e9b5;
+  --color-primary-active: #9cb477;
+  --color-accent: #9cb477;
+  --color-accent-subtle: #6e8254;
+  --accent-subtle: rgba(199, 220, 156, 0.18);
+  --color-danger: #ef4444;
+  --color-danger-hover: #dc2626;
   --color-danger-bg: rgba(239, 68, 68, 0.15);
-  --color-danger-text: #ffffff;         /* Crisp High-Contrast Text on Danger */
+  --color-danger-text: #ffffff;
 
-  /* --- Surface & Background Colors (Logo Surface #212a1a & Base #151b10) --- */
-  --bg-canvas: #151b10;                 /* Logo Base Canvas */
-  --bg-dashboard: #1b2315;              /* Elevated Moss Surface 1 */
-  --bg-panel: #212a1a;                  /* Exact Logo Surface 2 */
-  --bg-panel-hover: #2b3622;            /* Panel Hover Background */
-  --bg-panel-active: #1b2315;           /* Panel Active Background */
-  --bg-panel-inner: #1b2315;            /* Inner Item Background */
-  --bg-panel-inner-hover: #2b3622;      /* Inner Item Hover */
-  --bg-timeline: #181f13;               /* Timeline Surface */
-  --bg-preview: #0f140b;                /* Preview Well */
-  
+  /* --- Surface & Background Colors --- */
+  --bg-canvas: #151b10;
+  --bg-dashboard: #1b2315;
+  --bg-panel: #212a1a;
+  --bg-panel-hover: #2b3622;
+  --bg-panel-active: #1b2315;
+  --bg-panel-inner: #1b2315;
+  --bg-panel-inner-hover: #2b3622;
+  --bg-timeline: #181f13;
+  --bg-preview: #0f140b;
+  --overlay-backdrop: rgba(10, 14, 8, 0.76);
+
   /* --- Badge & Tag Colors --- */
-  --badge-prealpha-bg: #2b3622;         /* Sage Pill */
-  --badge-prealpha-text: #c7dc9c;       /* Bright Sage Pill Text */
-  --badge-count-bg: #c7dc9c;           /* Solid Sage Fill Badge */
-  --badge-count-text: #212a1a;         /* Dark Text on Sage Badge */
+  --badge-prealpha-bg: #2b3622;
+  --badge-prealpha-text: #c7dc9c;
+  --badge-count-bg: #c7dc9c;
+  --badge-count-text: #212a1a;
 
   /* --- Timeline Track Accent Tokens --- */
-  --track-video: #c7dc9c;               /* Video Track Logo Highlight */
-  --track-video-dark: #6e8254;          /* Video Track Hidden Shade */
-  --track-image: #d8e9b5;               /* Image Track Light Sage */
-  --track-image-dark: #6e8254;          /* Image Track Hidden Shade */
-  --track-audio: #b3ca89;               /* Audio Track Soft Olive */
-  --track-audio-dark: #6e8254;          /* Audio Track Hidden Shade */
-  --track-adj: #9cb477;                 /* Adjustment Track Logo Shadow */
-  --track-adj-dark: #4c5d39;            /* Adjustment Track Hidden Shade */
-  --track-color: #e4f0ca;               /* Color / Solid Track Pale Sage */
-  --track-color-dark: #748c5a;          /* Color Track Hidden Shade */
-  --track-text: #d5e6b1;                /* Text Track Luminous Sage */
-  --track-text-dark: #6e8254;           /* Text Track Hidden Shade */
+  --track-video: #c7dc9c;
+  --track-video-dark: #6e8254;
+  --track-image: #d8e9b5;
+  --track-image-dark: #6e8254;
+  --track-audio: #b3ca89;
+  --track-audio-dark: #6e8254;
+  --track-adj: #9cb477;
+  --track-adj-dark: #4c5d39;
+  --track-color: #e4f0ca;
+  --track-color-dark: #748c5a;
+  --track-text: #d5e6b1;
+  --track-text-dark: #6e8254;
 
   /* --- Tech Grid Overlay Colors --- */
   --grid-line-thin: rgba(199, 220, 156, 0.22);
@@ -117,13 +118,13 @@ textarea,
   --logo-accent: #c7dc9c;
 
   /* --- Typography Colors --- */
-  --text-primary: #c7dc9c;              /* Main Logo Sage Header/Accent */
-  --text-secondary: #e2eecc;            /* Crisp High-Contrast Secondary Text */
-  --text-muted: #b4c49c;                /* Clean Soft Sage Secondary Text */
-  --text-dim: #7f9463;                  /* Earthy Muted Indicator */
+  --text-primary: #c7dc9c;
+  --text-secondary: #e2eecc;
+  --text-muted: #b4c49c;
+  --text-dim: #7f9463;
 
   /* --- Flat Styling (No blur, no glow, no drop shadow) --- */
-  --border-panel: #313d27;              /* Solid Panel & Divider Border */
+  --border-panel: #313d27;
   --border-subtle: rgba(199, 220, 156, 0.26);
   --border-focus: #c7dc9c;
   --shadow-panel: none;
@@ -131,27 +132,223 @@ textarea,
   --shadow-active: none;
   --shadow-popover: none;
 
-  /* --- Dedicated Keyframe Theme Tokens (100% Theme-Native & High-Contrast) --- */
-  --kf-default-bg: #151b10;            /* Dark surface core */
-  --kf-default-border: #a5b39a;        /* Soft sage outline */
-  --kf-active-bg: #9cb477;             /* Logo sage solid diamond */
-  --kf-active-border: #0f140b;         /* Sharp dark perimeter outline */
-  --kf-selected-bg: #ffffff;           /* Luminous clean white diamond - 100% pops without foreign colors */
-  --kf-selected-border: #0f140b;       /* Solid dark border for needle-sharp definition */
-  --kf-selected-dot: #9cb477;          /* Sage green center anchor dot */
+  /* --- Dedicated Keyframe Theme Tokens --- */
+  --kf-default-bg: #151b10;
+  --kf-default-border: #a5b39a;
+  --kf-active-bg: #9cb477;
+  --kf-active-border: #0f140b;
+  --kf-selected-bg: #ffffff;
+  --kf-selected-border: #0f140b;
+  --kf-selected-dot: #9cb477;
 
   /* --- Font Families --- */
   --font-brand: 'Cal Sans', sans-serif;
   --font-mono: 'Cal Sans', sans-serif;
 }
 
-/* Optional Alternate Accents (accent-only: bg stays dark moss, only accent hue changes) */
+/* Global visibility helper shared across dashboard, mobile editor, and desktop workstation */
+.is-hidden {
+  display: none !important;
+}
+
+/* ==========================================================================
+   FULL UI SURFACE + ACCENT THEMES
+   Every theme defines complete surface, panel, timeline, preview, border, and accent tokens.
+   ========================================================================== */
+
+/* 2. True AMOLED (Pitch Black #000000 + Crisp Monochrome White) */
+[data-theme="amoled"] {
+  --bg-canvas: #000000;
+  --bg-dashboard: #050506;
+  --bg-panel: #0b0b0e;
+  --bg-panel-hover: #16161b;
+  --bg-panel-active: #050506;
+  --bg-panel-inner: #070709;
+  --bg-panel-inner-hover: #16161b;
+  --bg-timeline: #030304;
+  --bg-preview: #000000;
+  --overlay-backdrop: rgba(0, 0, 0, 0.86);
+  --border-panel: #222228;
+  --border-subtle: rgba(244, 244, 245, 0.22);
+  --border-focus: #ffffff;
+  --color-primary: #f4f4f5;
+  --color-primary-hover: #ffffff;
+  --color-primary-active: #d4d4d8;
+  --color-accent: #d4d4d8;
+  --color-accent-subtle: #71717a;
+  --accent-subtle: rgba(244, 244, 245, 0.16);
+  --badge-prealpha-bg: #16161b;
+  --badge-prealpha-text: #f4f4f5;
+  --badge-count-bg: #f4f4f5;
+  --badge-count-text: #000000;
+  --track-video: #e4e4e7;
+  --track-video-dark: #52525b;
+  --track-image: #f4f4f5;
+  --track-image-dark: #52525b;
+  --track-audio: #d4d4d8;
+  --track-audio-dark: #52525b;
+  --track-adj: #a1a1aa;
+  --track-adj-dark: #3f3f46;
+  --track-color: #ffffff;
+  --track-color-dark: #52525b;
+  --track-text: #e4e4e7;
+  --track-text-dark: #52525b;
+  --grid-line-thin: rgba(244, 244, 245, 0.18);
+  --grid-line-major: rgba(244, 244, 245, 0.42);
+  --grid-crosshair: #ffffff;
+  --grid-dot: rgba(244, 244, 245, 0.60);
+  --logo-base: #000000;
+  --logo-surface: #0b0b0e;
+  --logo-shadow: #a1a1aa;
+  --logo-accent: #ffffff;
+  --text-primary: #f4f4f5;
+  --text-secondary: #e4e4e7;
+  --text-muted: #a1a1aa;
+  --text-dim: #71717a;
+  --kf-default-bg: #000000;
+  --kf-default-border: #a1a1aa;
+  --kf-active-bg: #f4f4f5;
+  --kf-active-border: #000000;
+  --kf-selected-border: #000000;
+  --kf-selected-dot: #18181b;
+}
+
+/* 3. AMOLED Matcha (Pitch Black #000000 + Luminous Matcha Lime) */
+[data-theme="amoled-matcha"] {
+  --bg-canvas: #000000;
+  --bg-dashboard: #050704;
+  --bg-panel: #0a0e08;
+  --bg-panel-hover: #141c10;
+  --bg-panel-active: #050704;
+  --bg-panel-inner: #070a05;
+  --bg-panel-inner-hover: #141c10;
+  --bg-timeline: #030502;
+  --bg-preview: #000000;
+  --overlay-backdrop: rgba(0, 0, 0, 0.86);
+  --border-panel: #1f2a19;
+  --border-subtle: rgba(174, 243, 128, 0.24);
+  --border-focus: #aef380;
+  --color-primary: #aef380;
+  --color-primary-hover: #c4f99b;
+  --color-primary-active: #95df64;
+  --color-accent: #95df64;
+  --color-accent-subtle: #5f7c4b;
+  --accent-subtle: rgba(174, 243, 128, 0.16);
+  --badge-prealpha-bg: #141c10;
+  --badge-prealpha-text: #aef380;
+  --badge-count-bg: #aef380;
+  --badge-count-text: #000000;
+  --track-video: #aef380;
+  --track-video-dark: #546e42;
+  --track-image: #c4f99b;
+  --track-image-dark: #546e42;
+  --track-audio: #bbf29b;
+  --track-audio-dark: #546e42;
+  --track-adj: #95df64;
+  --track-adj-dark: #3d5230;
+  --track-color: #dcfbc0;
+  --track-color-dark: #5f7c4b;
+  --track-text: #c8ff8c;
+  --track-text-dark: #546e42;
+  --grid-line-thin: rgba(174, 243, 128, 0.20);
+  --grid-line-major: rgba(174, 243, 128, 0.48);
+  --grid-crosshair: #aef380;
+  --grid-dot: rgba(174, 243, 128, 0.65);
+  --logo-base: #000000;
+  --logo-surface: #0a0e08;
+  --logo-shadow: #98ce7b;
+  --logo-accent: #aef380;
+  --text-primary: #aef380;
+  --text-secondary: #d8f8bf;
+  --text-muted: #9eb592;
+  --text-dim: #6c855e;
+  --kf-default-bg: #000000;
+  --kf-default-border: #8ea680;
+  --kf-active-bg: #95df64;
+  --kf-active-border: #000000;
+  --kf-selected-border: #000000;
+  --kf-selected-dot: #95df64;
+}
+
+/* 4. Graphite Slate (Neutral NLE Dark Slate + Crisp Ice Blue) */
+[data-theme="graphite"] {
+  --bg-canvas: #0e1015;
+  --bg-dashboard: #13161d;
+  --bg-panel: #181c25;
+  --bg-panel-hover: #222834;
+  --bg-panel-active: #13161d;
+  --bg-panel-inner: #13161d;
+  --bg-panel-inner-hover: #222834;
+  --bg-timeline: #11141b;
+  --bg-preview: #090b0f;
+  --overlay-backdrop: rgba(8, 10, 14, 0.80);
+  --border-panel: #2a3140;
+  --border-subtle: rgba(148, 197, 255, 0.24);
+  --border-focus: #93c5fd;
+  --color-primary: #93c5fd;
+  --color-primary-hover: #bae6fd;
+  --color-primary-active: #60a5fa;
+  --color-accent: #60a5fa;
+  --color-accent-subtle: #476b9e;
+  --accent-subtle: rgba(147, 197, 253, 0.16);
+  --badge-prealpha-bg: #222834;
+  --badge-prealpha-text: #93c5fd;
+  --badge-count-bg: #93c5fd;
+  --badge-count-text: #0e1015;
+  --track-video: #93c5fd;
+  --track-video-dark: #476b9e;
+  --track-image: #bae6fd;
+  --track-image-dark: #476b9e;
+  --track-audio: #7dd3fc;
+  --track-audio-dark: #476b9e;
+  --track-adj: #60a5fa;
+  --track-adj-dark: #334e75;
+  --track-color: #dbeafe;
+  --track-color-dark: #476b9e;
+  --track-text: #bfdbfe;
+  --track-text-dark: #476b9e;
+  --grid-line-thin: rgba(147, 197, 253, 0.20);
+  --grid-line-major: rgba(147, 197, 253, 0.46);
+  --grid-crosshair: #93c5fd;
+  --grid-dot: rgba(147, 197, 253, 0.62);
+  --logo-base: #0e1015;
+  --logo-surface: #181c25;
+  --logo-shadow: #60a5fa;
+  --logo-accent: #93c5fd;
+  --text-primary: #d8e6fa;
+  --text-secondary: #e2e8f0;
+  --text-muted: #94a3b8;
+  --text-dim: #64748b;
+  --kf-default-bg: #0e1015;
+  --kf-default-border: #94a3b8;
+  --kf-active-bg: #60a5fa;
+  --kf-active-border: #090b0f;
+  --kf-selected-border: #090b0f;
+  --kf-selected-dot: #60a5fa;
+}
+
+/* 5. Matcha Tea (Deep Forest Matcha + Vibrant Leaf) */
 [data-theme="matcha-tea"] {
+  --bg-canvas: #0f150b;
+  --bg-dashboard: #141c0f;
+  --bg-panel: #192313;
+  --bg-panel-hover: #23301b;
+  --bg-panel-active: #141c0f;
+  --bg-panel-inner: #141c0f;
+  --bg-panel-inner-hover: #23301b;
+  --bg-timeline: #12190d;
+  --bg-preview: #0a0e07;
+  --overlay-backdrop: rgba(8, 12, 6, 0.78);
+  --border-panel: #2b3b21;
+  --border-subtle: rgba(174, 243, 128, 0.26);
+  --border-focus: #aef380;
   --color-primary: #aef380;
   --color-primary-hover: #c4f99b;
   --color-primary-active: #95df64;
   --color-accent: #95df64;
   --color-accent-subtle: #6d8b57;
+  --accent-subtle: rgba(174, 243, 128, 0.18);
+  --badge-prealpha-bg: #23301b;
   --badge-prealpha-text: #aef380;
   --badge-count-bg: #aef380;
   --badge-count-text: #12170e;
@@ -171,138 +368,44 @@ textarea,
   --grid-line-major: rgba(174, 243, 128, 0.50);
   --grid-crosshair: #aef380;
   --grid-dot: rgba(174, 243, 128, 0.65);
+  --logo-base: #0f150b;
+  --logo-surface: #192313;
   --logo-shadow: #98ce7b;
   --logo-accent: #aef380;
   --text-primary: #aef380;
   --text-secondary: #d4f8b6;
   --text-muted: #b9cbb0;
   --text-dim: #799168;
-  --border-subtle: rgba(174, 243, 128, 0.26);
-  --border-focus: #aef380;
+  --kf-default-bg: #0f150b;
+  --kf-default-border: #9cb88d;
   --kf-active-bg: #98ce7b;
+  --kf-active-border: #0a0e07;
+  --kf-selected-border: #0a0e07;
   --kf-selected-dot: #98ce7b;
 }
-[data-theme="sakura-milk"] {
-  /* Brand & Accents — bright pastel pink, not dark */
-  --color-primary: #ffb3d1;
-  --color-primary-hover: #ffc4db;
-  --color-primary-active: #ff8fbb;
-  --color-accent: #ff8fbb;
-  --color-accent-subtle: #a86a83;
-  --badge-prealpha-text: #ffb3d1;
-  --badge-count-bg: #ffb3d1;
-  --badge-count-text: #2a121a;
-  --track-video: #ffb3d1;
-  --track-video-dark: #a86a83;
-  --track-image: #ffc4db;
-  --track-image-dark: #a86a83;
-  --track-audio: #ff8fbb;
-  --track-audio-dark: #a86a83;
-  --track-adj: #ff8fbb;
-  --track-adj-dark: #465a37;
-  --track-color: #ffe0ec;
-  --track-color-dark: #a86a83;
-  --track-text: #ffd6e7;
-  --track-text-dark: #a86a83;
-  --grid-line-thin: rgba(255, 179, 209, 0.22);
-  --grid-line-major: rgba(255, 179, 209, 0.50);
-  --grid-crosshair: #ffb3d1;
-  --grid-dot: rgba(255, 179, 209, 0.65);
-  --logo-shadow: #ffb3d1;
-  --logo-accent: #ffd6e7;
-  --text-primary: #ffb3d1;
-  --text-secondary: #ffe0ec;
-  --text-muted: #d8a8bc;
-  --text-dim: #a86a83;
-  --border-subtle: rgba(255, 179, 209, 0.26);
-  --border-focus: #ffb3d1;
-  --kf-active-bg: #ff8fbb;
-  --kf-selected-dot: #ff8fbb;
-}
 
-[data-theme="lemon-soda"] {
-  /* Brand & Accents — bright citrus yellow, not dark */
-  --color-primary: #ffe45e;
-  --color-primary-hover: #ffec8a;
-  --color-primary-active: #f5d632;
-  --color-accent: #f5d632;
-  --color-accent-subtle: #a68e2e;
-  --badge-prealpha-text: #ffe45e;
-  --badge-count-bg: #ffe45e;
-  --badge-count-text: #241d05;
-  --track-video: #ffe45e;
-  --track-video-dark: #a68e2e;
-  --track-image: #ffec8a;
-  --track-image-dark: #a68e2e;
-  --track-audio: #f5d632;
-  --track-audio-dark: #a68e2e;
-  --track-adj: #f5d632;
-  --track-adj-dark: #465a37;
-  --track-color: #fff3b0;
-  --track-color-dark: #a68e2e;
-  --track-text: #fff6c2;
-  --track-text-dark: #a68e2e;
-  --grid-line-thin: rgba(255, 228, 94, 0.22);
-  --grid-line-major: rgba(255, 228, 94, 0.50);
-  --grid-crosshair: #ffe45e;
-  --grid-dot: rgba(255, 228, 94, 0.65);
-  --logo-shadow: #ffe45e;
-  --logo-accent: #fff6c2;
-  --text-primary: #ffe45e;
-  --text-secondary: #fff3b0;
-  --text-muted: #e0cf7a;
-  --text-dim: #a68e2e;
-  --border-subtle: rgba(255, 228, 94, 0.26);
-  --border-focus: #ffe45e;
-  --kf-active-bg: #f5d632;
-  --kf-selected-dot: #f5d632;
-}
-
-[data-theme="sky-candy"] {
-  /* Brand & Accents — bright soft cyan, not dark */
-  --color-primary: #8ee6ff;
-  --color-primary-hover: #b3efff;
-  --color-primary-active: #5ed6ff;
-  --color-accent: #5ed6ff;
-  --color-accent-subtle: #3f8ea6;
-  --badge-prealpha-text: #8ee6ff;
-  --badge-count-bg: #8ee6ff;
-  --badge-count-text: #0a1a22;
-  --track-video: #8ee6ff;
-  --track-video-dark: #3f8ea6;
-  --track-image: #b3efff;
-  --track-image-dark: #3f8ea6;
-  --track-audio: #5ed6ff;
-  --track-audio-dark: #3f8ea6;
-  --track-adj: #5ed6ff;
-  --track-adj-dark: #465a37;
-  --track-color: #d6f4ff;
-  --track-color-dark: #3f8ea6;
-  --track-text: #c9f0ff;
-  --track-text-dark: #3f8ea6;
-  --grid-line-thin: rgba(142, 230, 255, 0.22);
-  --grid-line-major: rgba(142, 230, 255, 0.50);
-  --grid-crosshair: #8ee6ff;
-  --grid-dot: rgba(142, 230, 255, 0.65);
-  --logo-shadow: #8ee6ff;
-  --logo-accent: #d6f4ff;
-  --text-primary: #8ee6ff;
-  --text-secondary: #d6f4ff;
-  --text-muted: #9ecfde;
-  --text-dim: #3f8ea6;
-  --border-subtle: rgba(142, 230, 255, 0.26);
-  --border-focus: #8ee6ff;
-  --kf-active-bg: #5ed6ff;
-  --kf-selected-dot: #5ed6ff;
-}
-
+/* 6. Mint Pop (Deep Emerald Pine + Fresh Mint) */
 [data-theme="mint-pop"] {
-  /* Brand & Accents — bright fresh mint, not dark */
+  --bg-canvas: #0c1613;
+  --bg-dashboard: #101e1a;
+  --bg-panel: #152621;
+  --bg-panel-hover: #1d342d;
+  --bg-panel-active: #101e1a;
+  --bg-panel-inner: #101e1a;
+  --bg-panel-inner-hover: #1d342d;
+  --bg-timeline: #0e1a17;
+  --bg-preview: #080f0d;
+  --overlay-backdrop: rgba(6, 12, 10, 0.80);
+  --border-panel: #243e36;
+  --border-subtle: rgba(125, 252, 200, 0.26);
+  --border-focus: #7dfcc8;
   --color-primary: #7dfcc8;
   --color-primary-hover: #a5ffda;
   --color-primary-active: #4de8a8;
   --color-accent: #4de8a8;
   --color-accent-subtle: #2f8e68;
+  --accent-subtle: rgba(125, 252, 200, 0.16);
+  --badge-prealpha-bg: #1d342d;
   --badge-prealpha-text: #7dfcc8;
   --badge-count-bg: #7dfcc8;
   --badge-count-text: #0a2018;
@@ -313,7 +416,7 @@ textarea,
   --track-audio: #4de8a8;
   --track-audio-dark: #2f8e68;
   --track-adj: #4de8a8;
-  --track-adj-dark: #465a37;
+  --track-adj-dark: #23634a;
   --track-color: #d2ffe9;
   --track-color-dark: #2f8e68;
   --track-text: #c2ffdf;
@@ -322,25 +425,272 @@ textarea,
   --grid-line-major: rgba(125, 252, 200, 0.50);
   --grid-crosshair: #7dfcc8;
   --grid-dot: rgba(125, 252, 200, 0.65);
-  --logo-shadow: #7dfcc8;
-  --logo-accent: #d2ffe9;
+  --logo-base: #0c1613;
+  --logo-surface: #152621;
+  --logo-shadow: #4de8a8;
+  --logo-accent: #7dfcc8;
   --text-primary: #7dfcc8;
   --text-secondary: #d2ffe9;
   --text-muted: #9ed8bc;
-  --text-dim: #2f8e68;
-  --border-subtle: rgba(125, 252, 200, 0.26);
-  --border-focus: #7dfcc8;
+  --text-dim: #4b9c7c;
+  --kf-default-bg: #0c1613;
+  --kf-default-border: #8ac9ae;
   --kf-active-bg: #4de8a8;
+  --kf-active-border: #080f0d;
+  --kf-selected-border: #080f0d;
   --kf-selected-dot: #4de8a8;
 }
 
+/* 7. Sky Candy (Deep Ocean Midnight + Soft Cyan) */
+[data-theme="sky-candy"] {
+  --bg-canvas: #0c141c;
+  --bg-dashboard: #101b25;
+  --bg-panel: #152330;
+  --bg-panel-hover: #1e3042;
+  --bg-panel-active: #101b25;
+  --bg-panel-inner: #101b25;
+  --bg-panel-inner-hover: #1e3042;
+  --bg-timeline: #0e1821;
+  --bg-preview: #080d13;
+  --overlay-backdrop: rgba(6, 11, 16, 0.80);
+  --border-panel: #24394d;
+  --border-subtle: rgba(142, 230, 255, 0.26);
+  --border-focus: #8ee6ff;
+  --color-primary: #8ee6ff;
+  --color-primary-hover: #b3efff;
+  --color-primary-active: #5ed6ff;
+  --color-accent: #5ed6ff;
+  --color-accent-subtle: #3f8ea6;
+  --accent-subtle: rgba(142, 230, 255, 0.16);
+  --badge-prealpha-bg: #1e3042;
+  --badge-prealpha-text: #8ee6ff;
+  --badge-count-bg: #8ee6ff;
+  --badge-count-text: #0a1a22;
+  --track-video: #8ee6ff;
+  --track-video-dark: #3f8ea6;
+  --track-image: #b3efff;
+  --track-image-dark: #3f8ea6;
+  --track-audio: #5ed6ff;
+  --track-audio-dark: #3f8ea6;
+  --track-adj: #5ed6ff;
+  --track-adj-dark: #2b6275;
+  --track-color: #d6f4ff;
+  --track-color-dark: #3f8ea6;
+  --track-text: #c9f0ff;
+  --track-text-dark: #3f8ea6;
+  --grid-line-thin: rgba(142, 230, 255, 0.22);
+  --grid-line-major: rgba(142, 230, 255, 0.50);
+  --grid-crosshair: #8ee6ff;
+  --grid-dot: rgba(142, 230, 255, 0.65);
+  --logo-base: #0c141c;
+  --logo-surface: #152330;
+  --logo-shadow: #5ed6ff;
+  --logo-accent: #8ee6ff;
+  --text-primary: #8ee6ff;
+  --text-secondary: #d6f4ff;
+  --text-muted: #9ecfde;
+  --text-dim: #5294ab;
+  --kf-default-bg: #0c141c;
+  --kf-default-border: #8abccf;
+  --kf-active-bg: #5ed6ff;
+  --kf-active-border: #080d13;
+  --kf-selected-border: #080d13;
+  --kf-selected-dot: #5ed6ff;
+}
+
+/* 8. Lavender Night (Deep Twilight Violet + Soft Lavender) */
+[data-theme="lavender-night"] {
+  --bg-canvas: #120f1c;
+  --bg-dashboard: #181425;
+  --bg-panel: #1f1a30;
+  --bg-panel-hover: #2a2340;
+  --bg-panel-active: #181425;
+  --bg-panel-inner: #181425;
+  --bg-panel-inner-hover: #2a2340;
+  --bg-timeline: #151121;
+  --bg-preview: #0b0912;
+  --overlay-backdrop: rgba(9, 7, 15, 0.80);
+  --border-panel: #332a4d;
+  --border-subtle: rgba(208, 191, 255, 0.26);
+  --border-focus: #d0bfff;
+  --color-primary: #d0bfff;
+  --color-primary-hover: #e5dbff;
+  --color-primary-active: #b197fc;
+  --color-accent: #b197fc;
+  --color-accent-subtle: #6d58ad;
+  --accent-subtle: rgba(208, 191, 255, 0.16);
+  --badge-prealpha-bg: #2a2340;
+  --badge-prealpha-text: #d0bfff;
+  --badge-count-bg: #d0bfff;
+  --badge-count-text: #161124;
+  --track-video: #d0bfff;
+  --track-video-dark: #6d58ad;
+  --track-image: #e5dbff;
+  --track-image-dark: #6d58ad;
+  --track-audio: #b197fc;
+  --track-audio-dark: #6d58ad;
+  --track-adj: #b197fc;
+  --track-adj-dark: #4f3e82;
+  --track-color: #f3f0ff;
+  --track-color-dark: #6d58ad;
+  --track-text: #ded2ff;
+  --track-text-dark: #6d58ad;
+  --grid-line-thin: rgba(208, 191, 255, 0.22);
+  --grid-line-major: rgba(208, 191, 255, 0.50);
+  --grid-crosshair: #d0bfff;
+  --grid-dot: rgba(208, 191, 255, 0.65);
+  --logo-base: #120f1c;
+  --logo-surface: #1f1a30;
+  --logo-shadow: #b197fc;
+  --logo-accent: #d0bfff;
+  --text-primary: #d0bfff;
+  --text-secondary: #ede9fe;
+  --text-muted: #b5a6db;
+  --text-dim: #7f6eb0;
+  --kf-default-bg: #120f1c;
+  --kf-default-border: #a695d1;
+  --kf-active-bg: #b197fc;
+  --kf-active-border: #0b0912;
+  --kf-selected-border: #0b0912;
+  --kf-selected-dot: #b197fc;
+}
+
+/* 9. Sakura Milk (Deep Rosewood Plum + Pastel Pink) */
+[data-theme="sakura-milk"] {
+  --bg-canvas: #181014;
+  --bg-dashboard: #20151b;
+  --bg-panel: #281b22;
+  --bg-panel-hover: #36242e;
+  --bg-panel-active: #20151b;
+  --bg-panel-inner: #20151b;
+  --bg-panel-inner-hover: #36242e;
+  --bg-timeline: #1c1217;
+  --bg-preview: #100a0d;
+  --overlay-backdrop: rgba(14, 8, 11, 0.80);
+  --border-panel: #402a35;
+  --border-subtle: rgba(255, 179, 209, 0.26);
+  --border-focus: #ffb3d1;
+  --color-primary: #ffb3d1;
+  --color-primary-hover: #ffc4db;
+  --color-primary-active: #ff8fbb;
+  --color-accent: #ff8fbb;
+  --color-accent-subtle: #a86a83;
+  --accent-subtle: rgba(255, 179, 209, 0.16);
+  --badge-prealpha-bg: #36242e;
+  --badge-prealpha-text: #ffb3d1;
+  --badge-count-bg: #ffb3d1;
+  --badge-count-text: #2a121a;
+  --track-video: #ffb3d1;
+  --track-video-dark: #a86a83;
+  --track-image: #ffc4db;
+  --track-image-dark: #a86a83;
+  --track-audio: #ff8fbb;
+  --track-audio-dark: #a86a83;
+  --track-adj: #ff8fbb;
+  --track-adj-dark: #754458;
+  --track-color: #ffe0ec;
+  --track-color-dark: #a86a83;
+  --track-text: #ffd6e7;
+  --track-text-dark: #a86a83;
+  --grid-line-thin: rgba(255, 179, 209, 0.22);
+  --grid-line-major: rgba(255, 179, 209, 0.50);
+  --grid-crosshair: #ffb3d1;
+  --grid-dot: rgba(255, 179, 209, 0.65);
+  --logo-base: #181014;
+  --logo-surface: #281b22;
+  --logo-shadow: #ff8fbb;
+  --logo-accent: #ffb3d1;
+  --text-primary: #ffb3d1;
+  --text-secondary: #ffe0ec;
+  --text-muted: #d8a8bc;
+  --text-dim: #a86a83;
+  --kf-default-bg: #181014;
+  --kf-default-border: #cfa0b3;
+  --kf-active-bg: #ff8fbb;
+  --kf-active-border: #100a0d;
+  --kf-selected-border: #100a0d;
+  --kf-selected-dot: #ff8fbb;
+}
+
+/* 10. Crimson Noir (Deep Velvet Wine + Warm Rose Coral) */
+[data-theme="crimson-noir"] {
+  --bg-canvas: #170d10;
+  --bg-dashboard: #1f1216;
+  --bg-panel: #27171c;
+  --bg-panel-hover: #352026;
+  --bg-panel-active: #1f1216;
+  --bg-panel-inner: #1f1216;
+  --bg-panel-inner-hover: #352026;
+  --bg-timeline: #1b0f13;
+  --bg-preview: #0f080a;
+  --overlay-backdrop: rgba(13, 6, 8, 0.80);
+  --border-panel: #42252d;
+  --border-subtle: rgba(255, 143, 163, 0.26);
+  --border-focus: #ff8fa3;
+  --color-primary: #ff8fa3;
+  --color-primary-hover: #ffb3c1;
+  --color-primary-active: #ff6b86;
+  --color-accent: #ff6b86;
+  --color-accent-subtle: #a3485a;
+  --accent-subtle: rgba(255, 143, 163, 0.16);
+  --badge-prealpha-bg: #352026;
+  --badge-prealpha-text: #ff8fa3;
+  --badge-count-bg: #ff8fa3;
+  --badge-count-text: #260d12;
+  --track-video: #ff8fa3;
+  --track-video-dark: #a3485a;
+  --track-image: #ffb3c1;
+  --track-image-dark: #a3485a;
+  --track-audio: #ff6b86;
+  --track-audio-dark: #a3485a;
+  --track-adj: #ff6b86;
+  --track-adj-dark: #75303e;
+  --track-color: #ffe0e6;
+  --track-color-dark: #a3485a;
+  --track-text: #ffc2cd;
+  --track-text-dark: #a3485a;
+  --grid-line-thin: rgba(255, 143, 163, 0.22);
+  --grid-line-major: rgba(255, 143, 163, 0.50);
+  --grid-crosshair: #ff8fa3;
+  --grid-dot: rgba(255, 143, 163, 0.65);
+  --logo-base: #170d10;
+  --logo-surface: #27171c;
+  --logo-shadow: #ff6b86;
+  --logo-accent: #ff8fa3;
+  --text-primary: #ff8fa3;
+  --text-secondary: #ffe0e6;
+  --text-muted: #d69ca7;
+  --text-dim: #9e5b68;
+  --kf-default-bg: #170d10;
+  --kf-default-border: #cf939e;
+  --kf-active-bg: #ff6b86;
+  --kf-active-border: #0f080a;
+  --kf-selected-border: #0f080a;
+  --kf-selected-dot: #ff6b86;
+}
+
+/* 11. Peach Glow (Deep Roasted Cocoa + Warm Peach) */
 [data-theme="peach-glow"] {
-  /* Brand & Accents — bright warm peach, not dark */
+  --bg-canvas: #18120e;
+  --bg-dashboard: #201813;
+  --bg-panel: #281e18;
+  --bg-panel-hover: #362921;
+  --bg-panel-active: #201813;
+  --bg-panel-inner: #201813;
+  --bg-panel-inner-hover: #362921;
+  --bg-timeline: #1c1510;
+  --bg-preview: #100c09;
+  --overlay-backdrop: rgba(14, 10, 7, 0.80);
+  --border-panel: #403026;
+  --border-subtle: rgba(255, 196, 155, 0.26);
+  --border-focus: #ffc49b;
   --color-primary: #ffc49b;
   --color-primary-hover: #ffd4b5;
   --color-primary-active: #ffa76e;
   --color-accent: #ffa76e;
   --color-accent-subtle: #a6744e;
+  --accent-subtle: rgba(255, 196, 155, 0.16);
+  --badge-prealpha-bg: #362921;
   --badge-prealpha-text: #ffc49b;
   --badge-count-bg: #ffc49b;
   --badge-count-text: #2a1a0e;
@@ -351,7 +701,7 @@ textarea,
   --track-audio: #ffa76e;
   --track-audio-dark: #a6744e;
   --track-adj: #ffa76e;
-  --track-adj-dark: #465a37;
+  --track-adj-dark: #734e32;
   --track-color: #ffe8d6;
   --track-color-dark: #a6744e;
   --track-text: #ffddc2;
@@ -360,15 +710,91 @@ textarea,
   --grid-line-major: rgba(255, 196, 155, 0.50);
   --grid-crosshair: #ffc49b;
   --grid-dot: rgba(255, 196, 155, 0.65);
-  --logo-shadow: #ffc49b;
-  --logo-accent: #ffe8d6;
+  --logo-base: #18120e;
+  --logo-surface: #281e18;
+  --logo-shadow: #ffa76e;
+  --logo-accent: #ffc49b;
   --text-primary: #ffc49b;
   --text-secondary: #ffe8d6;
   --text-muted: #d8b896;
   --text-dim: #a6744e;
-  --border-subtle: rgba(255, 196, 155, 0.26);
-  --border-focus: #ffc49b;
+  --kf-default-bg: #18120e;
+  --kf-default-border: #cfb097;
   --kf-active-bg: #ffa76e;
+  --kf-active-border: #100c09;
+  --kf-selected-border: #100c09;
   --kf-selected-dot: #ffa76e;
 }
 
+/* 12. Lemon Soda (Deep Espresso Amber + Bright Citrus) */
+[data-theme="lemon-soda"] {
+  --bg-canvas: #16140c;
+  --bg-dashboard: #1e1b10;
+  --bg-panel: #262214;
+  --bg-panel-hover: #342f1c;
+  --bg-panel-active: #1e1b10;
+  --bg-panel-inner: #1e1b10;
+  --bg-panel-inner-hover: #342f1c;
+  --bg-timeline: #1a170e;
+  --bg-preview: #0e0d07;
+  --overlay-backdrop: rgba(12, 11, 6, 0.80);
+  --border-panel: #3d3720;
+  --border-subtle: rgba(255, 228, 94, 0.26);
+  --border-focus: #ffe45e;
+  --color-primary: #ffe45e;
+  --color-primary-hover: #ffec8a;
+  --color-primary-active: #f5d632;
+  --color-accent: #f5d632;
+  --color-accent-subtle: #a68e2e;
+  --accent-subtle: rgba(255, 228, 94, 0.16);
+  --badge-prealpha-bg: #342f1c;
+  --badge-prealpha-text: #ffe45e;
+  --badge-count-bg: #ffe45e;
+  --badge-count-text: #241d05;
+  --track-video: #ffe45e;
+  --track-video-dark: #a68e2e;
+  --track-image: #ffec8a;
+  --track-image-dark: #a68e2e;
+  --track-audio: #f5d632;
+  --track-audio-dark: #a68e2e;
+  --track-adj: #f5d632;
+  --track-adj-dark: #70601d;
+  --track-color: #fff3b0;
+  --track-color-dark: #a68e2e;
+  --track-text: #fff6c2;
+  --track-text-dark: #a68e2e;
+  --grid-line-thin: rgba(255, 228, 94, 0.22);
+  --grid-line-major: rgba(255, 228, 94, 0.50);
+  --grid-crosshair: #ffe45e;
+  --grid-dot: rgba(255, 228, 94, 0.65);
+  --logo-base: #16140c;
+  --logo-surface: #262214;
+  --logo-shadow: #f5d632;
+  --logo-accent: #ffe45e;
+  --text-primary: #ffe45e;
+  --text-secondary: #fff3b0;
+  --text-muted: #e0cf7a;
+  --text-dim: #a68e2e;
+  --kf-default-bg: #16140c;
+  --kf-default-border: #cfc182;
+  --kf-active-bg: #f5d632;
+  --kf-active-border: #0e0d07;
+  --kf-selected-border: #0e0d07;
+  --kf-selected-dot: #f5d632;
+}
+
+/* ==========================================================================
+   COLOR PALETTE SWATCH TOKENS FOR THEME PICKER BUTTONS
+   ========================================================================== */
+[data-theme-val="default"]        { --swatch-bg: #151b10; --swatch-surface: #2b3622; --swatch-accent: #c7dc9c; --swatch-check: #151b10; }
+[data-theme-val="amoled"]         { --swatch-bg: #000000; --swatch-surface: #18181b; --swatch-accent: #f4f4f5; --swatch-check: #000000; }
+[data-theme-val="amoled-matcha"]  { --swatch-bg: #000000; --swatch-surface: #141c10; --swatch-accent: #aef380; --swatch-check: #000000; }
+[data-theme-val="graphite"]       { --swatch-bg: #0e1015; --swatch-surface: #222834; --swatch-accent: #93c5fd; --swatch-check: #0e1015; }
+[data-theme-val="matcha-tea"]     { --swatch-bg: #0f150b; --swatch-surface: #23301b; --swatch-accent: #aef380; --swatch-check: #0f150b; }
+[data-theme-val="mint-pop"]       { --swatch-bg: #0c1613; --swatch-surface: #1d342d; --swatch-accent: #7dfcc8; --swatch-check: #0c1613; }
+[data-theme-val="sky-candy"]      { --swatch-bg: #0c141c; --swatch-surface: #1e3042; --swatch-accent: #8ee6ff; --swatch-check: #0c141c; }
+[data-theme-val="lavender-night"] { --swatch-bg: #120f1c; --swatch-surface: #2a2340; --swatch-accent: #d0bfff; --swatch-check: #120f1c; }
+[data-theme-val="sakura-milk"]    { --swatch-bg: #181014; --swatch-surface: #36242e; --swatch-accent: #ffb3d1; --swatch-check: #181014; }
+[data-theme-val="crimson-noir"]   { --swatch-bg: #170d10; --swatch-surface: #352026; --swatch-accent: #ff8fa3; --swatch-check: #170d10; }
+[data-theme-val="peach-glow"]     { --swatch-bg: #18120e; --swatch-surface: #362921; --swatch-accent: #ffc49b; --swatch-check: #18120e; }
+[data-theme-val="lemon-soda"]     { --swatch-bg: #16140c; --swatch-surface: #342f1c; --swatch-accent: #ffe45e; --swatch-check: #16140c; }

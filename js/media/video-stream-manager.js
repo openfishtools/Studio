@@ -107,6 +107,26 @@
       window.addEventListener('beforeunload', cleanup);
     }
 
+    _activateFallbackForMediaId(mediaId) {
+      if (typeof window === 'undefined' || typeof window.ensureFallbackVideoElement !== 'function') return;
+      const ps = window.currentProjectState;
+      if (!ps || !Array.isArray(ps.layers)) return;
+      const walk = (list) => {
+        for (let i = 0; i < list.length; i++) {
+          const l = list[i];
+          if (!l) continue;
+          if (l.type === 'video' && this.getSourceKey(l) === mediaId) {
+            const entry = window.layerMediaCache ? window.layerMediaCache.get(l.id) : null;
+            window.ensureFallbackVideoElement(l, entry);
+          } else if (l.type === 'precomp' && Array.isArray(l.layers)) {
+            walk(l.layers);
+          }
+        }
+      };
+      walk(ps.layers);
+      this._scheduleRedraw();
+    }
+
     _scheduleRedraw() {
       if (this._redrawScheduled) return;
       if (typeof window === 'undefined' || window.isExporting || window.isTimelinePlaying) return;
@@ -166,6 +186,7 @@
             streamInfo.rejectInit = null;
           }
         }
+        this._activateFallbackForMediaId(mediaId);
       } else if (type === 'init_error') {
         console.warn(`[VideoStreamManager] Init failed for mediaId=${mediaId}: ${data.error}`);
         const streamInfo = this.streams.get(mediaId);
@@ -179,6 +200,7 @@
             streamInfo.rejectInit = null;
           }
         }
+        this._activateFallbackForMediaId(mediaId);
       } else if (type === 'frames_batch' || type === 'gop_result') {
         const streamInfo = this.streams.get(mediaId);
         const isDone = (type === 'gop_result') ? true : !!data.done;
@@ -491,11 +513,34 @@
 
     async _fetchAndInitStream(streamInfo, dataUrlOrBlob) {
       try {
+        if (this.streams.get(streamInfo.mediaId) !== streamInfo) {
+          return false;
+        }
+
+        // Fast zero-copy path: pass Blob/File handle directly to Worker via structured clone
+        // so the Worker reads blob.arrayBuffer() off the main UI thread.
+        if (dataUrlOrBlob instanceof Blob) {
+          if (dataUrlOrBlob.size < 16) {
+            streamInfo.failed = true;
+            streamInfo.error = 'Empty blob';
+            return false;
+          }
+          const result = await new Promise((resolve) => {
+            streamInfo.resolveInit = resolve;
+            const id = ++this.requestId;
+            this.worker.postMessage({
+              type: 'init',
+              id: id,
+              mediaId: streamInfo.mediaId,
+              blob: dataUrlOrBlob
+            });
+          });
+          return !!(result && result.ready);
+        }
+
         let arrayBuffer = null;
         if (dataUrlOrBlob instanceof ArrayBuffer) {
           arrayBuffer = dataUrlOrBlob.slice(0);
-        } else if (dataUrlOrBlob instanceof Blob) {
-          arrayBuffer = await dataUrlOrBlob.arrayBuffer();
         } else if (typeof dataUrlOrBlob === 'string') {
           if (dataUrlOrBlob.startsWith('data:')) {
             try {
@@ -807,12 +852,40 @@
         }
 
         const key = this.getSourceKey(vl);
-        const lowerName = (vl.name || '').toLowerCase();
-        const lowerUrl = (typeof vl.dataUrl === 'string') ? vl.dataUrl.slice(0, 64).toLowerCase() : '';
-        if (!key || lowerName.endsWith('.webm') || lowerUrl.startsWith('data:video/webm')) continue;
+        const isNonMp4 = (typeof window !== 'undefined' && typeof window.isNonMp4FallbackContainer === 'function')
+          ? window.isNonMp4FallbackContainer(vl)
+          : (String(vl.name || '').toLowerCase().endsWith('.webm') || String(vl.name || '').toLowerCase().endsWith('.mkv'));
+
+        const warmFallbackVideo = async () => {
+          if (typeof window === 'undefined' || typeof window.ensureFallbackVideoElement !== 'function') return;
+          const mediaEntry = typeof window.getOrLoadLayerMedia === 'function' ? window.getOrLoadLayerMedia(vl) : null;
+          const vidEl = window.ensureFallbackVideoElement(vl, mediaEntry);
+          if (vidEl && vidEl.readyState < 1) {
+            await new Promise((resolve) => {
+              const done = () => {
+                vidEl.removeEventListener('loadedmetadata', done);
+                vidEl.removeEventListener('error', done);
+                resolve();
+              };
+              vidEl.addEventListener('loadedmetadata', done, { once: true });
+              vidEl.addEventListener('error', done, { once: true });
+              setTimeout(done, 1500);
+            });
+          }
+        };
+
+        if (!key || isNonMp4) {
+          await warmFallbackVideo();
+          continue;
+        }
         const src = mediaBlob || vl.dataUrl;
         if (src && !this.hasStream(key) && !this.isFailed(key)) {
-          await this.ensureLoaded(key, src);
+          const ok = await this.ensureLoaded(key, src);
+          if (!ok || this.isFailed(key)) {
+            await warmFallbackVideo();
+          }
+        } else if (this.isFailed(key)) {
+          await warmFallbackVideo();
         }
       }
       return true;

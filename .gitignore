@@ -38,6 +38,7 @@ wrangler.jsonc
 .DS_Store
 .DS_Store?
 ._*
+.ghost-ntfs-3g*
 .Spotlight-V100
 .Trashes
 ehthumbs.db

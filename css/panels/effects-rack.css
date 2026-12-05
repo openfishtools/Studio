@@ -948,7 +948,7 @@ i.fticon.effects-card-caret::before {
 
 .effects-param-pill-val {
   position: relative;
-  z-index: 1;
+  z-index: 3;
   font-family: var(--font-brand);
   font-size: 0.6875rem;
   font-weight: 700;
@@ -956,6 +956,19 @@ i.fticon.effects-card-caret::before {
   font-variant-numeric: tabular-nums;
   pointer-events: auto;
   cursor: pointer;
+}
+
+.effects-ruler-scrubber .effects-param-pill-val {
+  background-color: var(--bg-canvas);
+  padding: 0.0625rem 0.25rem;
+  margin-right: -0.125rem;
+  border-radius: 0.1875rem;
+  line-height: 1.1;
+  transition: background-color 0.12s ease;
+}
+
+.effects-param-pill.effects-ruler-scrubber:hover .effects-param-pill-val {
+  background-color: var(--bg-panel-hover);
 }
 
 /* Paired Inputs (Offset X & Offset Y, Point X & Point Y) */

@@ -10,7 +10,7 @@
     id: 'wipe_jaws',
     name: 'Wipe Jaws',
     category: 'Wipe',
-    icon: 'assets/effects/thumbs/wipe_jaws.png',
+    icon: 'assets/effects/thumbs/wipe_jaws.webp',
     description: 'Jaws wipe transition with interlocking zigzag teeth',
     params: [
             { id: 'completion', label: 'Transition Completion', type: 'number', min: 0, max: 100, default: 0, unit: '%', step: 1 },

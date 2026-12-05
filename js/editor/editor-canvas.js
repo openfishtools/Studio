@@ -1833,15 +1833,40 @@
     }
     window.syncActiveViewerOverlay = syncActiveViewerOverlay;
 
+    function syncPreviewCanvasBackdrop(bg) {
+      if (typeof document === 'undefined') return;
+      const box = document.getElementById('editor-preview-canvas');
+      if (!box) return;
+      const normBg = (!bg || bg === 'transparent') ? 'transparent' : String(bg);
+      if (box._lastBackdropBg === normBg) return;
+      box._lastBackdropBg = normBg;
+      if (normBg === 'transparent') {
+        box.classList.add('is-transparent-bg');
+        box.style.backgroundColor = '';
+      } else {
+        box.classList.remove('is-transparent-bg');
+        box.style.backgroundColor = normBg;
+      }
+    }
+    window.syncPreviewCanvasBackdrop = syncPreviewCanvasBackdrop;
+
     // Render Canvas Content (Background, Time-Filtered Active Layers, Center-Aligned Grid Overlay)
     function renderCanvasFrame(canvas, bg, w, h, triggerSource = '', overrideSec = null) {
       if (!canvas) return;
       const isTemplate = (typeof triggerSource === 'string') && triggerSource.startsWith('template');
       const isExport = !!window.isExporting || ((typeof triggerSource === 'string') && triggerSource.startsWith('export'));
       const isIdleCache = triggerSource === 'idle-cache' || triggerSource === 'lookahead-cache';
-      const needsAlpha = isExport && triggerSource !== 'export-video' && (!bg || bg === 'transparent');
-      const needsAlphaCanvas = needsAlpha;
-      // Cache context on canvas element — avoid repeated getContext overhead per frame
+      if (canvas.id === 'editor-active-canvas' && !isExport && !isTemplate) {
+        if (currentActivePrecomp && currentActivePrecomp.bgColor !== undefined) {
+          bg = currentActivePrecomp.bgColor;
+        }
+        syncPreviewCanvasBackdrop(bg);
+      }
+      // Keep alpha: true on live viewer & cache canvases so switching Project/Precomp bgColor to 'transparent'
+      // never stays locked behind an immutable { alpha: false } 2D context. Only opaque 'export-video' uses false.
+      const isOpaqueVideoExport = triggerSource === 'export-video';
+      const needsAlphaCanvas = !isOpaqueVideoExport;
+      // Cache context on canvas element - avoid repeated getContext overhead per frame
       if (!canvas._cachedCtx || canvas._cachedCtxAlpha !== needsAlphaCanvas) {
         canvas._cachedCtx = canvas.getContext('2d', { alpha: needsAlphaCanvas }) || canvas.getContext('2d');
         canvas._cachedCtxAlpha = needsAlphaCanvas;
@@ -2096,12 +2121,8 @@
           ctx.fillStyle = bg;
           ctx.fillRect(0, 0, w, h);
         } else if (triggerSource === 'export-video' || isTemplate) {
-          // Flat solid black for video render and template preview
+          // Flat solid black for opaque video render and template preview
           ctx.fillStyle = '#000000';
-          ctx.fillRect(0, 0, w, h);
-        } else if (!isExport) {
-          // Flat dark background for transparent preview
-          ctx.fillStyle = '#0a0d07';
           ctx.fillRect(0, 0, w, h);
         }
 
@@ -2279,6 +2300,7 @@
                             rotY: worldAtSub.rotY,
                             rotZ: worldAtSub.rotZ,
                             rotation: worldAtSub.rotZ,
+                            _rawLayer: subLayer._childOrigLayer || subLayer._rawLayer || subLayer,
                             _currentSec: subSec
                           });
                           if (Array.isArray(subLayer.effects)) subAnimLayer.effects = subLayer.effects;
@@ -2289,6 +2311,7 @@
                       const srcLayer = subLayer._rawLayer || subLayer;
                       const subEff = (typeof getLayerEffectivePropsAtTime === 'function') ? getLayerEffectivePropsAtTime(srcLayer, subSec) : srcLayer;
                       const subAnimLayer = Object.assign({}, subLayer, subEff);
+                      subAnimLayer._rawLayer = srcLayer;
                       subAnimLayer._currentSec = subSec;
                       if (Array.isArray(subEff.effects)) subAnimLayer.effects = subEff.effects;
                       else if (Array.isArray(subLayer.effects)) subAnimLayer.effects = subLayer.effects;
@@ -2556,8 +2579,8 @@
           const tp = layer.textProps || {};
           const isAnimatedText = !!(
             (tp.animIn && tp.animIn !== 'none') ||
-            (tp.animOut && tp.animOut !== 'none') ||
-            tp.animPosY || tp.animPosX
+            (tp.animMid && tp.animMid !== 'none') ||
+            (tp.animOut && tp.animOut !== 'none')
           );
           // For animated text, cap supersampling to 1.25x (or 1.0x on mobile/draft) so buffer memory stays compact
           // and WebGL texture upload remains instant at locked 60 FPS.
@@ -3474,6 +3497,7 @@
                           rotY: worldAtSub.rotY,
                           rotZ: worldAtSub.rotZ,
                           rotation: worldAtSub.rotZ,
+                          _rawLayer: subLayer._childOrigLayer || subLayer._rawLayer || subLayer,
                           _currentSec: subSec
                         });
                         if (Array.isArray(subLayer.effects)) subAnimLayer.effects = subLayer.effects;
@@ -3484,6 +3508,7 @@
                     const srcLayer = subLayer._rawLayer || subLayer;
                     const subEff = (typeof getLayerEffectivePropsAtTime === 'function') ? getLayerEffectivePropsAtTime(srcLayer, subSec) : srcLayer;
                     const subAnimLayer = Object.assign({}, subLayer, subEff);
+                    subAnimLayer._rawLayer = srcLayer;
                     subAnimLayer._currentSec = subSec;
                     if (Array.isArray(subEff.effects)) subAnimLayer.effects = subEff.effects;
                     else if (Array.isArray(subLayer.effects)) subAnimLayer.effects = subLayer.effects;
@@ -3759,14 +3784,13 @@
       fitPreviewCanvasBox();
 
       // 2. Set Preview Box Background
-      if (bg === 'transparent') {
-        box.style.backgroundColor = '#000000';
-      } else {
-        box.style.backgroundColor = bg;
-      }
+      const activeCompBg = (currentActivePrecomp && currentActivePrecomp.bgColor !== undefined)
+        ? currentActivePrecomp.bgColor
+        : bg;
+      syncPreviewCanvasBackdrop(activeCompBg);
 
       // 3. Render Active Frame
-      renderCanvasFrame(canvas, bg, canvas.width, canvas.height);
+      renderCanvasFrame(canvas, activeCompBg, canvas.width, canvas.height);
     }
     window.updatePreviewCanvas = updatePreviewCanvas;
     window.fitPreviewCanvasBox = fitPreviewCanvasBox;

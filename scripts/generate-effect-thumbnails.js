@@ -1,13 +1,19 @@
 /**
- * OpenFishTools Studio - Zero-Dependency Effect Thumbnail Generator (CLI)
+ * OpenFishTools Studio - Zero-Dependency Effect & Category Thumbnail CLI
  *
- * Generates 128x128 PNG effect thumbnails matching the exact cat-portrait style
- * used across assets/effects/thumbs/*.png and builds 128x128 category collage
- * cards in assets/effects/categories/*.png.
+ * Companion CLI to the browser tool (tools/effect-thumb-generator.html).
+ * Provides:
+ *   1. Zero-dependency 8-bit RGB/RGBA PNG decoder & encoder
+ *   2. Gallery thumbnail & category tile coverage audit (--audit, default)
+ *   3. 128x128 2x2 / 3x3 category collage builder (--categories / --category <slug>)
+ *   4. Procedural 128x128 PNG preset renderers (--effect <id>)
  *
  * Usage:
- *   node scripts/generate-effect-thumbnails.js
- *   node scripts/generate-effect-thumbnails.js --category keying
+ *   node scripts/generate-effect-thumbnails.js                 # Run coverage audit (safe, read-only)
+ *   node scripts/generate-effect-thumbnails.js --audit         # Run coverage audit
+ *   node scripts/generate-effect-thumbnails.js --categories    # Rebuild PNG category collages
+ *   node scripts/generate-effect-thumbnails.js --category warp # Rebuild one category collage
+ *   node scripts/generate-effect-thumbnails.js --effect <id>   # Generate procedural PNG thumb
  */
 
 'use strict';
@@ -21,7 +27,9 @@ const THUMBS_DIR = path.join(ROOT, 'assets', 'effects', 'thumbs');
 const CATS_DIR = path.join(ROOT, 'assets', 'effects', 'categories');
 const MANIFEST_PATH = path.join(ROOT, 'effects', 'manifest.json');
 
-/* ── Minimal Zero-Dependency PNG Decoder / Encoder (8-bit RGB / RGBA) ────── */
+/* ==========================================================================
+   1. Minimal Zero-Dependency PNG Decoder / Encoder (8-bit RGB / RGBA)
+   ========================================================================== */
 
 const CRC_TABLE = new Uint32Array(256);
 for (let n = 0; n < 256; n++) {
@@ -89,7 +97,10 @@ function paeth(a, b, c) {
 function decodePNG(filePath) {
   const buf = fs.readFileSync(filePath);
   let off = 8;
-  let width = 0, height = 0, bitDepth = 8, colorType = 6;
+  let width = 0;
+  let height = 0;
+  let bitDepth = 8;
+  let colorType = 6;
   const idats = [];
 
   while (off + 8 <= buf.length) {
@@ -150,10 +161,11 @@ function decodePNG(filePath) {
   return { width, height, rgba };
 }
 
-/* ── Base Cat Portrait & Subject Mask Extraction ─────────────────────────── */
+/* ==========================================================================
+   2. Base Studio Portrait & Procedural Effect Thumbnail Renderers (128x128)
+   ========================================================================== */
 
 function loadBaseCat() {
-  // Recover the exact original 128x128 cat base image from invert.png (255 - RGB)
   const invPath = path.join(THUMBS_DIR, 'invert.png');
   const img = decodePNG(invPath);
   const out = new Uint8Array(img.rgba.length);
@@ -166,27 +178,23 @@ function loadBaseCat() {
   return { width: img.width, height: img.height, rgba: out };
 }
 
-/**
- * Estimate a clean foreground alpha mask for the cat + basket against the uniform
- * light-gray studio wall in the 128x128 base portrait.
- */
 function buildCatForegroundMask(cat) {
   const { width: W, height: H, rgba } = cat;
-  // Wall color sampled from top-left corner (uniform studio backdrop)
-  const bgR = rgba[0], bgG = rgba[1], bgB = rgba[2];
+  const bgR = rgba[0];
+  const bgG = rgba[1];
+  const bgB = rgba[2];
   const mask = new Float32Array(W * H);
 
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const idx = (y * W + x) * 4;
-      const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
+      const r = rgba[idx];
+      const g = rgba[idx + 1];
+      const b = rgba[idx + 2];
       const dist = Math.hypot(r - bgR, g - bgG, b - bgB);
-      // Cat + basket sits mostly right-center/bottom (x > 30, y > 18)
       const inWallZone = (x < 32 && y < 95) || y < 18;
       let a = inWallZone ? 0 : Math.max(0, Math.min(1, (dist - 16) / 24));
-      // Smoothstep
       a = a * a * (3 - 2 * a);
-      // Preserve bright white cat chest/paws inside cat silhouette
       const cx = (x - 78) / 36;
       const cy = (y - 82) / 48;
       if (cx * cx + cy * cy < 0.85 && y > 48) {
@@ -211,158 +219,169 @@ function blendOver(fgR, fgG, fgB, alpha, bgR, bgG, bgB) {
   ];
 }
 
-/* ── Keying Effect Thumbnail Renderers (128x128) ─────────────────────────── */
-
-function renderChromaKeyThumb(cat, fgMask) {
-  const { width: W, height: H, rgba } = cat;
-  const out = new Uint8Array(W * H * 4);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const p = y * W + x;
-      const idx = p * 4;
-      const a = fgMask[p];
-      const [ckR, ckG, ckB] = checkerColor(x, y, 8);
-      // Diagonal split: top-left shows original green screen, main area shows keyed transparency!
-      const splitDiag = (x + y * 0.7) < 72;
-      const bgR = splitDiag ? 24 : ckR;
-      const bgG = splitDiag ? 196 : ckG;
-      const bgB = splitDiag ? 54 : ckB;
-      const [r, g, b] = blendOver(rgba[idx], rgba[idx + 1], rgba[idx + 2], a, bgR, bgG, bgB);
-      // Crisp 1px divider on split line
-      const onLine = Math.abs((x + y * 0.7) - 72) < 0.9 && a < 0.5;
-      out[idx] = onLine ? 225 : r;
-      out[idx + 1] = onLine ? 245 : g;
-      out[idx + 2] = onLine ? 225 : b;
-      out[idx + 3] = 255;
-    }
-  }
-  return out;
-}
-
-function renderColorKeyThumb(cat, fgMask) {
-  const { width: W, height: H, rgba } = cat;
-  const out = new Uint8Array(W * H * 4);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const p = y * W + x;
-      const idx = p * 4;
-      const a = fgMask[p];
-      const [ckR, ckG, ckB] = checkerColor(x, y, 8);
-      // Vertical split: left shows cyan-blue backdrop, right shows keyed transparency
-      const isLeft = x < 44;
-      const bgR = isLeft ? 14 : ckR;
-      const bgG = isLeft ? 156 : ckG;
-      const bgB = isLeft ? 235 : ckB;
-      const [r, g, b] = blendOver(rgba[idx], rgba[idx + 1], rgba[idx + 2], a, bgR, bgG, bgB);
-      const onLine = x === 44 && a < 0.5;
-      out[idx] = onLine ? 210 : r;
-      out[idx + 1] = onLine ? 240 : g;
-      out[idx + 2] = onLine ? 255 : b;
-      out[idx + 3] = 255;
-    }
-  }
-  return out;
-}
-
-function renderLumaKeyThumb(cat) {
-  const { width: W, height: H, rgba } = cat;
-  const out = new Uint8Array(W * H * 4);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const idx = (y * W + x) * 4;
-      const r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
-      const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-      // Key out brighter wall & highlights, keeping mid/dark cat tones over checkerboard
-      let t = 1 - Math.max(0, Math.min(1, (luma - 0.42) / 0.20));
-      const matte = t * t * (3 - 2 * t);
-      const [ckR, ckG, ckB] = checkerColor(x, y, 8);
-      const [or, og, ob] = blendOver(r, g, b, matte, ckR, ckG, ckB);
-      out[idx] = or;
-      out[idx + 1] = og;
-      out[idx + 2] = ob;
-      out[idx + 3] = 255;
-    }
-  }
-  return out;
-}
-
-function renderSpillSuppressorThumb(cat, fgMask) {
-  const { width: W, height: H, rgba } = cat;
-  const out = new Uint8Array(W * H * 4);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const p = y * W + x;
-      const idx = p * 4;
-      let r = rgba[idx], g = rgba[idx + 1], b = rgba[idx + 2];
-      const a = fgMask[p];
-      // Left half: strong green spill contamination; right half: clean despilled subject!
-      if (x < 64) {
-        r = Math.round(r * 0.65);
-        g = Math.min(255, Math.round(g * 1.18 + 42));
-        b = Math.round(b * 0.68);
-      } else {
-        // Subtle clean studio tint on despilled side
-        const lim = 0.5 * (r + b);
-        if (g > lim) g = Math.round(g - (g - lim) * 0.85);
+const PROCEDURAL_RENDERERS = {
+  'chroma-key'(cat, fgMask) {
+    const { width: W, height: H, rgba } = cat;
+    const out = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const p = y * W + x;
+        const idx = p * 4;
+        const a = fgMask[p];
+        const [ckR, ckG, ckB] = checkerColor(x, y, 8);
+        const splitDiag = (x + y * 0.7) < 72;
+        const bgR = splitDiag ? 24 : ckR;
+        const bgG = splitDiag ? 196 : ckG;
+        const bgB = splitDiag ? 54 : ckB;
+        const [r, g, b] = blendOver(rgba[idx], rgba[idx + 1], rgba[idx + 2], a, bgR, bgG, bgB);
+        const onLine = Math.abs((x + y * 0.7) - 72) < 0.9 && a < 0.5;
+        out[idx] = onLine ? 225 : r;
+        out[idx + 1] = onLine ? 245 : g;
+        out[idx + 2] = onLine ? 225 : b;
+        out[idx + 3] = 255;
       }
-      const [ckR, ckG, ckB] = checkerColor(x, y, 8);
-      const [or, og, ob] = blendOver(r, g, b, Math.max(0.25, a), ckR, ckG, ckB);
-      const onLine = x === 64;
-      out[idx] = onLine ? 235 : or;
-      out[idx + 1] = onLine ? 255 : og;
-      out[idx + 2] = onLine ? 235 : ob;
-      out[idx + 3] = 255;
     }
-  }
-  return out;
-}
+    return out;
+  },
 
-function renderMatteChokerThumb(cat, fgMask) {
-  const { width: W, height: H, rgba } = cat;
-  const out = new Uint8Array(W * H * 4);
-  // Erode mask by 2px to illustrate matte choking
-  const choked = new Float32Array(W * H);
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      let minA = fgMask[y * W + x];
-      for (let dy = -2; dy <= 2; dy++) {
-        for (let dx = -2; dx <= 2; dx++) {
-          const nx = Math.max(0, Math.min(W - 1, x + dx));
-          const ny = Math.max(0, Math.min(H - 1, y + dy));
-          const v = fgMask[ny * W + nx];
-          if (v < minA) minA = v;
+  'color-key'(cat, fgMask) {
+    const { width: W, height: H, rgba } = cat;
+    const out = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const p = y * W + x;
+        const idx = p * 4;
+        const a = fgMask[p];
+        const [ckR, ckG, ckB] = checkerColor(x, y, 8);
+        const isLeft = x < 44;
+        const bgR = isLeft ? 14 : ckR;
+        const bgG = isLeft ? 156 : ckG;
+        const bgB = isLeft ? 235 : ckB;
+        const [r, g, b] = blendOver(rgba[idx], rgba[idx + 1], rgba[idx + 2], a, bgR, bgG, bgB);
+        const onLine = x === 44 && a < 0.5;
+        out[idx] = onLine ? 210 : r;
+        out[idx + 1] = onLine ? 240 : g;
+        out[idx + 2] = onLine ? 255 : b;
+        out[idx + 3] = 255;
+      }
+    }
+    return out;
+  },
+
+  'luma-key'(cat) {
+    const { width: W, height: H, rgba } = cat;
+    const out = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const idx = (y * W + x) * 4;
+        const r = rgba[idx];
+        const g = rgba[idx + 1];
+        const b = rgba[idx + 2];
+        const luma = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+        const t = 1 - Math.max(0, Math.min(1, (luma - 0.42) / 0.20));
+        const matte = t * t * (3 - 2 * t);
+        const [ckR, ckG, ckB] = checkerColor(x, y, 8);
+        const [or, og, ob] = blendOver(r, g, b, matte, ckR, ckG, ckB);
+        out[idx] = or;
+        out[idx + 1] = og;
+        out[idx + 2] = ob;
+        out[idx + 3] = 255;
+      }
+    }
+    return out;
+  },
+
+  'spill-suppressor'(cat, fgMask) {
+    const { width: W, height: H, rgba } = cat;
+    const out = new Uint8Array(W * H * 4);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const p = y * W + x;
+        const idx = p * 4;
+        let r = rgba[idx];
+        let g = rgba[idx + 1];
+        let b = rgba[idx + 2];
+        const a = fgMask[p];
+        if (x < 64) {
+          r = Math.round(r * 0.65);
+          g = Math.min(255, Math.round(g * 1.18 + 42));
+          b = Math.round(b * 0.68);
+        } else {
+          const lim = 0.5 * (r + b);
+          if (g > lim) g = Math.round(g - (g - lim) * 0.85);
         }
+        const [ckR, ckG, ckB] = checkerColor(x, y, 8);
+        const [or, og, ob] = blendOver(r, g, b, Math.max(0.25, a), ckR, ckG, ckB);
+        const onLine = x === 64;
+        out[idx] = onLine ? 235 : or;
+        out[idx + 1] = onLine ? 255 : og;
+        out[idx + 2] = onLine ? 235 : ob;
+        out[idx + 3] = 255;
       }
-      choked[y * W + x] = minA;
     }
-  }
-  for (let y = 0; y < H; y++) {
-    for (let x = 0; x < W; x++) {
-      const p = y * W + x;
-      const idx = p * 4;
-      const a = choked[p];
-      const edgeRing = Math.max(0, fgMask[p] - a);
-      const [ckR, ckG, ckB] = checkerColor(x, y, 8);
-      // Highlight choked matte boundary in crisp lime accent over checkerboard
-      let [or, og, ob] = blendOver(rgba[idx], rgba[idx + 1], rgba[idx + 2], a, ckR, ckG, ckB);
-      if (edgeRing > 0.25) {
-        or = Math.round(or * 0.35 + 160 * 0.65);
-        og = Math.round(og * 0.35 + 235 * 0.65);
-        ob = Math.round(ob * 0.35 + 115 * 0.65);
-      }
-      out[idx] = or;
-      out[idx + 1] = og;
-      out[idx + 2] = ob;
-      out[idx + 3] = 255;
-    }
-  }
-  return out;
-}
+    return out;
+  },
 
-/* ── Category Collage Builder (2x2 or 3x3 -> 128x128 PNG) ────────────────── */
+  'matte-choker'(cat, fgMask) {
+    const { width: W, height: H, rgba } = cat;
+    const out = new Uint8Array(W * H * 4);
+    const choked = new Float32Array(W * H);
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        let minA = fgMask[y * W + x];
+        for (let dy = -2; dy <= 2; dy++) {
+          for (let dx = -2; dx <= 2; dx++) {
+            const nx = Math.max(0, Math.min(W - 1, x + dx));
+            const ny = Math.max(0, Math.min(H - 1, y + dy));
+            const v = fgMask[ny * W + nx];
+            if (v < minA) minA = v;
+          }
+        }
+        choked[y * W + x] = minA;
+      }
+    }
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < W; x++) {
+        const p = y * W + x;
+        const idx = p * 4;
+        const a = choked[p];
+        const edgeRing = Math.max(0, fgMask[p] - a);
+        const [ckR, ckG, ckB] = checkerColor(x, y, 8);
+        let [or, og, ob] = blendOver(rgba[idx], rgba[idx + 1], rgba[idx + 2], a, ckR, ckG, ckB);
+        if (edgeRing > 0.25) {
+          or = Math.round(or * 0.35 + 160 * 0.65);
+          og = Math.round(og * 0.35 + 235 * 0.65);
+          ob = Math.round(ob * 0.35 + 115 * 0.65);
+        }
+        out[idx] = or;
+        out[idx + 1] = og;
+        out[idx + 2] = ob;
+        out[idx + 3] = 255;
+      }
+    }
+    return out;
+  }
+};
+
+/* ==========================================================================
+   3. Category Collage Builder (2x2 or 3x3 -> 128x128 PNG)
+   ========================================================================== */
+
+function loadManifestEntries() {
+  if (fs.existsSync(MANIFEST_PATH)) {
+    return JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  }
+  try {
+    const { scanEffects } = require('./sync-effects.js');
+    return scanEffects();
+  } catch (_) {
+    return [];
+  }
+}
 
 function buildCategoryCollage(categoryName, effectIds) {
-  const W = 128, H = 128;
+  const W = 128;
+  const H = 128;
   const grid = effectIds.length >= 7 ? 3 : 2;
   const cell = Math.floor(W / grid);
   const out = new Uint8Array(W * H * 4);
@@ -399,54 +418,195 @@ function buildCategoryCollage(categoryName, effectIds) {
     }
   }
 
-  const outPath = path.join(CATS_DIR, `${categoryName.replace(/\s+/g, '-')}.png`);
+  const slug = categoryName.toLowerCase().replace(/\s+/g, '-');
+  const outPath = path.join(CATS_DIR, `${slug}.png`);
   fs.mkdirSync(CATS_DIR, { recursive: true });
   fs.writeFileSync(outPath, encodePNG(W, H, out));
   return outPath;
 }
 
-/* ── Main Entrypoint ─────────────────────────────────────────────────────── */
+/* ==========================================================================
+   4. Gallery Coverage Audit & CLI Entrypoint
+   ========================================================================== */
 
-function main() {
-  const args = process.argv.slice(2);
-  const catFlagIdx = args.indexOf('--category');
-  const onlyCat = catFlagIdx >= 0 ? args[catFlagIdx + 1] : null;
+function auditEffectThumbnails() {
+  const manifest = loadManifestEntries();
+  const thumbFiles = fs.existsSync(THUMBS_DIR) ? new Set(fs.readdirSync(THUMBS_DIR)) : new Set();
+  const catFiles = fs.existsSync(CATS_DIR) ? new Set(fs.readdirSync(CATS_DIR)) : new Set();
 
-  if (!onlyCat || onlyCat === 'keying') {
-    const cat = loadBaseCat();
-    const fgMask = buildCatForegroundMask(cat);
+  const missing = [];
+  const webpThumbs = [];
+  const pngThumbs = [];
+  const svgThumbs = [];
+  const referencedFiles = new Set();
+  const categories = new Map();
 
-    const jobs = [
-      ['chroma-key', renderChromaKeyThumb(cat, fgMask)],
-      ['color-key', renderColorKeyThumb(cat, fgMask)],
-      ['luma-key', renderLumaKeyThumb(cat)],
-      ['spill-suppressor', renderSpillSuppressorThumb(cat, fgMask)],
-      ['matte-choker', renderMatteChokerThumb(cat, fgMask)]
-    ];
+  for (const entry of manifest) {
+    const id = String(entry.id);
+    const catSlug = String(entry.category || 'lightning').toLowerCase().replace(/\s+/g, '-');
+    if (!categories.has(catSlug)) categories.set(catSlug, []);
+    categories.get(catSlug).push(id);
 
-    fs.mkdirSync(THUMBS_DIR, { recursive: true });
-    for (const [id, rgba] of jobs) {
-      const target = path.join(THUMBS_DIR, `${id}.png`);
-      fs.writeFileSync(target, encodePNG(cat.width, cat.height, rgba));
-      console.log(`Generated ${path.relative(ROOT, target)} (${cat.width}x${cat.height})`);
+    const webpName = `${id}.webp`;
+    const pngName = `${id}.png`;
+    const svgName = `${id}.svg`;
+    referencedFiles.add(webpName);
+    referencedFiles.add(pngName);
+    referencedFiles.add(svgName);
+    if (entry.icon && String(entry.icon).startsWith('assets/effects/thumbs/')) {
+      referencedFiles.add(path.basename(entry.icon));
     }
 
-    const catPath = buildCategoryCollage('keying', ['chroma-key', 'color-key', 'luma-key', 'spill-suppressor']);
-    if (catPath) {
-      console.log(`Generated ${path.relative(ROOT, catPath)} (128x128 2x2 collage)`);
+    const dedicatedIconName = (entry.icon && String(entry.icon).startsWith('assets/effects/thumbs/'))
+      ? path.basename(entry.icon)
+      : null;
+
+    if (dedicatedIconName && thumbFiles.has(dedicatedIconName)) {
+      if (dedicatedIconName.endsWith('.svg')) svgThumbs.push(id);
+      else if (dedicatedIconName.endsWith('.webp')) webpThumbs.push(id);
+      else pngThumbs.push(id);
+    } else if (thumbFiles.has(webpName)) {
+      webpThumbs.push(id);
+    } else if (thumbFiles.has(pngName)) {
+      pngThumbs.push(id);
+    } else if (thumbFiles.has(svgName)) {
+      svgThumbs.push(id);
+    } else {
+      missing.push({ id, name: entry.name || id, category: catSlug, fallbackIcon: entry.icon || 'assets/FXPH.svg' });
     }
   }
 
-  if (onlyCat && onlyCat !== 'keying' && fs.existsSync(MANIFEST_PATH)) {
-    const manifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-    const ids = manifest
-      .filter(e => String(e.category || '').toLowerCase() === onlyCat.toLowerCase())
-      .map(e => e.id);
-    if (ids.length > 0) {
-      const catPath = buildCategoryCollage(onlyCat.toLowerCase(), ids);
-      console.log(`Generated ${path.relative(ROOT, catPath)} from ${ids.length} effects`);
+  const orphans = [];
+  for (const f of thumbFiles) {
+    if (!f.startsWith('.') && !referencedFiles.has(f)) {
+      orphans.push(f);
+    }
+  }
+
+  const missingCategories = [];
+  for (const slug of categories.keys()) {
+    if (!catFiles.has(`${slug}.webp`) && !catFiles.has(`${slug}.png`) && !catFiles.has(`${slug}.svg`)) {
+      missingCategories.push(slug);
+    }
+  }
+
+  return {
+    totalEffects: manifest.length,
+    webpCount: webpThumbs.length,
+    pngCount: pngThumbs.length,
+    svgCount: svgThumbs.length,
+    missing,
+    orphans,
+    totalCategories: categories.size,
+    missingCategories,
+    categories
+  };
+}
+
+function printHelp() {
+  console.log([
+    'OpenFishTools Studio - Effect Thumbnail Generator CLI',
+    '',
+    'Commands:',
+    '  node scripts/generate-effect-thumbnails.js --audit         Check effect & category thumbnail coverage (default)',
+    '  node scripts/generate-effect-thumbnails.js --categories    Rebuild all PNG category collages (skips SVG categories)',
+    '  node scripts/generate-effect-thumbnails.js --category <c>  Rebuild collage for one category slug',
+    '  node scripts/generate-effect-thumbnails.js --effect <id>   Generate procedural PNG for a supported effect id',
+    '  node scripts/generate-effect-thumbnails.js --help          Show this usage guide',
+    '',
+    'Interactive Web Studio Tool (live WebGL2/Canvas2D + all 70 effects):',
+    '  http://localhost:3000/tools/effect-thumb-generator.html'
+  ].join('\n'));
+}
+
+function main() {
+  const args = process.argv.slice(2);
+  if (args.includes('--help') || args.includes('-h')) {
+    printHelp();
+    return;
+  }
+
+  const effectFlagIdx = args.indexOf('--effect');
+  const catFlagIdx = args.indexOf('--category');
+  const rebuildAllCats = args.includes('--categories');
+
+  if (effectFlagIdx >= 0) {
+    const effectId = args[effectFlagIdx + 1];
+    if (!effectId || !PROCEDURAL_RENDERERS[effectId]) {
+      console.error(
+        `Unsupported procedural effect "${effectId || ''}". Supported procedural IDs: ${Object.keys(PROCEDURAL_RENDERERS).join(', ')}.\n` +
+        'For any WebGL2/Canvas2D Studio effect, open http://localhost:3000/tools/effect-thumb-generator.html'
+      );
+      process.exit(1);
+    }
+    const cat = loadBaseCat();
+    const fgMask = buildCatForegroundMask(cat);
+    const rgba = PROCEDURAL_RENDERERS[effectId](cat, fgMask);
+    fs.mkdirSync(THUMBS_DIR, { recursive: true });
+    const target = path.join(THUMBS_DIR, `${effectId}.png`);
+    fs.writeFileSync(target, encodePNG(cat.width, cat.height, rgba));
+    console.log(`[Thumbs] Generated ${path.relative(ROOT, target)} (${cat.width}x${cat.height})`);
+    return;
+  }
+
+  if (catFlagIdx >= 0) {
+    const onlyCat = String(args[catFlagIdx + 1] || '').toLowerCase().replace(/\s+/g, '-');
+    if (!onlyCat) {
+      console.error('Missing category slug after --category');
+      process.exit(1);
+    }
+    const report = auditEffectThumbnails();
+    const ids = report.categories.get(onlyCat) || [];
+    if (!ids.length) {
+      console.warn(`[Thumbs] No effects registered under category "${onlyCat}"`);
+      return;
+    }
+    const outPath = buildCategoryCollage(onlyCat, ids);
+    if (outPath) {
+      console.log(`[Thumbs] Generated ${path.relative(ROOT, outPath)} from ${ids.length} effect(s)`);
     } else {
-      console.warn(`No effects found for category "${onlyCat}"`);
+      console.warn(`[Thumbs] Skipped "${onlyCat}" (no PNG source thumbnails found in assets/effects/thumbs/)`);
+    }
+    return;
+  }
+
+  if (rebuildAllCats) {
+    const report = auditEffectThumbnails();
+    let built = 0;
+    for (const [slug, ids] of report.categories.entries()) {
+      // Preserve dedicated vector category tiles (e.g. keying.svg)
+      if (fs.existsSync(path.join(CATS_DIR, `${slug}.svg`))) continue;
+      const outPath = buildCategoryCollage(slug, ids);
+      if (outPath) {
+        built++;
+        console.log(`[Thumbs] Rebuilt ${path.relative(ROOT, outPath)}`);
+      }
+    }
+    console.log(`[Thumbs] Rebuilt ${built} PNG category collage tile(s).`);
+    return;
+  }
+
+  // Default: safe, non-destructive audit report
+  const report = auditEffectThumbnails();
+  console.log(
+    `[Thumbs Audit] Effects: ${report.totalEffects} total (${report.webpCount} WebP, ${report.pngCount} PNG, ${report.svgCount} SVG, ${report.missing.length} missing fallback)`
+  );
+  console.log(
+    `[Thumbs Audit] Categories: ${report.totalCategories} total (${report.missingCategories.length} missing)`
+  );
+  if (report.missing.length > 0) {
+    for (const m of report.missing) {
+      console.log(`  MISSING THUMB : ${m.id} (${m.category}) -> falls back to ${m.fallbackIcon}`);
+    }
+  }
+  if (report.orphans.length > 0) {
+    for (const o of report.orphans) {
+      console.log(`  UNREFERENCED  : assets/effects/thumbs/${o}`);
+    }
+  }
+  if (report.missingCategories.length > 0) {
+    for (const c of report.missingCategories) {
+      console.log(`  MISSING CAT   : assets/effects/categories/${c}.png`);
     }
   }
 }
@@ -455,4 +615,9 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { encodePNG, decodePNG, buildCategoryCollage };
+module.exports = {
+  encodePNG,
+  decodePNG,
+  buildCategoryCollage,
+  auditEffectThumbnails
+};
