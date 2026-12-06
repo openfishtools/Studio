@@ -288,6 +288,9 @@
 
     if (typeof window.selectTimelineLayers === 'function') {
       window.selectTimelineLayers(ids, firstId);
+      if (typeof window.updateEditorHeaderMode === 'function') {
+        window.updateEditorHeaderMode();
+      }
     } else {
       window.selectedLayerId = firstId;
       window.lastSelectedLayerId = firstId;
@@ -3455,6 +3458,9 @@
         const res = origSelect.apply(this, arguments);
         const selCount = (window.selectedLayerIds && window.selectedLayerIds.size) || (window.selectedLayerId ? 1 : 0);
         window.isSelectorMode = (selCount > 1);
+        if (typeof window.updateEditorHeaderMode === 'function') {
+          window.updateEditorHeaderMode();
+        }
         syncInspectorState();
         return res;
       };

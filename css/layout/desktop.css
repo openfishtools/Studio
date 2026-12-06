@@ -211,6 +211,22 @@
   transition: background-color 0.08s ease, color 0.08s ease, border-color 0.08s ease;
 }
 
+.desktop-header .editor-layer-precomp-btn,
+.desktop-header .editor-layer-group-mask-btn,
+.desktop-header .editor-layer-group-exclude-btn {
+  width: auto;
+  padding: 0 0.5rem;
+  gap: 0.3125rem;
+}
+
+.desktop-header .editor-batch-action-label {
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
 /* SVGs inside Header Action Buttons: Strict 16px */
 .desktop-header .editor-settings-btn i.fticon,
 .desktop-header .editor-precomp-collapse-btn i.fticon,

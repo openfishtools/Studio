@@ -150,10 +150,15 @@
           <span class="editor-layer-batch-title" id="editor-layer-batch-title" style="display: none;">1 Selected</span>
           <div class="editor-layer-batch-actions" id="editor-layer-batch-actions" style="display: none;">
             <button type="button" class="editor-layer-precomp-btn" id="btn-layer-header-precomp" title="Group Layer(s)" aria-label="Group Layer(s)">
-              <i class='fticon fticon-group-layer-s' aria-hidden='true'></i>
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <rect x="3" y="3" width="18" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.6"/>
+                <polygon points="10,7.5 5.5,16.5 14.5,16.5" fill="currentColor"/>
+                <circle cx="14.5" cy="13.5" r="3.5" fill="currentColor"/>
+              </svg>
+              <span class="editor-batch-action-label">Group</span>
             </button>
             <button type="button" class="editor-layer-group-mask-btn" id="btn-layer-header-group-mask" title="Mask Group (Group and Mask)" aria-label="Mask Group (Group and Mask)">
-              <svg viewBox="0 0 24 24" fill="currentColor">
+              <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <defs>
                   <clipPath id="header-mask-group-clip">
                     <polygon points="10,7.5 5.5,16.5 14.5,16.5"/>
@@ -164,9 +169,11 @@
                 <circle cx="14.5" cy="13.5" r="3.5" fill="currentColor" clip-path="url(#header-mask-group-clip)"/>
                 <circle cx="14.5" cy="13.5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
               </svg>
+              <span class="editor-batch-action-label">Mask</span>
             </button>
             <button type="button" class="editor-layer-group-exclude-btn" id="btn-layer-header-group-exclude" title="Exclude Group (Group and Exclude)" aria-label="Exclude Group (Group and Exclude)">
               <i class='fticon fticon-exclude-group-group-and-exclude' aria-hidden='true'></i>
+              <span class="editor-batch-action-label">Exclude</span>
             </button>
           </div>
         </div>
@@ -2930,13 +2937,17 @@
                   <div class="layer-action-btn-grid selection-action-btn-grid">
                     <!-- Group / Precompose Button -->
                     <button type="button" class="layer-action-btn batch-action-btn" id="btn-batch-float-group" title="Group Layer(s)" aria-label="Group Layer(s)">
-                      <i class='fticon fticon-group-layer-s layer-action-icon' aria-hidden='true'></i>
+                      <svg class="layer-action-icon" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
+                        <rect x="3" y="3" width="18" height="18" rx="2.5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.6"/>
+                        <polygon points="10,7.5 5.5,16.5 14.5,16.5" fill="currentColor"/>
+                        <circle cx="14.5" cy="13.5" r="3.5" fill="currentColor"/>
+                      </svg>
                       <span class="layer-action-label">Group</span>
                     </button>
 
                     <!-- Mask Group Button -->
                     <button type="button" class="layer-action-btn batch-action-btn" id="btn-batch-float-mask" title="Mask Group (Group and Mask)" aria-label="Mask Group">
-                      <svg class="layer-action-icon" viewBox="0 0 24 24" width="22" height="22" fill="currentColor">
+                      <svg class="layer-action-icon" viewBox="0 0 24 24" width="22" height="22" fill="currentColor" aria-hidden="true">
                         <defs>
                           <clipPath id="batch-mask-group-clip">
                             <polygon points="10,7.5 5.5,16.5 14.5,16.5"/>
@@ -2947,7 +2958,7 @@
                         <circle cx="14.5" cy="13.5" r="3.5" fill="currentColor" clip-path="url(#batch-mask-group-clip)"/>
                         <circle cx="14.5" cy="13.5" r="3.5" fill="none" stroke="currentColor" stroke-width="1.5"/>
                       </svg>
-                      <span class="layer-action-label">Mask Group</span>
+                      <span class="layer-action-label">Mask</span>
                     </button>
 
                     <!-- Exclude Group Button -->
@@ -2959,7 +2970,7 @@
                     <!-- Save as Element Button -->
                     <button type="button" class="layer-action-btn batch-action-btn" id="btn-batch-float-save-element" title="Save Selected Layers as Element" aria-label="Save as Element">
                       <i class='fticon fticon-save-preset layer-action-icon' aria-hidden='true'></i>
-                      <span class="layer-action-label">Save Element</span>
+                      <span class="layer-action-label">Element</span>
                     </button>
                   </div>
                 </div>
