@@ -5,6 +5,18 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] - 2026-12-06
+
+### Added
+- **Built-in 2D & Advance 3D Text Presets + Full-Layer User Preset Saving (`js/plugins/text/{clean_outline,caption_pill,retro_block,bevel_round,bevel_double,bevel_step}.js`, `js/editor/editor-layers.js`, `js/storage/db.js`, `editor.html`, `desktop.html`)**: Expanded Project Assets -> Text with built-in 2D (`Clean Outline`, `Caption Pill`, `Retro Block`) and zero-bevel thin-extruded Advance 3D (`3D Extrude`, `3D Gold`, `3D Chrome`) presets rendered as live Canvas 2D and offscreen WebGL 3D `<canvas>` thumbnails. Selecting an Advance 3D preset automatically switches the active composition to `Advance 3D`, while the `+` card saves the entire selected text layer (typography, 3D bevels, PBR materials, animations, effects, and keyframes) into IndexedDB and `localStorage` with delete actions restricted to user-saved presets.
+
+### Improved
+- **Unified Text In/Out Interpolation Curves (`js/core/text-engine.js`, `js/core/fish3d-text.js`, `js/core/motion-blur-engine.js`, `js/media/preview-cache.js`, `editor.html`, `desktop.html`)**: Consolidated Text `In` and `Out` animation selectors into pure interpolation curves (`None`, `Linear`, `Ease Out`, `Easy Ease`, `Overshoot`, `Bounce`, `Elastic`, `Glitch`), removed implicit scale and opacity overrides when `From` / `To` offsets are `0`, hid inactive parameter rows when set to `None`, and added independent `Out` spring parameters (`Decay`, `Frequency`, `Amplitude`) for `Bounce`.
+- **WebGL Context-Loss Recovery, Storage & Export Diagnostics (`js/plugins/effects.js`, `effects/*.js`, `Extension/{cut_trim,format,velocity}.js`, `js/media/{fish-export-engine,bg-removal-engine,video-decoder-worker,video-stream-manager}.js`, `js/storage/db.js`)**: Added `webglcontextlost` / `webglcontextrestored` recovery and `MAX_TEXTURE_SIZE` clamping across GPU effects, strict playhead range checks on Cut/Trim actions, IndexedDB persistence error reporting, and safer non-destructive file writes in `sync-version.js` and `sync-effects.js` on NTFS volumes.
+
+### Fixed
+- **Default Advance 3D Light Orientation & Procedural Studio Reflections (`js/core/fishtool-engine.js`)**: Corrected the default Advance 3D key light Y direction for screen-Y-down coordinates so lighting illuminates 3D text from above rather than below, and added analytical studio reflections for metallic and glossy surfaces when no custom environment map is bound.
+
 ## [0.9.1] - 2026-12-06
 
 ### Fixed
