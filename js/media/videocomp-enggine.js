@@ -263,7 +263,16 @@
       }
 
       // Priority 2: Native <video> fallback (for .webm, .mkv, fMP4, Safari < 17, unsupported codecs, or unit tests)
-      if (!el && !usingWebCodecsStream && (media || layer.dataUrl)) {
+      const isDecodeError = !!(
+        layer._mediaDecodeError ||
+        (media && (
+          media.decodeFailed ||
+          (media.videoEl && (media.videoEl.error || media.videoEl._mediaDecodeError)) ||
+          (media.el && media.el.tagName !== 'AUDIO' && (media.el.error || media.el._mediaDecodeError))
+        ))
+      );
+
+      if (!el && !usingWebCodecsStream && !isDecodeError && (media || layer.dataUrl)) {
         const isHtmlEl = (typeof HTMLElement !== 'undefined' && media instanceof HTMLElement) || !!(media && media.tagName);
         let vidEl = (media && media.videoEl)
           ? media.videoEl
@@ -273,7 +282,7 @@
         if (!vidEl && typeof window !== 'undefined' && typeof window.ensureFallbackVideoElement === 'function' && layer.dataUrl) {
           vidEl = window.ensureFallbackVideoElement(layer, media && !isHtmlEl ? media : null);
         }
-        if (vidEl && vidEl.videoWidth > 0 && vidEl.readyState >= 2) {
+        if (vidEl && vidEl.videoWidth > 0 && vidEl.readyState >= 2 && !vidEl.error && !vidEl._mediaDecodeError) {
           if (!isExporting && !isIdleCache && vidEl.tagName === 'VIDEO') {
             const isPlaying = (typeof window !== 'undefined' && !!window.isTimelinePlaying);
             this.seekVideoElementCoalesced(vidEl, timeInClip, isPlaying, false);
@@ -286,19 +295,21 @@
       }
 
       if (!el && !isIdleCache) {
-        if (layer._lastRenderedFrame && layer._lastRenderedFrame !== (media && media.poster)) {
+        if (!isDecodeError && layer._lastRenderedFrame && layer._lastRenderedFrame !== (media && media.poster) && !(isExporting && layer._lastRenderedFrame._isProxy)) {
           el = layer._lastRenderedFrame;
-        } else if (!isExporting && usingWebCodecsStream && media && media.poster && (media.poster.naturalWidth > 0 || media.poster.width > 0)) {
+        } else if (!isExporting && !isDecodeError && usingWebCodecsStream && media && media.poster && (media.poster.naturalWidth > 0 || media.poster.width > 0)) {
           // While WebCodecs worker warms up the first frame (~20-40ms on import), display poster seamlessly
           el = media.poster;
-        } else if (!isExporting && !usingWebCodecsStream) {
+        } else if (!isExporting && (isDecodeError || !usingWebCodecsStream)) {
           const placeholderW = layer.mediaWidth || 1920;
           const placeholderH = layer.mediaHeight || 1080;
           const placeholderFn = (typeof window !== 'undefined' && typeof window.getMediaNotReadyPlaceholder === 'function')
             ? window.getMediaNotReadyPlaceholder
             : null;
           if (placeholderFn) {
-            el = placeholderFn(placeholderW, placeholderH, layer._extractProgress || 0);
+            el = isDecodeError
+              ? placeholderFn(placeholderW, placeholderH, 0, 'Video codec not supported', { isError: true, media: media })
+              : placeholderFn(placeholderW, placeholderH, layer._extractProgress || 0, '', { isError: false, media: media });
             if (el) el._isPlaceholder = true;
           }
         }

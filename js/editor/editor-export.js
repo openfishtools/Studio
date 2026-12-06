@@ -182,45 +182,158 @@
         return true;
       }
 
+      function resetLayersTransientRenderState(layers) {
+        if (!Array.isArray(layers)) return;
+        for (let i = 0; i < layers.length; i++) {
+          const l = layers[i];
+          if (!l) continue;
+          l._lastRenderedFrame = null;
+          l._renderedExactVideoFrame = false;
+          l._interpCache = null;
+          if (Array.isArray(l.layers)) {
+            resetLayersTransientRenderState(l.layers);
+          }
+        }
+      }
+
+      function seekHtmlVideoForExport(vidEl, targetSec) {
+        if (!vidEl || vidEl.tagName !== 'VIDEO' || vidEl.readyState < 1) return Promise.resolve();
+        const maxT = (vidEl.duration && isFinite(vidEl.duration) && vidEl.duration > 0)
+          ? Math.max(0, vidEl.duration - 0.01)
+          : targetSec;
+        const clamped = Math.max(0, Math.min(maxT, targetSec));
+        if (!vidEl.seeking && vidEl.readyState >= 2 && Math.abs((vidEl.currentTime || 0) - clamped) <= 0.008) {
+          return Promise.resolve();
+        }
+        return new Promise((resolve) => {
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            vidEl.removeEventListener('seeked', finish);
+            vidEl.removeEventListener('canplay', finish);
+            vidEl.removeEventListener('error', finish);
+            resolve();
+          };
+          vidEl.addEventListener('seeked', finish, { once: true });
+          vidEl.addEventListener('error', finish, { once: true });
+          try { vidEl.currentTime = clamped; } catch (_) { finish(); return; }
+          setTimeout(finish, 1200);
+        });
+      }
+
       async function prepareVideoFramesForTime(t, videoLayers, pps) {
         const vsm = window.VideoStreamManager;
-        if (!vsm || !vsm.isSupported) return;
-        const allLayers = (videoLayers && videoLayers.length > 0) ? videoLayers : (currentProjectState.layers || []);
+        const allLayers = Array.isArray(videoLayers) ? videoLayers : (currentProjectState.layers || []);
         const frameFetches = [];
         for (const vl of allLayers) {
           if (!vl || vl.hidden) continue;
           if (vl.type !== 'video' && vl.type !== 'precomp') continue;
           const start = vl.startSec !== undefined ? vl.startSec : ((vl.startPx || 0) / pps);
           const dur = vl.durationSec !== undefined ? vl.durationSec : ((vl.widthPx || 400) / pps);
-          if (t >= start && t < start + dur) {
+          if (t < start || t >= start + dur) continue;
+
+          let timeInClip = 0;
+          if (window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function') {
+            timeInClip = window.VideoCompEngine.computeLayerClipTime(vl, t, pps);
+          } else {
             const vlEff = (typeof getLayerEffectivePropsAtTime === 'function') ? getLayerEffectivePropsAtTime(vl, t) : vl;
-            const effSpeed = (vlEff && vlEff.speed !== undefined) ? vlEff.speed : (vl.speed !== undefined && vl.speed > 0 ? vl.speed : 1);
-            let timeInClip = 0;
-            if (window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function') {
-              timeInClip = window.VideoCompEngine.computeLayerClipTime(vl, t, start, effSpeed, vl.sourceOffsetSec || 0);
-            } else if (vl.speedMode === 'time_remap') {
+            const effSpeed = (vlEff && vlEff.speed !== undefined) ? vlEff.speed : (vl.speed !== undefined && vl.speed !== 0 ? vl.speed : 1);
+            if (vl.speedMode === 'time_remap') {
               timeInClip = Math.max(0, vlEff && vlEff.timeRemap !== undefined ? vlEff.timeRemap : ((t - start) * effSpeed));
             } else if (typeof getLayerIntegratedSpeedTime === 'function') {
               timeInClip = getLayerIntegratedSpeedTime(vl, t);
+            } else if (effSpeed < 0) {
+              timeInClip = Math.max(0, (vl.sourceOffsetSec || 0) + Math.max(0, (dur - Math.max(0, t - start)) * Math.abs(effSpeed)));
             } else {
               timeInClip = Math.max(0, (vl.sourceOffsetSec || 0) + (t - start) * effSpeed);
             }
-            if (vl.type === 'video') {
+          }
+
+          if (vl.type === 'video') {
+            let handledByVsm = false;
+            const isNonMp4 = (typeof window.isNonMp4FallbackContainer === 'function')
+              ? window.isNonMp4FallbackContainer(vl)
+              : false;
+            if (vsm && vsm.isSupported && !isNonMp4) {
               const key = vsm.getSourceKey(vl);
-              if (key && vsm.hasStream(key)) {
-                const syncRes = vsm.getFrameSync(key, timeInClip, { isExport: true });
-                if (!syncRes.exact) {
+              if (key && vsm.hasStream(key) && !vsm.isFailed(key)) {
+                handledByVsm = true;
+                const wantsInterp = (vl.speedInterpolation === 'blend' || vl.speedInterpolation === 'optical_flow');
+                const syncRes = vsm.getFrameSync(key, timeInClip, { isExport: true, interpolate: wantsInterp });
+                if (wantsInterp) {
+                  if (!syncRes.exact || !syncRes.hasPair) {
+                    if (typeof vsm.getFramePairAsync === 'function') {
+                      frameFetches.push(vsm.getFramePairAsync(key, timeInClip, { isExport: true }));
+                    } else {
+                      frameFetches.push(vsm.getFrameAsync(key, timeInClip, { isExport: true }));
+                    }
+                  }
+                } else if (!syncRes.exact) {
                   frameFetches.push(vsm.getFrameAsync(key, timeInClip, { isExport: true }));
                 }
               }
             }
-            if (vl.type === 'precomp' && Array.isArray(vl.layers)) {
+            if (!handledByVsm && typeof window.getOrLoadLayerMedia === 'function') {
+              const mediaObj = window.getOrLoadLayerMedia(vl);
+              const fbVid = (mediaObj && mediaObj.videoEl)
+                || (mediaObj && mediaObj.el && mediaObj.el.tagName === 'VIDEO' ? mediaObj.el : null)
+                || (typeof window.ensureFallbackVideoElement === 'function' ? window.ensureFallbackVideoElement(vl, mediaObj) : null);
+              if (fbVid && fbVid.tagName === 'VIDEO') {
+                frameFetches.push((async (vidNode, targetClip) => {
+                  try { vidNode.pause(); } catch (_) {}
+                  if (vidNode.readyState < 1) {
+                    await new Promise((resolve) => {
+                      const done = () => {
+                        vidNode.removeEventListener('loadedmetadata', done);
+                        vidNode.removeEventListener('error', done);
+                        resolve();
+                      };
+                      vidNode.addEventListener('loadedmetadata', done, { once: true });
+                      vidNode.addEventListener('error', done, { once: true });
+                      setTimeout(done, 1500);
+                    });
+                  }
+                  await seekHtmlVideoForExport(vidNode, targetClip);
+                })(fbVid, timeInClip));
+              }
+            }
+            if (window.FishBgRemovalEngine &&
+                typeof window.FishBgRemovalEngine.isLayerMattingActive === 'function' &&
+                typeof window.FishBgRemovalEngine.ensureVideoCutoutFrameReady === 'function' &&
+                window.FishBgRemovalEngine.isLayerMattingActive(vl) &&
+                !vl._bgRemovalError) {
+              const bgKey = vl.mediaId || vl.dataUrl || vl.id;
+              const bgFps = (currentProjectState && currentProjectState.fps) || 60;
+              const bgFrameIdx = Math.round(timeInClip * bgFps);
+              if (!window.FishBgRemovalEngine.getVideoCutoutFrame(bgKey, bgFrameIdx)) {
+                frameFetches.push(window.FishBgRemovalEngine.ensureVideoCutoutFrameReady(bgKey, bgFrameIdx));
+              }
+            }
+          } else if (vl.type === 'precomp' && Array.isArray(vl.layers)) {
+            const precompWantsInterp = (vl.speedInterpolation === 'blend' || vl.speedInterpolation === 'optical_flow');
+            if (precompWantsInterp) {
+              const precompFps = (vl.fps && vl.fps > 0)
+                ? vl.fps
+                : ((typeof window.getProjectFps === 'function') ? window.getProjectFps() : 60);
+              const pf0 = Math.floor(Math.max(0, timeInClip) * precompFps);
+              const pAlpha = (Math.max(0, timeInClip) * precompFps) - pf0;
+              if (pAlpha > 0.015 && pAlpha < 0.985) {
+                frameFetches.push(prepareVideoFramesForTime(pf0 / precompFps, vl.layers, pps));
+                frameFetches.push(prepareVideoFramesForTime((pf0 + 1) / precompFps, vl.layers, pps));
+              } else {
+                frameFetches.push(prepareVideoFramesForTime(timeInClip, vl.layers, pps));
+              }
+            } else {
               frameFetches.push(prepareVideoFramesForTime(timeInClip, vl.layers, pps));
             }
           }
         }
         if (frameFetches.length > 0) {
-          await Promise.all(frameFetches);
+          await Promise.race([
+            Promise.all(frameFetches),
+            new Promise((resolve) => setTimeout(resolve, 3500))
+          ]);
         }
       }
 
@@ -235,7 +348,7 @@
         const baseDims = window.getProjectDimensions(res, aspect);
         const [baseW, baseH] = baseDims;
 
-        const exportCanvas = document.createElement('canvas');
+        let exportCanvas = document.createElement('canvas');
         exportCanvas.width = baseW;
         exportCanvas.height = baseH;
 
@@ -243,19 +356,24 @@
         const currentPanX = window.timelinePanX !== undefined ? window.timelinePanX : 0;
         const currentSec = Math.abs(currentPanX) / pixelsPerSec;
 
-        // Prepare active video frames at currentSec from cache without video element seek
         const layers = currentProjectState.layers || [];
-        const videoLayers = layers.filter(l => l.type === 'video' && !l.hidden);
-        await prepareVideoFramesForTime(currentSec, videoLayers, pixelsPerSec);
+        resetLayersTransientRenderState(layers);
+        try {
+          await ensureAllVideosCached();
+          await prepareVideoFramesForTime(currentSec, layers, pixelsPerSec);
+          renderCanvasFrame(exportCanvas, currentProjectState.bgColor, baseW, baseH, 'export-png', currentSec);
 
-        renderCanvasFrame(exportCanvas, currentProjectState.bgColor, baseW, baseH, 'export-png', currentSec);
+          const sanitizedName = (currentProjectState.name || 'Project').replace(/[^a-zA-Z0-9_-]/g, '_');
+          const d = new Date();
+          const filename = (options && options.filename) || `${sanitizedName}_SS_${d.getTime()}.png`;
 
-        const sanitizedName = (currentProjectState.name || 'Project').replace(/[^a-zA-Z0-9_-]/g, '_');
-        const d = new Date();
-        const filename = (options && options.filename) || `${sanitizedName}_SS_${d.getTime()}.png`;
-
-        exportCanvas.toBlob((blob) => {
-          if (!blob) return;
+          const blob = await new Promise((resolve) => exportCanvas.toBlob(resolve, 'image/png'));
+          if (!blob) {
+            if (typeof showEditorToast === 'function') {
+              showEditorToast('Gagal mengekspor frame PNG.', 3500, 'error');
+            }
+            return;
+          }
           const url = URL.createObjectURL(blob);
           const a = document.createElement('a');
           a.href = url;
@@ -263,10 +381,22 @@
           document.body.appendChild(a);
           a.click();
           setTimeout(() => {
-            document.body.removeChild(a);
+            if (a.parentNode) a.parentNode.removeChild(a);
             URL.revokeObjectURL(url);
           }, 2000);
-        }, 'image/png');
+        } catch (err) {
+          console.error('[Export:PNG] Failed:', err);
+          if (typeof showEditorToast === 'function') {
+            showEditorToast('Gagal mengekspor frame PNG.', 3500, 'error');
+          }
+        } finally {
+          if (exportCanvas) {
+            exportCanvas.width = 1;
+            exportCanvas.height = 1;
+            exportCanvas = null;
+          }
+          resetLayersTransientRenderState(layers);
+        }
       }
       window.exportCurrentFrameAsPNG = exportCurrentFrameAsPNG;
 
@@ -277,7 +407,9 @@
           try { await window.ensureJSZip(); } catch (_) {}
         }
         if (typeof JSZip === 'undefined') {
-          alert('JSZip library not available.');
+          if (typeof showEditorToast === 'function') {
+            showEditorToast('Gagal memuat pustaka JSZip untuk ekspor sequence.', 3500, 'error');
+          }
           return;
         }
 
@@ -291,14 +423,18 @@
         window.isExportCancelled = false;
         window.isExporting = true;
 
+        resetLayersTransientRenderState(currentProjectState.layers || []);
         const cacheOk = await ensureAllVideosCached();
         if (!cacheOk || isExportCancelled || window.isExportCancelled || !window.isExporting) {
+          resetLayersTransientRenderState(currentProjectState.layers || []);
           hideExportProgress();
           return;
         }
 
         let exportCanvas = null;
         let zip = null;
+        let zipBlob = null;
+        let currentFrameNum = 1;
 
         try {
           const fps = parseInt(currentProjectState.fps || 60, 10);
@@ -315,10 +451,11 @@
           exportCanvas.height = baseH;
 
           zip = new JSZip();
-          const videoLayers = (currentProjectState.layers || []).filter(l => l.type === 'video' && !l.hidden);
+          const allLayers = currentProjectState.layers || [];
           const pps = window.currentPixelsPerSecond || 80;
 
           for (let i = 0; i < totalFrames; i++) {
+            currentFrameNum = i + 1;
             if (isExportCancelled || window.isExportCancelled || !window.isExporting) {
               console.warn(`[Export:Sequence] Cancelled at frame ${i}/${totalFrames}`);
               return;
@@ -326,8 +463,7 @@
 
             const t = i / fps;
 
-            // Prepare active video frames from cache without video element seek
-            await prepareVideoFramesForTime(t, videoLayers, pps);
+            await prepareVideoFramesForTime(t, allLayers, pps);
             if (isExportCancelled || window.isExportCancelled || !window.isExporting) {
               return;
             }
@@ -337,11 +473,17 @@
               drawExportProgressPreview(exportCanvas);
             }
 
-            const frameBlob = await new Promise(res => exportCanvas.toBlob(res, 'image/png'));
+            let frameBlob = await new Promise(resCb => exportCanvas.toBlob(resCb, 'image/png'));
             if (isExportCancelled || window.isExportCancelled || !window.isExporting) {
+              frameBlob = null;
               return;
             }
+            if (!frameBlob || frameBlob.size === 0) {
+              frameBlob = null;
+              throw new Error('Gagal membuat blob frame PNG');
+            }
             const frameBytes = await frameBlob.arrayBuffer();
+            frameBlob = null;
             const filename = `frame_${String(i).padStart(5, '0')}.png`;
             zip.file(filename, frameBytes);
 
@@ -360,7 +502,7 @@
 
           updateExportProgress(88, 'Packing ZIP archive...');
           let abortedZip = false;
-          const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, (meta) => {
+          zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE' }, (meta) => {
             if (isExportCancelled || window.isExportCancelled || !window.isExporting) {
               abortedZip = true;
               return;
@@ -370,27 +512,56 @@
           });
 
           if (abortedZip || isExportCancelled || window.isExportCancelled || !window.isExporting) {
+            zipBlob = null;
             console.warn('[Export:Sequence] Cancelled during/after ZIP compression');
             return;
+          }
+          if (!zipBlob || zipBlob.size === 0) {
+            zipBlob = null;
+            throw new Error('Arsip ZIP kosong');
           }
 
           updateExportProgress(100, 'Download starting...');
           const sanitizedName = (currentProjectState.name || 'Project').replace(/[^a-zA-Z0-9_-]/g, '_');
           const filename = `${sanitizedName}_sequence_${res}_${fps}fps.zip`;
           const dlUrl = URL.createObjectURL(zipBlob);
+          zipBlob = null;
           const a = document.createElement('a');
           a.href = dlUrl;
           a.download = filename;
           document.body.appendChild(a);
           a.click();
           setTimeout(() => {
-            document.body.removeChild(a);
+            if (a.parentNode) a.parentNode.removeChild(a);
             URL.revokeObjectURL(dlUrl);
           }, 2000);
 
           setTimeout(hideExportProgress, 600);
+        } catch (err) {
+          console.error('[Export:Sequence] Failed at frame ' + currentFrameNum + ':', err);
+          zipBlob = null;
+          if (zip && zip.files) {
+            for (const k in zip.files) {
+              try { delete zip.files[k]; } catch (_) {}
+            }
+          }
+          zip = null;
+          if (exportCanvas) {
+            exportCanvas.width = 1;
+            exportCanvas.height = 1;
+            if (exportCanvas.parentNode) exportCanvas.parentNode.removeChild(exportCanvas);
+            exportCanvas = null;
+          }
+          if (typeof window.cleanupAllStudioCaches === 'function') {
+            window.cleanupAllStudioCaches('export_failed').catch(() => {});
+          }
+          hideExportProgress();
+          if (!isExportCancelled && !window.isExportCancelled && typeof showEditorToast === 'function') {
+            showEditorToast('Gagal mengekspor sequence pada frame ' + currentFrameNum + '.', 3500, 'error');
+          }
         } finally {
           window.isExporting = false;
+          zipBlob = null;
           if (exportCanvas) {
             exportCanvas.width = 1;
             exportCanvas.height = 1;
@@ -403,6 +574,7 @@
             }
             zip = null;
           }
+          resetLayersTransientRenderState(currentProjectState.layers || []);
           if (isExportCancelled || window.isExportCancelled) {
             if (typeof window.cleanupAllStudioCaches === 'function') {
               window.cleanupAllStudioCaches('export_cancelled').catch(() => {});
@@ -443,32 +615,27 @@
       // 8. Bind Events - Fullscreen Export Overlay
 
       // ---- Minimal QR Code canvas generator (lazy-loads vendor/qrcode.min.js on demand) ----
-      function generateQRToElement(url, container) {
+      function generateQRToElement(url, container, size) {
+        if (!container) return false;
         container.innerHTML = '';
         if (window.QRCode) {
           try {
+            const dim = size || container.offsetWidth || 200;
             new window.QRCode(container, {
               text: url,
-              width: container.offsetWidth || 200,
-              height: container.offsetHeight || 200,
+              width: dim,
+              height: dim,
               colorDark: '#000000',
               colorLight: '#ffffff',
               correctLevel: window.QRCode.CorrectLevel.H
             });
-            return;
+            if (container.querySelector('canvas') || container.querySelector('img')) {
+              return true;
+            }
           } catch (_) {}
         }
-        // Fallback: plain canvas placeholder
-        const c = document.createElement('canvas');
-        c.width = 200; c.height = 200;
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, 200, 200);
-        ctx.fillStyle = '#000000';
-        ctx.font = 'bold 11px monospace';
-        ctx.textAlign = 'center';
-        ctx.fillText('QR: ' + url.slice(-14), 100, 105);
-        container.appendChild(c);
+        container.innerHTML = '';
+        return false;
       }
 
       // ---- Fullscreen Export Overlay Controller ----
@@ -786,11 +953,9 @@
 
         // 3. Compute Sequence Settings Specs
         const sCfg = getSettingsResolutionAndFps('export-seq');
-        const seqFmtBtn = document.querySelector('[data-seq-format].is-active');
-        const seqFormat = seqFmtBtn ? seqFmtBtn.dataset.seqFormat : 'zip';
-        const seqFmtLabel = seqFormat === 'webp' ? 'WebP' : (seqFormat === 'gif' ? 'GIF' : 'ZIP');
+        const seqFmtLabel = 'ZIP';
         const seqTotalFrames = Math.max(1, Math.round(totalDur * sCfg.fps));
-        const perFrameFactor = seqFormat === 'webp' ? 0.14 : 0.38;
+        const perFrameFactor = 0.38;
         const estSeqBytes = seqTotalFrames * (sCfg.w * sCfg.h * perFrameFactor);
         const estSeqSizeStr = formatExportBytes(estSeqBytes);
 
@@ -1082,6 +1247,75 @@
         }
       });
 
+      function checkBgRemovalReadyForExport() {
+        if (!window.FishBgRemovalEngine) return true;
+
+        const findErroredLayer = (layers, visited = new Set()) => {
+          if (!Array.isArray(layers)) return null;
+          for (const l of layers) {
+            if (!l || l.hidden || visited.has(l) || (l.id && visited.has(l.id))) continue;
+            visited.add(l);
+            if (l.id) visited.add(l.id);
+            if (window.FishBgRemovalEngine.isLayerMattingActive(l) && l._bgRemovalError) {
+              return l;
+            }
+            if (Array.isArray(l.layers)) {
+              const childErr = findErroredLayer(l.layers, visited);
+              if (childErr) return childErr;
+            }
+          }
+          return null;
+        };
+
+        if (currentProjectState && currentProjectState.layers) {
+          const erroredLayer = findErroredLayer(currentProjectState.layers);
+          if (erroredLayer) {
+            showEditorToast(
+              'AI Background Removal gagal pada layer "' + (erroredLayer.name || 'Media') + '". Matikan efek Remove BG pada layer tersebut atau coba lagi.',
+              4000,
+              'error'
+            );
+            return false;
+          }
+        }
+
+        let isPending = (typeof window.FishBgRemovalEngine.hasPendingTasks === 'function')
+          ? window.FishBgRemovalEngine.hasPendingTasks()
+          : (window.FishBgRemovalEngine.getActiveTasks
+            ? window.FishBgRemovalEngine.getActiveTasks().some(t => !t.cancelled && t.status !== 'done' && t.status !== 'error')
+            : false);
+
+        if (!isPending && currentProjectState && currentProjectState.layers) {
+          const checkLayers = (layers, visited = new Set()) => {
+            for (const l of layers) {
+              if (!l || l.hidden || visited.has(l) || (l.id && visited.has(l.id))) continue;
+              visited.add(l);
+              if (l.id) visited.add(l.id);
+              if (window.FishBgRemovalEngine.isLayerMattingActive(l) && !l._bgRemovalError) {
+                if (l.type === 'video') {
+                  if (!l._extractComplete) {
+                    window.FishBgRemovalEngine.processLayer(l);
+                    return true;
+                  }
+                } else if (!window.FishBgRemovalEngine.getPhotoCutout(l)) {
+                  window.FishBgRemovalEngine.processLayer(l);
+                  return true;
+                }
+              }
+              if (Array.isArray(l.layers) && checkLayers(l.layers, visited)) return true;
+            }
+            return false;
+          };
+          isPending = checkLayers(currentProjectState.layers);
+        }
+
+        if (isPending) {
+          showEditorToast('Please wait until all layers are processed');
+          return false;
+        }
+        return true;
+      }
+
       // Open overlay when export button clicked (override popover)
       if (_exportBtnEditor) {
         _exportBtnEditor.removeAttribute('data-popover-target');
@@ -1091,39 +1325,8 @@
           e.stopPropagation();
           if (window.Popover) window.Popover.close(false);
 
-          if (window.FishBgRemovalEngine) {
-            let isPending = (typeof window.FishBgRemovalEngine.hasPendingTasks === 'function')
-              ? window.FishBgRemovalEngine.hasPendingTasks()
-              : (window.FishBgRemovalEngine.getActiveTasks ? window.FishBgRemovalEngine.getActiveTasks().some(t => !t.cancelled && t.status !== 'done') : false);
-
-            if (!isPending && currentProjectState && currentProjectState.layers) {
-              const checkLayers = (layers, visited = new Set()) => {
-                for (let l of layers) {
-                  if (!l || visited.has(l) || (l.id && visited.has(l.id))) continue;
-                  visited.add(l);
-                  if (l.id) visited.add(l.id);
-                  if (window.FishBgRemovalEngine.isLayerMattingActive(l)) {
-                    if (l.type === 'video') {
-                      if (!l._extractComplete) {
-                        window.FishBgRemovalEngine.processLayer(l);
-                        return true;
-                      }
-                    } else if (!window.FishBgRemovalEngine.getPhotoCutout(l)) {
-                      window.FishBgRemovalEngine.processLayer(l);
-                      return true;
-                    }
-                  }
-                  if (Array.isArray(l.layers) && checkLayers(l.layers, visited)) return true;
-                }
-                return false;
-              };
-              isPending = checkLayers(currentProjectState.layers);
-            }
-
-            if (isPending) {
-              showEditorToast('Please wait until all layers are processed');
-              return;
-            }
+          if (!checkBgRemovalReadyForExport()) {
+            return;
           }
 
           openExportOverlay();
@@ -1306,6 +1509,23 @@
         });
       });
 
+      function validateExportFpsInput(inputId) {
+        const fpsEl = document.getElementById(inputId);
+        if (!fpsEl) {
+          const fallback = Number((currentProjectState && currentProjectState.fps) || 60);
+          return (Number.isFinite(fallback) && fallback >= 1 && fallback <= 240) ? Math.round(fallback) : 60;
+        }
+        const rawVal = String(fpsEl.value !== undefined ? fpsEl.value : '').trim();
+        const numVal = rawVal === '' ? NaN : Number(rawVal);
+        if (!Number.isFinite(numVal) || numVal < 1 || numVal > 240) {
+          if (typeof showEditorToast === 'function') {
+            showEditorToast('FPS export tidak valid (masukkan angka 1 - 240).', 3500, 'error');
+          }
+          return null;
+        }
+        return Math.round(numVal);
+      }
+
       // Next button: close overlay and trigger export
       if (_exportNextBtn) {
         _exportNextBtn.addEventListener('click', async (e) => {
@@ -1314,42 +1534,21 @@
             try { pausePlayback(false); } catch (_) {}
           }
 
-          if (window.FishBgRemovalEngine) {
-            let isPending = (typeof window.FishBgRemovalEngine.hasPendingTasks === 'function')
-              ? window.FishBgRemovalEngine.hasPendingTasks()
-              : (window.FishBgRemovalEngine.getActiveTasks ? window.FishBgRemovalEngine.getActiveTasks().some(t => !t.cancelled && t.status !== 'done') : false);
-
-            if (!isPending && currentProjectState && currentProjectState.layers) {
-              const checkLayers = (layers, visited = new Set()) => {
-                for (let l of layers) {
-                  if (!l || visited.has(l) || (l.id && visited.has(l.id))) continue;
-                  visited.add(l);
-                  if (l.id) visited.add(l.id);
-                  if (window.FishBgRemovalEngine.isLayerMattingActive(l)) {
-                    if (l.type === 'video') {
-                      if (!l._extractComplete) {
-                        window.FishBgRemovalEngine.processLayer(l);
-                        return true;
-                      }
-                    } else if (!window.FishBgRemovalEngine.getPhotoCutout(l)) {
-                      window.FishBgRemovalEngine.processLayer(l);
-                      return true;
-                    }
-                  }
-                  if (Array.isArray(l.layers) && checkLayers(l.layers, visited)) return true;
-                }
-                return false;
-              };
-              isPending = checkLayers(currentProjectState.layers);
-            }
-
-            if (isPending) {
-              showEditorToast('Please wait until all layers are processed');
-              return;
-            }
+          if (!checkBgRemovalReadyForExport()) {
+            return;
           }
 
           if (!_currentExportType || _exportNextBtn?.disabled) {
+            return;
+          }
+
+          if (_currentExportType === 'video' && validateExportFpsInput('export-video-fps') === null) {
+            return;
+          }
+          if (_currentExportType === 'sequence' && validateExportFpsInput('export-seq-fps') === null) {
+            return;
+          }
+          if (_currentExportType === 'interface' && validateExportFpsInput('export-interface-fps') === null) {
             return;
           }
 
@@ -1357,7 +1556,7 @@
 
           switch (_currentExportType) {
             case 'video': {
-              // Read settings — aspect ratio is strictly inherited from project settings
+              // Read settings - aspect ratio is strictly inherited from project settings
               const selectedRatio = currentProjectState.aspectRatio || '16:9';
               let res = '';
               if (selectedRatio === 'Custom') {
@@ -1381,8 +1580,8 @@
                 }
               }
 
-              const fpsEl = document.getElementById('export-video-fps');
-              const fps = fpsEl ? parseInt(fpsEl.value, 10) : (currentProjectState.fps || 60);
+              const fps = validateExportFpsInput('export-video-fps');
+              if (fps === null) return;
               const bitrateBtn = document.querySelector('[data-video-bitrate].is-active');
               const preset = bitrateBtn ? bitrateBtn.dataset.videoBitrate : 'normal';
               const codecBtn = document.querySelector('[data-video-codec].is-active');
@@ -1439,7 +1638,10 @@
             }
 
             case 'interface': {
+              const validatedIfcFps = validateExportFpsInput('export-interface-fps');
+              if (validatedIfcFps === null) return;
               const iCfg = getInterfaceExportSettings();
+              iCfg.fps = validatedIfcFps;
               const _origRes = currentProjectState.resolution;
               const _origFps = currentProjectState.fps;
               const _origAspect = currentProjectState.aspectRatio;
@@ -1527,10 +1729,8 @@
                 }
               }
 
-              const seqFpsEl = document.getElementById('export-seq-fps');
-              const seqFps = seqFpsEl ? parseInt(seqFpsEl.value, 10) : (currentProjectState.fps || 60);
-              const formatBtn = document.querySelector('[data-seq-format].is-active');
-              const seqFormat = formatBtn ? formatBtn.dataset.seqFormat : 'zip';
+              const seqFps = validateExportFpsInput('export-seq-fps');
+              if (seqFps === null) return;
 
               const _origRes2 = currentProjectState.resolution;
               const _origFps2 = currentProjectState.fps;
@@ -1557,14 +1757,7 @@
               currentProjectState.aspectRatio = seqTargetAspect;
 
               try {
-                if (seqFormat === 'zip') {
-                  await exportImageSequenceZIP();
-                } else if (seqFormat === 'gif') {
-                  // GIF: use existing ZIP flow, fallback message for now
-                  await exportImageSequenceGIF();
-                } else if (seqFormat === 'webp') {
-                  await exportImageSequenceWebP();
-                }
+                await exportImageSequenceZIP();
               } finally {
                 currentProjectState.resolution = _origRes2;
                 currentProjectState.fps = _origFps2;
@@ -1908,83 +2101,6 @@
       }
       window.exportProjectToShareLinkAction = exportProjectToShareLinkAction;
 
-      // ---- Image Sequence: GIF export (animated GIF via canvas) ----
-      async function exportImageSequenceGIF() {
-        // GIF export requires external library; fallback to ZIP with notice
-        showExportProgress('GIF export', 0, 'Exporting sequence as ZIP...');
-        await new Promise(r => setTimeout(r, 800));
-        hideExportProgress();
-        await exportImageSequenceZIP();
-      }
-
-      // ---- Image Sequence: animated WebP export ----
-      async function exportImageSequenceWebP() {
-        // Animated WebP: export frames as individual webp blobs -> zip for now
-        if (window.isExporting) return;
-        if (typeof JSZip === 'undefined' && typeof window.ensureJSZip === 'function') {
-          try { await window.ensureJSZip(); } catch (_) {}
-        }
-        if (typeof JSZip === 'undefined') { alert('JSZip not available.'); return; }
-
-        showExportProgress('Exporting WebP sequence', 0, 'Preparing sequence...');
-        isExportCancelled = false;
-        window.isExportCancelled = false;
-        window.isExporting = true;
-
-        const cacheOk = await ensureAllVideosCached();
-        if (!cacheOk || isExportCancelled || !window.isExporting) { hideExportProgress(); return; }
-
-        try {
-          const fps = parseInt(currentProjectState.fps || 60, 10);
-          const totalDur = Math.max(0.5, typeof window.getProjectTotalDuration === 'function' ? window.getProjectTotalDuration() : (currentProjectState.defaultDuration || 5));
-          const totalFrames = Math.max(1, Math.round(totalDur * fps));
-          const aspect = currentProjectState.aspectRatio || '16:9';
-          const res = currentProjectState.resolution || '1080p';
-          const baseDims = window.getProjectDimensions(res, aspect);
-          const [baseW, baseH] = baseDims;
-
-          const exportCanvas = document.createElement('canvas');
-          exportCanvas.width = baseW;
-          exportCanvas.height = baseH;
-          const zip = new JSZip();
-          const videoLayers = (currentProjectState.layers || []).filter(l => l.type === 'video' && !l.hidden);
-          const pps = window.currentPixelsPerSecond || 80;
-
-          for (let i = 0; i < totalFrames; i++) {
-            if (isExportCancelled || !window.isExporting) return;
-            const t = i / fps;
-            await prepareVideoFramesForTime(t, videoLayers, pps);
-            renderCanvasFrame(exportCanvas, currentProjectState.bgColor, baseW, baseH, 'export-seq', t);
-            if (i === 0 || i % 3 === 0 || i === totalFrames - 1) {
-              drawExportProgressPreview(exportCanvas);
-            }
-            const blob = await new Promise(r => exportCanvas.toBlob(r, 'image/webp', 0.92));
-            if (!blob) continue;
-            const buf = await blob.arrayBuffer();
-            zip.file(`frame_${String(i).padStart(6, '0')}.webp`, buf);
-            updateExportProgress(Math.round(((i + 1) / totalFrames) * 100), `Frame ${i + 1} / ${totalFrames}`);
-            await new Promise(r => setTimeout(r, 0));
-          }
-
-          if (!isExportCancelled && window.isExporting) {
-            updateExportProgress(99, 'Compressing...');
-            const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'DEFLATE', compressionOptions: { level: 3 } });
-            const url = URL.createObjectURL(zipBlob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `${(currentProjectState.name || 'Project').replace(/[^a-zA-Z0-9_-]/g, '_')}_webp_sequence.zip`;
-            document.body.appendChild(a);
-            a.click();
-            setTimeout(() => { document.body.removeChild(a); URL.revokeObjectURL(url); }, 2000);
-          }
-        } catch (err) {
-          console.error('[Export:WebP]', err);
-        } finally {
-          window.isExporting = false;
-          hideExportProgress();
-        }
-      }
-
       // ---- QR Share Modal ----
       let _qrShareUrl = '';
       let _cachedQRCardDataUrl = '';
@@ -2099,14 +2215,12 @@
         const pad = 36;
         const qrInnerSize = qrBoxSize - pad * 2; // 568
 
-        if (qrCanvas) {
+        if (qrCanvas && qrCanvas.width > 0 && qrCanvas.height > 0) {
           ctx.drawImage(qrCanvas, qrBoxX + pad, qrBoxY + pad, qrInnerSize, qrInnerSize);
         } else if (qrImg && qrImg.complete && qrImg.naturalWidth > 0) {
           ctx.drawImage(qrImg, qrBoxX + pad, qrBoxY + pad, qrInnerSize, qrInnerSize);
         } else {
-          ctx.fillStyle = '#000000';
-          ctx.font = 'bold 22px monospace';
-          ctx.fillText(shareUrl, W / 2, qrBoxY + qrBoxSize / 2);
+          throw new Error('QR code element failed to generate');
         }
 
         // 5. Action Instruction Prompt
@@ -2199,21 +2313,62 @@
         if (!backdrop) return;
 
         _qrShareUrl = shareUrl || `${window.location.origin}/1`;
+        _cachedQRCardDataUrl = '';
+
+        const qrWrap = document.getElementById('qr-share-qr-wrap');
+        const cardContainer = backdrop.querySelector('.qr-share-card');
+        const renderedImg = document.getElementById('qr-share-rendered-img');
+        const downloadBtn = document.getElementById('qr-btn-download');
+
+        const handleQrFailure = () => {
+          _cachedQRCardDataUrl = '';
+          if (qrWrap) qrWrap.innerHTML = '';
+          if (cardContainer) {
+            cardContainer.classList.remove('skeleton-loading');
+            cardContainer.classList.add('is-hidden');
+          }
+          if (renderedImg) {
+            renderedImg.removeAttribute('src');
+            renderedImg.classList.add('is-hidden');
+          }
+          if (downloadBtn) downloadBtn.classList.add('is-hidden');
+          backdrop.classList.add('is-active');
+          if (typeof showEditorToast === 'function') {
+            showEditorToast('Gagal membuat QR Code. Silakan gunakan tombol Copy Link.', 3500, 'error');
+          }
+        };
 
         // 1. Generate QR code in hidden container with 500px resolution
-        const qrWrap = document.getElementById('qr-share-qr-wrap');
+        let qrOk = false;
         if (qrWrap) {
           if (!window.QRCode && typeof window.ensureQRCode === 'function') {
             try { await window.ensureQRCode(); } catch (_) {}
           }
-          generateQRToElement(_qrShareUrl, qrWrap, 500);
-          await new Promise(r => setTimeout(r, 80));
+          qrOk = generateQRToElement(_qrShareUrl, qrWrap, 500);
+          if (qrOk) {
+            await new Promise(r => setTimeout(r, 80));
+            const qrImgEl = qrWrap.querySelector('img');
+            if (qrImgEl && !qrImgEl.complete) {
+              await new Promise(r => {
+                qrImgEl.onload = r;
+                qrImgEl.onerror = r;
+                setTimeout(r, 200);
+              });
+            }
+          }
         }
 
-        const cardContainer = backdrop.querySelector('.qr-share-card');
-        const renderedImg = document.getElementById('qr-share-rendered-img');
-        if (cardContainer) cardContainer.classList.add('skeleton-loading');
+        if (!qrOk) {
+          handleQrFailure();
+          return;
+        }
+
+        if (cardContainer) {
+          cardContainer.classList.remove('is-hidden');
+          cardContainer.classList.add('skeleton-loading');
+        }
         if (renderedImg) renderedImg.classList.add('is-hidden');
+        if (downloadBtn) downloadBtn.classList.remove('is-hidden');
 
         backdrop.classList.add('is-active');
 
@@ -2221,6 +2376,7 @@
         try {
           const cardCanvas = await generateQRCardCanvas(_qrShareUrl, record);
           _cachedQRCardDataUrl = cardCanvas.toDataURL('image/png');
+          if (qrWrap) qrWrap.innerHTML = '';
           if (renderedImg) {
             renderedImg.src = _cachedQRCardDataUrl;
             renderedImg.onload = () => {
@@ -2234,8 +2390,7 @@
           }
         } catch (err) {
           console.error('[FishExport:QRCard]', err);
-          if (cardContainer) cardContainer.classList.remove('skeleton-loading');
-          if (renderedImg) renderedImg.classList.remove('is-hidden');
+          handleQrFailure();
         }
       }
 
@@ -2450,8 +2605,9 @@
 
       function updateUI() {
         const activeTasks = getAllActiveTasks();
+        const errorTasks = activeTasks.filter(t => !t.cancelled && t.status === 'error');
         const inProgressTasks = activeTasks.filter(t => {
-          return !t.cancelled && t.percent < 100 && t.status !== 'done' && t.status !== 'Ready' && !String(t.status).includes('100% Ready');
+          return !t.cancelled && t.status !== 'error' && t.percent < 100 && t.status !== 'done' && t.status !== 'Ready' && !String(t.status).includes('100% Ready');
         });
 
         if (activeTasks.length === 0) {
@@ -2460,19 +2616,22 @@
           return;
         }
 
-        // If no tasks in progress and widget is already hidden, keep it hidden
-        if (inProgressTasks.length === 0 && widget.classList.contains('hidden')) {
+        // If no tasks in progress and no error tasks and widget is already hidden, keep it hidden
+        if (inProgressTasks.length === 0 && errorTasks.length === 0 && widget.classList.contains('hidden')) {
           return;
         }
 
-        // Auto-dismiss when everything is 100% complete
+        // Auto-dismiss when everything is complete (or after displaying error briefly)
         if (inProgressTasks.length === 0) {
+          if (errorTasks.length > 0) {
+            widget.classList.remove('hidden');
+          }
           if (!hideTimeout) {
             hideTimeout = setTimeout(() => {
               collapseWidget();
               widget.classList.add('hidden');
               hideTimeout = null;
-            }, 3000);
+            }, errorTasks.length > 0 ? 4500 : 3000);
           }
         } else {
           if (hideTimeout) {
@@ -2482,12 +2641,13 @@
           widget.classList.remove('hidden');
         }
 
+        const hasOnlyErrors = (inProgressTasks.length === 0 && errorTasks.length > 0);
         const displayPct = inProgressTasks.length > 0
           ? Math.round(inProgressTasks.reduce((sum, t) => sum + (t.percent || 0), 0) / inProgressTasks.length)
-          : 100;
+          : (hasOnlyErrors ? 0 : 100);
 
         if (percentEl) {
-          percentEl.textContent = `${displayPct}%`;
+          percentEl.textContent = hasOnlyErrors ? '!' : `${displayPct}%`;
         }
 
         if (ringFill) {
@@ -2496,7 +2656,9 @@
           ringFill.style.strokeDashoffset = offset;
         }
 
-        widget.title = `${activeTasks.length} task(s) (${displayPct}%) - Click to expand`;
+        widget.title = hasOnlyErrors
+          ? `${errorTasks.length} failed task(s) - Click to expand`
+          : `${activeTasks.length} task(s) (${displayPct}%) - Click to expand`;
 
         if (!list) return;
         list.innerHTML = '';
@@ -2505,10 +2667,11 @@
           const row = document.createElement('div');
           row.className = 'matting-task-row';
 
-          const isDone = (task.percent >= 100 || task.status === 'done' || task.status === 'Ready' || String(task.status).includes('100% Ready'));
+          const isError = (task.status === 'error');
+          const isDone = !isError && (task.percent >= 100 || task.status === 'done' || task.status === 'Ready' || String(task.status).includes('100% Ready'));
           let statusText = '';
 
-          if (task.status === 'error') {
+          if (isError) {
             statusText = `Error: ${task.error || 'Processing failed'}`;
           } else if (task.status && task.status.startsWith('Downloading model')) {
             statusText = task.status;
@@ -2526,7 +2689,7 @@
             ? `<span class="matting-task-done-badge" style="color:var(--color-primary);font-size:12px;display:flex;align-items:center;" title="Complete">
                  <i class='fticon fticon-check' aria-hidden='true'></i>
                </span>`
-            : `<button type="button" class="matting-task-cancel" title="Cancel" data-task-id="${task.id}">
+            : `<button type="button" class="matting-task-cancel" title="${isError ? 'Dismiss' : 'Cancel'}" data-task-id="${task.id}">
                  <i class='fticon fticon-close' style='width:12px;height:12px;font-size:12px;line-height:1;' aria-hidden='true'></i>
                </button>`;
 
@@ -2537,7 +2700,7 @@
             </div>
             <div class="matting-task-status">${statusText}</div>
             <div class="matting-task-bar">
-              <div class="matting-task-fill" style="width: ${isDone ? 100 : (task.percent || 0)}%;"></div>
+              <div class="matting-task-fill" style="width: ${isError ? 0 : (isDone ? 100 : (task.percent || 0))}%;"></div>
             </div>
           `;
 

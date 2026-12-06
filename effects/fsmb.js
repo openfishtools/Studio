@@ -57,6 +57,25 @@
       }
     }
 
+    _getActiveCompDimensions() {
+      if (typeof window !== 'undefined') {
+        const pc = window.currentActivePrecomp;
+        if (pc && pc.mediaWidth > 0 && pc.mediaHeight > 0) {
+          return [Math.round(Math.abs(pc.mediaWidth)), Math.round(Math.abs(pc.mediaHeight))];
+        }
+        const ps = window.currentProjectState;
+        if (ps) {
+          if (typeof window.getProjectDimensions === 'function') {
+            const dims = window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+            if (dims && dims[0] > 0 && dims[1] > 0) return dims;
+          }
+          if (ps._baseW > 0 && ps._baseH > 0) return [ps._baseW, ps._baseH];
+          if (ps.baseW > 0 && ps.baseH > 0) return [ps.baseW, ps.baseH];
+        }
+      }
+      return [1920, 1080];
+    }
+
     /**
      * Initialize hardware WebGL pipeline
      */
@@ -66,9 +85,10 @@
 
       try {
         if (!this._glCanvas) {
+          const initDims = this._getActiveCompDimensions();
           this._glCanvas = document.createElement('canvas');
-          this._glCanvas.width = 1920;
-          this._glCanvas.height = 1080;
+          this._glCanvas.width = initDims[0];
+          this._glCanvas.height = initDims[1];
         }
 
         const opts = {
@@ -363,7 +383,12 @@
     /**
      * Compute analytical transform velocity from layer keyframes
      */
-    computeTransformVelocity(layer, currentSec, fps = 60, baseW = 1920, baseH = 1080) {
+    computeTransformVelocity(layer, currentSec, fps = 60, baseW = null, baseH = null) {
+      if (!baseW || !baseH) {
+        const dims = this._getActiveCompDimensions();
+        if (!baseW) baseW = dims[0];
+        if (!baseH) baseH = dims[1];
+      }
       const frameDur = 1 / Math.max(1, fps);
       const prevSec = Math.max(0, currentSec - frameDur);
 
@@ -582,8 +607,11 @@
         : ((window.currentProjectState && window.currentProjectState.fps) ? parseInt(window.currentProjectState.fps, 10) : 60);
 
       // 1. Calculate Analytical Transform Velocity from Keyframes
-      const baseW = (window.currentProjectState && window.currentProjectState.canvasWidth) || 1920;
-      const baseH = (window.currentProjectState && window.currentProjectState.canvasHeight) || 1080;
+      const compDims = (bounds && bounds.baseW > 0 && bounds.baseH > 0)
+        ? [bounds.baseW, bounds.baseH]
+        : this._getActiveCompDimensions();
+      const baseW = compDims[0];
+      const baseH = compDims[1];
       const vel = this.computeTransformVelocity(layer, currentSec, fps, baseW, baseH);
 
       // 2. Manage Temporal Frame Cache for Optical Flow

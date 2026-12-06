@@ -11,7 +11,6 @@
   'use strict';
 
   const VELOCITY_CONFIG = {
-    FALLBACK_BEAT_STEP_SEC: 0.6,
     TWIXTOR_PEAK_SPEED: 1.0,
     TWIXTOR_VALLEY_SPEED: 0.2,
     TWIXTOR_EASING: [0.42, 0.0, 0.58, 1.0],
@@ -19,13 +18,7 @@
   };
 
   function getSelectedOrFallbackLayers(ctx) {
-    let selected = ctx.layers.getSelected();
-    if (selected.length === 0) {
-      const all = ctx.layers.getAll();
-      const fallback = all.find(l => l && !l.hidden && l.type !== 'audio') || all[0];
-      if (fallback) selected = [fallback];
-    }
-    return selected;
+    return ctx.layers.getSelected();
   }
 
   function getActiveBeatMarkers(ctx, layer, clipStart, clipEnd) {
@@ -43,18 +36,7 @@
     unique = unique.filter(t => t >= clipStart - 0.02 && t <= clipEnd + 0.02);
 
     if (unique.length < 2) {
-      unique = [];
-      const step = VELOCITY_CONFIG.FALLBACK_BEAT_STEP_SEC;
-      for (let t = clipStart; t <= clipEnd - 0.05; t += step) {
-        unique.push(Number(t.toFixed(3)));
-      }
-      if (unique.length < 2) {
-        unique = [
-          Number(clipStart.toFixed(3)),
-          Number(((clipStart + clipEnd) / 2).toFixed(3)),
-          Number(clipEnd.toFixed(3))
-        ];
-      }
+      return null;
     }
     return unique;
   }
@@ -73,24 +55,33 @@
 
   function applyTwixtorVelocity(ctx) {
     const selected = getSelectedOrFallbackLayers(ctx);
-    if (selected.length === 0) {
-      const msg = 'Please select at least one layer to apply Twixtor velocity.';
+    if (!selected || selected.length === 0) {
+      const msg = 'Pilih layer video terlebih dahulu untuk menerapkan Velocity.';
+      ctx.showToast(msg, true);
+      return { error: true, tool: 'Twixtor', type: 'warn', message: msg };
+    }
+
+    const { pps } = ctx.project.getDimensions();
+    const plans = selected.map(layer => {
+      const clipStart = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
+      const clipDur = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 400) / pps);
+      const clipEnd = clipStart + clipDur;
+      const markers = getActiveBeatMarkers(ctx, layer, clipStart, clipEnd);
+      return { layer, clipStart, clipDur, clipEnd, markers };
+    });
+
+    if (plans.some(p => !p.markers || p.markers.length < 2)) {
+      const msg = 'Minimal 2 beatmark diperlukan di dalam durasi klip terpilih.';
       ctx.showToast(msg, true);
       return { error: true, tool: 'Twixtor', type: 'warn', message: msg };
     }
 
     ctx.history.snapshot();
-    const { pps } = ctx.project.getDimensions();
 
-    selected.forEach(layer => {
+    plans.forEach(({ layer, clipStart, clipEnd, markers }) => {
       layer.speedMode = 'speed';
       layer.speedInterpolation = 'optical_flow';
       layer.speed = VELOCITY_CONFIG.TWIXTOR_PEAK_SPEED;
-
-      const clipStart = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
-      const clipDur = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 400) / pps);
-      const clipEnd = clipStart + clipDur;
-      const markers = getActiveBeatMarkers(ctx, layer, clipStart, clipEnd);
 
       if (!layer.keyframes) layer.keyframes = {};
       const kfs = [];
@@ -141,24 +132,34 @@
 
   function applyTimeRemapVelocity(ctx) {
     const selected = getSelectedOrFallbackLayers(ctx);
-    if (selected.length === 0) {
-      const msg = 'Please select at least one layer to apply Time Remap velocity.';
+    if (!selected || selected.length === 0) {
+      const msg = 'Pilih layer video terlebih dahulu untuk menerapkan Velocity.';
+      ctx.showToast(msg, true);
+      return { error: true, tool: 'Time Remap', type: 'warn', message: msg };
+    }
+
+    const { pps } = ctx.project.getDimensions();
+    const plans = selected.map(layer => {
+      const clipStart = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
+      const clipDur = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 400) / pps);
+      const clipEnd = clipStart + clipDur;
+      const markers = getActiveBeatMarkers(ctx, layer, clipStart, clipEnd);
+      return { layer, clipStart, clipDur, clipEnd, markers };
+    });
+
+    if (plans.some(p => !p.markers || p.markers.length < 2)) {
+      const msg = 'Minimal 2 beatmark diperlukan di dalam durasi klip terpilih.';
       ctx.showToast(msg, true);
       return { error: true, tool: 'Time Remap', type: 'warn', message: msg };
     }
 
     ctx.history.snapshot();
-    const { pps } = ctx.project.getDimensions();
 
-    selected.forEach(layer => {
+    plans.forEach(({ layer, clipStart, clipDur, clipEnd, markers }) => {
       layer.speedMode = 'time_remap';
       layer.speedInterpolation = 'optical_flow';
 
-      const clipStart = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
-      const clipDur = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 400) / pps);
-      const clipEnd = clipStart + clipDur;
       const srcOffset = layer.sourceOffsetSec || 0;
-      const markers = getActiveBeatMarkers(ctx, layer, clipStart, clipEnd);
 
       if (!layer.keyframes) layer.keyframes = {};
       const kfs = [];

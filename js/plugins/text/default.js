@@ -34,7 +34,10 @@
       animIn: 'none',
       animOut: 'none',
       animInDuration: 0.8,
-      animOutDuration: 0.6
+      animOutDuration: 0.6,
+      animOutDecay: 7.0,
+      animOutFreq: 3,
+      animOutAmplitude: 0.6
     }
   });
 

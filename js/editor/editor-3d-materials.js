@@ -283,6 +283,18 @@
   }
 
   const _pending3DTexturePromises = new Set();
+  const _warned3DTexIds = new Set();
+  const _warnedEnvIds = new Set();
+
+  function _markMissing3DTex(mediaId, message) {
+    if (!mediaId) return;
+    if (!window._missing3DMediaIds) window._missing3DMediaIds = new Set();
+    window._missing3DMediaIds.add(mediaId);
+    if (!_warned3DTexIds.has(mediaId) && typeof window.showEditorToast === 'function') {
+      _warned3DTexIds.add(mediaId);
+      window.showEditorToast(message || 'Tekstur material 3D hilang atau rusak.', 3400, 'error');
+    }
+  }
 
   function decodeAndCacheMediaImage(mediaId, srcUrl, onReady, onError) {
     if (!mediaId || !srcUrl) {
@@ -311,7 +323,13 @@
     img.onerror = () => {
       _mediaLoadingSet.delete(mediaId);
       _pending3DTexturePromises.delete(texPromise);
-      if (typeof onError === 'function') onError();
+      if (!window._missing3DMediaIds) window._missing3DMediaIds = new Set();
+      window._missing3DMediaIds.add(mediaId);
+      if (typeof onError === 'function') {
+        onError();
+      } else {
+        _markMissing3DTex(mediaId, 'Tekstur material 3D gagal dimuat atau rusak.');
+      }
       if (resolveTex) resolveTex(null);
     };
     img.src = srcUrl;
@@ -348,13 +366,11 @@
             });
           } else {
             _mediaLoadingSet.delete(mediaId);
-            if (!String(mediaId).startsWith('mtex_')) {
-              if (!window._missing3DMediaIds) window._missing3DMediaIds = new Set();
-              window._missing3DMediaIds.add(mediaId);
-            }
+            _markMissing3DTex(mediaId, 'Tekstur material 3D tidak ditemukan.');
           }
         }).catch(() => {
           _mediaLoadingSet.delete(mediaId);
+          _markMissing3DTex(mediaId, 'Gagal membaca tekstur material 3D.');
         });
       }
     }
@@ -365,6 +381,8 @@
   function registerMaterialTextureDataUrl(mediaId, dataUrl) {
     if (!mediaId || !dataUrl) return;
     if (window._missing3DMediaIds) window._missing3DMediaIds.delete(mediaId);
+    _warned3DTexIds.delete(mediaId);
+    _warnedEnvIds.delete(mediaId);
     decodeAndCacheMediaImage(mediaId, dataUrl, () => {
       window._assetReadyVersion = (window._assetReadyVersion | 0) + 1;
       if (window.PreviewCacheManager && typeof window.PreviewCacheManager.invalidateAll === 'function') {
@@ -480,6 +498,14 @@
     }
   }
 
+  function _notifyEnvMapError(envId, msg) {
+    applyDecodedEnvironmentImage(null);
+    if (envId && !_warnedEnvIds.has(envId) && typeof window.showEditorToast === 'function') {
+      _warnedEnvIds.add(envId);
+      window.showEditorToast(msg || 'Tekstur environment 3D gagal dimuat atau hilang.', 3500, 'error');
+    }
+  }
+
   function syncProjectEnvironmentTexture() {
     const activeComp = window.currentActivePrecomp || window.currentProjectState;
     const envId = activeComp ? (activeComp.environmentMediaId || null) : null;
@@ -502,6 +528,10 @@
           }
           resolve();
         }, () => {
+          const curComp = window.currentActivePrecomp || window.currentProjectState;
+          if (curComp && curComp.environmentMediaId === envId) {
+            _notifyEnvMapError(envId, 'Preset environment "' + builtin.name + '" gagal dimuat.');
+          }
           resolve();
         });
       });
@@ -517,14 +547,23 @@
             }
             resolve();
           }, () => {
-            applyDecodedEnvironmentImage(null);
+            const curComp = window.currentActivePrecomp || window.currentProjectState;
+            if (curComp && curComp.environmentMediaId === envId) {
+              _notifyEnvMapError(envId, 'Tekstur environment 3D rusak atau gagal dimuat.');
+            }
             resolve();
           });
         });
       }
-      applyDecodedEnvironmentImage(null);
+      const curComp = window.currentActivePrecomp || window.currentProjectState;
+      if (curComp && curComp.environmentMediaId === envId) {
+        _notifyEnvMapError(envId, 'Tekstur environment 3D tidak ditemukan di project.');
+      }
     }).catch(() => {
-      applyDecodedEnvironmentImage(null);
+      const curComp = window.currentActivePrecomp || window.currentProjectState;
+      if (curComp && curComp.environmentMediaId === envId) {
+        _notifyEnvMapError(envId, 'Gagal membaca tekstur environment 3D.');
+      }
     });
   }
   window.syncProjectEnvironmentTexture = syncProjectEnvironmentTexture;
@@ -1731,7 +1770,7 @@
           window.renderMediaGrid();
         }
         console.error('[3D Import] Failed:', err);
-        if (typeof window.showEditorToast === 'function') {
+        if (!(err && err._toastShown) && typeof window.showEditorToast === 'function') {
           window.showEditorToast('3D import failed: ' + (err && err.message ? err.message : 'Unsupported format'), 3000, 'error');
         }
         return null;
@@ -1799,6 +1838,10 @@
         };
 
         // 1. Register new 3D model in memory & media pool
+        if (window.Fish3DLoader && typeof window.Fish3DLoader.clearFailedModelId === 'function') {
+          window.Fish3DLoader.clearFailedModelId(oldId);
+          window.Fish3DLoader.clearFailedModelId(bundle.id);
+        }
         _imported3DModelsMem.set(bundle.id, newModelRecord);
         window._activeMediaMap = window._activeMediaMap || new Map();
         window._activeMediaMap.set(bundle.id, newModelRecord);

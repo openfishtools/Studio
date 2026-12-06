@@ -382,11 +382,16 @@
       const intensity = Math.max(0, Math.min(200, boostVal)) / 100;
       if (intensity <= 0.005) return;
 
+      const unitScale = (bounds && typeof bounds.unitScale === 'number' && bounds.unitScale > 0)
+        ? bounds.unitScale
+        : ((bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : 1);
+
       const threshold = Math.max(0, Math.min(100, fx && fx.threshold !== undefined ? Number(fx.threshold) : 70)) / 100;
       const thresholdSoftness = Math.max(0, Math.min(100, fx && fx.thresholdSoftness !== undefined ? Number(fx.thresholdSoftness) : 20)) / 100;
       const sizeVal = fx && fx.size !== undefined ? Number(fx.size) : (fx && fx.length !== undefined ? Number(fx.length) : 80);
       const lengthPct = Math.max(10, Math.min(100, sizeVal)) / 100;
-      const thickness = Math.max(1, Math.min(25, fx && fx.thickness !== undefined ? Number(fx.thickness) : 3));
+      const rawThickness = Math.max(1, Math.min(25, fx && fx.thickness !== undefined ? Number(fx.thickness) : 3));
+      const thickness = Math.max(0.25, rawThickness * unitScale);
       const reflection = Math.max(0, Math.min(100, fx && fx.reflection !== undefined ? Number(fx.reflection) : 0)) / 100;
       const reflectionBoost = Math.max(0, Math.min(200, fx && fx.reflectionBoost !== undefined ? Number(fx.reflectionBoost) : 80)) / 100;
       const coreGlow = Math.max(0, Math.min(100, fx && fx.coreGlow !== undefined ? Number(fx.coreGlow) : 40)) / 100;

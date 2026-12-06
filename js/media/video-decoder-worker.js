@@ -196,7 +196,7 @@ class MP4Demuxer {
 
   _parseStbl(start, end, timescale, trakMeta = {}) {
     const boxes = this._findSubBoxes(start, end);
-    let codec = 'avc1.4d401f';
+    let codec = null;
     let codedWidth = trakMeta.tkhdWidth > 0 ? trakMeta.tkhdWidth : 1920;
     let codedHeight = trakMeta.tkhdHeight > 0 ? trakMeta.tkhdHeight : 1080;
     let description = null;
@@ -221,9 +221,23 @@ class MP4Demuxer {
           if (parsedW > 0) codedWidth = parsedW;
           if (parsedH > 0) codedHeight = parsedH;
 
+          if (format === 'avc1' || format === 'avc3') {
+            codec = 'avc1.4d401f';
+          } else if (format === 'hvc1') {
+            codec = 'hvc1.1.6.L93.B0';
+          } else if (format === 'hev1') {
+            codec = 'hev1.1.6.L93.B0';
+          } else if (format === 'vp09') {
+            codec = 'vp09.00.10.08';
+          } else if (format === 'av01') {
+            codec = 'av01.0.04M.08';
+          } else {
+            codec = null;
+          }
+
           const subBoxStart = entryStart + 86;
           const subBoxEnd = Math.min(box.end, entryStart + entrySize);
-          if (subBoxStart + 8 <= subBoxEnd) {
+          if (codec !== null && subBoxStart + 8 <= subBoxEnd) {
             const subBoxes = this._findSubBoxes(subBoxStart, subBoxEnd);
             const codecBox = subBoxes.find(b => b.type === 'avcC' || b.type === 'hvcC' || b.type === 'vpcC' || b.type === 'av1C');
             if (codecBox) {
@@ -331,6 +345,8 @@ class MP4Demuxer {
         }
       }
     }
+
+    if (!codec) return null;
 
     const samples = [];
     let curDts = 0;
@@ -463,6 +479,20 @@ class MP4Demuxer {
     }
     return str;
   }
+}
+
+function _isFatalDecoderError(err) {
+  if (!err) return false;
+  const name = err.name || '';
+  const msg = String(err);
+  return (
+    name === 'NotSupportedError' ||
+    name === 'EncodingError' ||
+    name === 'DataError' ||
+    msg.includes('NotSupportedError') ||
+    msg.includes('EncodingError') ||
+    msg.includes('DataError')
+  );
 }
 
 function _computeProxyDims(srcW, srcH, maxW, maxH) {
@@ -632,7 +662,7 @@ class VideoStream {
       error: (err) => {
         console.warn(`[WebCodecs] Decoder error on media ${this.mediaId}:`, err);
         this._cursorIdx = -1;
-        if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+        if (_isFatalDecoderError(err)) {
           this._handleFatalUnsupported(err);
         }
       }
@@ -641,7 +671,7 @@ class VideoStream {
     try {
       this.decoder.configure(this.config);
     } catch (err) {
-      if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+      if (_isFatalDecoderError(err)) {
         this._handleFatalUnsupported(err);
         return;
       }
@@ -921,7 +951,7 @@ class VideoStream {
       output: (videoFrame) => this._onSeekFrame(videoFrame),
       error: (err) => {
         this._seekCursorIdx = -1;
-        if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+        if (_isFatalDecoderError(err)) {
           this._handleFatalUnsupported(err);
         }
       }
@@ -930,7 +960,7 @@ class VideoStream {
     try {
       this._seekDecoder.configure(cfg);
     } catch (err) {
-      if (err && (err.name === 'NotSupportedError' || String(err).includes('NotSupportedError'))) {
+      if (_isFatalDecoderError(err)) {
         this._handleFatalUnsupported(err);
         return false;
       }
@@ -1023,12 +1053,13 @@ class VideoStream {
    */
   seek(targetSec, options = {}) {
     const run = async () => {
-      if (this._destroyed || !this.track || !this.track.samples.length) return null;
+      if (this._destroyed || this._unsupported || !this.track || !this.track.samples.length) return null;
 
       const samples = this.track.samples;
       const targetIdx = this._findSampleIndexNear(targetSec);
+      const samplePts = samples[targetIdx].pts;
       const gop = this.track.gops[Math.max(0, this.findGopIndex(targetSec))];
-      const key = Math.round(samples[targetIdx].pts * 1000000);
+      const key = Math.round(samplePts * 1000000);
 
       const isExport = !!options.isExport;
       const proxyDims = isExport ? null : _computeProxyDims(this.track.width, this.track.height, options.maxW || 1920, options.maxH || 1080);
@@ -1053,7 +1084,7 @@ class VideoStream {
         if (k === null) return null;
         const bmp = this._seekStash.get(k);
         this._seekStash.delete(k);
-        return bmp || null;
+        return bmp ? { bitmap: bmp, samplePts: samplePts } : null;
       };
 
       if (this._seekProxyKey === proxyKey && findStashKey() !== null) return take();
@@ -1085,31 +1116,34 @@ class VideoStream {
         // Feed a little past the target: the hardware reorder buffer holds ~4-6 frames, and the
         // extra outputs are stashed so the following sequential seeks are served instantly.
         const feedEnd = Math.min(samples.length - 1, targetIdx + 8);
-        for (let i = feedStart; i <= feedEnd; i++) this._feedSeekSample(i);
+        for (let i = feedStart; i <= feedEnd; i++) {
+          if (this._unsupported) break;
+          this._feedSeekSample(i);
+        }
 
         // Wait for the target to leave the hardware reorder buffer; nudge with extra chunks if needed.
         const deadline = Date.now() + 400;
         let lastNudge = Date.now();
         let nudges = 0;
-        while (findStashKey() === null && Date.now() < deadline) {
+        while (!this._unsupported && findStashKey() === null && Date.now() < deadline) {
           // createImageBitmap resolves on microtasks: awaiting it avoids a timer round-trip (1-15ms) per frame
           if (this._seekPending.size > 0) {
             await Promise.all(Array.from(this._seekPending));
-            if (findStashKey() !== null) break;
+            if (findStashKey() !== null || this._unsupported) break;
           }
           await new Promise(r => setTimeout(r, 2));
           const now = Date.now();
-          if (findStashKey() === null && now - lastNudge > 30 && nudges < 8 && this._seekCursorIdx + 1 < samples.length) {
+          if (!this._unsupported && findStashKey() === null && now - lastNudge > 30 && nudges < 8 && this._seekCursorIdx + 1 < samples.length) {
             this._feedSeekSample(this._seekCursorIdx + 1);
             nudges++;
             lastNudge = now;
           }
         }
 
-        if (findStashKey() === null && this._seekPending.size > 0) {
+        if (!this._unsupported && findStashKey() === null && this._seekPending.size > 0) {
           await Promise.all(Array.from(this._seekPending));
         }
-        if (findStashKey() === null && this._seekDecoder && this._seekDecoder.state === 'configured') {
+        if (!this._unsupported && findStashKey() === null && this._seekDecoder && this._seekDecoder.state === 'configured') {
           // Last resort: flush forces out every buffered frame (next seek will reset to a keyframe)
           await this._seekDecoder.flush();
           await Promise.all(Array.from(this._seekPending));
@@ -1245,18 +1279,20 @@ if (typeof self !== 'undefined') self.onmessage = async (e) => {
     }
 
     try {
-      const bitmap = await stream.seek(data.timeSec, {
+      const seekRes = await stream.seek(data.timeSec, {
         isExport: !!data.isExport,
         maxW: data.maxW || 1920,
         maxH: data.maxH || 1080
       });
+      const bitmap = seekRes ? seekRes.bitmap : null;
+      const samplePts = (seekRes && typeof seekRes.samplePts === 'number') ? seekRes.samplePts : undefined;
       if (bitmap) {
         self.postMessage(
-          { type: 'seek_result', id: id, mediaId: mediaId, timeSec: data.timeSec, bitmap: bitmap },
+          { type: 'seek_result', id: id, mediaId: mediaId, timeSec: data.timeSec, samplePts: samplePts, bitmap: bitmap },
           [bitmap]
         );
       } else {
-        self.postMessage({ type: 'seek_result', id: id, mediaId: mediaId, timeSec: data.timeSec, bitmap: null });
+        self.postMessage({ type: 'seek_result', id: id, mediaId: mediaId, timeSec: data.timeSec, samplePts: samplePts, bitmap: null });
       }
     } catch (_) {
       self.postMessage({ type: 'seek_result', id: id, mediaId: mediaId, timeSec: data.timeSec, bitmap: null });

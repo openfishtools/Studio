@@ -275,6 +275,21 @@
       let rafScheduled = false;
       const maxPanX = 0;
 
+      function getActiveCompDims() {
+        if (typeof window.getActiveCompDimensions === 'function') {
+          return window.getActiveCompDimensions(true);
+        }
+        const activePc = window.currentActivePrecomp;
+        if (activePc && activePc.mediaWidth > 0 && activePc.mediaHeight > 0) {
+          return [Math.round(Math.abs(activePc.mediaWidth)), Math.round(Math.abs(activePc.mediaHeight))];
+        }
+        const ps = (typeof currentProjectState !== 'undefined' && currentProjectState) ? currentProjectState : (window.currentProjectState || {});
+        if (typeof window.getProjectDimensions === 'function') {
+          return window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+        }
+        return [1920, 1080];
+      }
+
       // Dynamic timeline duration based strictly on maximum layer length
       function getProjectTotalDuration() {
         const layers = currentProjectState.layers || [];
@@ -1791,8 +1806,11 @@
         const draftBtn = document.getElementById('editor-icon-low-quality');
         const isDraftOn = !window.isExporting && !window._isExportingVideo && !window._isExportingSequence && !!(draftBtn && draftBtn.classList.contains('is-active'));
         if (window._adaptiveDraftState) {
-          window._adaptiveDraftState.scale = isDraftOn ? 0.25 : 1.0;
-          window._currentAdaptiveDraftScale = isDraftOn ? 0.25 : 1.0;
+          const curDraftScale = isDraftOn
+            ? ((typeof window.getAdaptiveDraftScale === 'function') ? window.getAdaptiveDraftScale() : 0.5)
+            : 1.0;
+          window._adaptiveDraftState.scale = curDraftScale;
+          window._currentAdaptiveDraftScale = curDraftScale;
         }
 
         if (!window.isExporting) {
@@ -2983,7 +3001,10 @@
               updateTimelinePosition(bounds.min, true);
               const canvas = document.getElementById('editor-active-canvas');
               if (canvas) {
-                renderCanvasFrame(canvas, currentProjectState.bgColor, canvas.width, canvas.height, 'playbackStep', Math.abs(bounds.min) / pixelsPerSecond);
+                const activeBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
+                  ? window.currentActivePrecomp.bgColor
+                  : (currentProjectState.bgColor || 'transparent');
+                renderCanvasFrame(canvas, activeBg, canvas.width, canvas.height, 'playbackStep', Math.abs(bounds.min) / pixelsPerSecond);
               }
             }
             return;
@@ -3016,7 +3037,10 @@
         // 4. Render synchronous canvas frame for the new playhead position
         const canvas = document.getElementById('editor-active-canvas');
         if (canvas) {
-          renderCanvasFrame(canvas, currentProjectState.bgColor, canvas.width, canvas.height, 'playbackStep', nextSec);
+          const activeBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
+            ? window.currentActivePrecomp.bgColor
+            : (currentProjectState.bgColor || 'transparent');
+          renderCanvasFrame(canvas, activeBg, canvas.width, canvas.height, 'playbackStep', nextSec);
         }
 
         // 5. High-speed playback lookahead: only bake ahead when current playback tick was a fast cache hit
@@ -3263,10 +3287,8 @@
               window.currentProjectState.previewCacheEnabled = enabled;
               window.currentProjectState.idleCache = enabled;
             }
-            if (typeof window.saveCurrentProject === 'function') {
-              window.saveCurrentProject();
-            } else if (typeof window.triggerAutoSave === 'function') {
-              window.triggerAutoSave();
+            if (typeof window.saveCurrentProjectLayers === 'function') {
+              window.saveCurrentProjectLayers(true);
             }
             syncPlaySettingsUI();
             if (window.PreviewCacheManager) {
@@ -3781,8 +3803,7 @@
               // scaleW/scaleH can be stored as % (e.g. 100) or px (e.g. 1080)
               // If values look like px (>400), try to normalize to %
               let w = val.scaleW, h = val.scaleH;
-              const pw = (window.currentProjectState && window.currentProjectState.width) || 1080;
-              const ph = (window.currentProjectState && window.currentProjectState.height) || 1920;
+              const [pw, ph] = getActiveCompDims();
               if (w > 400 && pw > 0) w = Math.round((w / pw) * 100);
               if (h > 400 && ph > 0) h = Math.round((h / ph) * 100);
               return `${Math.round(w)}%, ${Math.round(h)}%`;
@@ -4155,8 +4176,7 @@
             }
 
             function buildComponents(prop) {
-              const pw = (window.currentProjectState && window.currentProjectState.width) || 1080;
-              const ph = (window.currentProjectState && window.currentProjectState.height) || 1920;
+              const [pw, ph] = getActiveCompDims();
               const rl = getLive();
               if (prop === 'move') {
                 const is3D = !!getLive().is3D;
@@ -4183,10 +4203,12 @@
                 const denormW = (pct) => { const r = getLive(); return (r.scaleW > 400) ? (pct/100*pw) : pct; };
                 const denormH = (pct) => { const r = getLive(); return (r.scaleH > 400) ? (pct/100*ph) : pct; };
                 return [
-                  { getVal: () => normW(getLive().scaleW ?? rl.mediaWidth ?? 100),
+                  { getVal: () => normW(getLive().scaleW ?? rl.mediaWidth ?? 100) + '%',
+                    getEditVal: () => normW(getLive().scaleW ?? rl.mediaWidth ?? 100),
                     scrub: (dx) => { const r = getLive(); const cW = r.scaleW ?? r.mediaWidth ?? 100; const cH = r.scaleH ?? r.mediaHeight ?? 100; const nW = Math.max(1, cW + dx*0.3); r.scaleW = Number(nW.toFixed(2)); if (r.scaleLinked !== false) r.scaleH = Number((nW * (cH/Math.max(1,cW))).toFixed(2)); },
                     set: (v) => { const r = getLive(); r.scaleW = denormW(parseFloat(v) || 100); } },
                   { getVal: () => normH(getLive().scaleH ?? rl.mediaHeight ?? 100) + '%',
+                    getEditVal: () => normH(getLive().scaleH ?? rl.mediaHeight ?? 100),
                     scrub: (dx) => { const r = getLive(); const cW = r.scaleW ?? r.mediaWidth ?? 100; const cH = r.scaleH ?? r.mediaHeight ?? 100; const nH = Math.max(1, cH + dx*0.3); r.scaleH = Number(nH.toFixed(2)); if (r.scaleLinked !== false) r.scaleW = Number((nH * (cW/Math.max(1,cH))).toFixed(2)); },
                     set: (v) => { const r = getLive(); r.scaleH = denormH(parseFloat(v) || 100); } }
                 ];

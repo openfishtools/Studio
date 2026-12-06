@@ -16,9 +16,9 @@
     filter(fx) {
       const r = Math.max(0, fx.radius !== undefined ? fx.radius : 10);
       const iters = Math.max(1, Math.min(5, fx.iterations !== undefined ? fx.iterations : 1));
-      if (r === 0) return '';
-      const effRadius = Math.round(r * Math.sqrt(iters));
-      return `blur(${effRadius}px)`;
+      if (r <= 0.01) return '';
+      const effRadius = r * Math.sqrt(iters);
+      return `blur(${effRadius.toFixed(2)}px)`;
     },
     render(ctx, el, layer, bounds, fx) {
       if (!ctx || !el) return;
@@ -33,11 +33,11 @@
 
       const r = Math.max(0, (fx && fx.radius !== undefined ? fx.radius : 10) * unitScale);
       const iters = Math.max(1, Math.min(5, fx && fx.iterations !== undefined ? fx.iterations : 1));
-      if (r === 0) {
+      if (r <= 0.01) {
         try { ctx.drawImage(el, x, y, w, h); } catch (_) {}
         return;
       }
-      const effRadius = Math.round(r * Math.sqrt(iters));
+      const effRadius = r * Math.sqrt(iters);
 
       if (typeof window !== 'undefined' && window.FishEffects && typeof window.FishEffects.drawBlurred === 'function') {
         window.FishEffects.drawBlurred(ctx, el, w, h, effRadius, x, y);
@@ -46,7 +46,7 @@
 
       try {
         ctx.save();
-        ctx.filter = `blur(${effRadius}px)`;
+        ctx.filter = `blur(${effRadius.toFixed(2)}px)`;
         ctx.drawImage(el, x, y, w, h);
         ctx.restore();
       } catch (_) {

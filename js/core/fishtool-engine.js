@@ -180,6 +180,19 @@
       return vec4(0.0);
     }
 
+    vec3 sampleStudioEnv(vec3 R, float rough) {
+      float up = clamp(-R.y, -1.0, 1.0);
+      vec3 sky = mix(vec3(0.50, 0.54, 0.62), vec3(0.96, 0.98, 1.04), smoothstep(0.0, 0.85, up));
+      vec3 ground = mix(vec3(0.14, 0.15, 0.19), vec3(0.36, 0.39, 0.45), smoothstep(-0.9, 0.0, up));
+      vec3 baseEnv = (up >= 0.0) ? sky : ground;
+      float softExp = mix(28.0, 2.5, rough);
+      float keyBox = pow(max(0.0, dot(R, normalize(vec3(-0.38, -0.68, 0.62)))), softExp);
+      float rimBox = pow(max(0.0, dot(R, normalize(vec3(0.62, -0.20, 0.76)))), mix(18.0, 2.0, rough));
+      return baseEnv
+        + vec3(1.0, 0.98, 0.95) * (keyBox * mix(0.85, 0.22, rough))
+        + vec3(0.82, 0.90, 1.0) * (rimBox * mix(0.42, 0.14, rough));
+    }
+
     void main() {
       vec4 baseColor;
       if (u_mode == 1) {
@@ -197,7 +210,8 @@
       float envStrength = clamp(u_matExtra.z, 0.0, 2.0);
       bool hasEnvMap = (u_matExtra.w > 0.5);
       bool hasSceneRefl = (u_reflParams.x > 0.5);
-      bool hasEnvGloss = ((hasEnvMap || hasSceneRefl) && (glossy > 0.005 || metallic > 0.005) && envStrength > 0.005);
+      bool hasStudioCoat = (u_numLights > 0 && !hasEnvMap && (glossy > 0.01 || metallic > 0.01) && envStrength > 0.005);
+      bool hasEnvGloss = (((hasEnvMap || hasSceneRefl) && (glossy > 0.005 || metallic > 0.005) && envStrength > 0.005) || hasStudioCoat);
 
       // Unlit path: Classic 3D, acceptsLights false (without env/refl), or 0 lights & no reflection -> identical to baseline
       if (u_materialParams.x < 0.5 || (u_numLights <= 0 && !hasEnvGloss)) {
@@ -273,6 +287,9 @@
           );
           envCol = texture2D(u_envMap, envUv, effRough * 5.0).rgb;
           envWeight = 1.0;
+        } else if (hasStudioCoat) {
+          envCol = sampleStudioEnv(R, effRough);
+          envWeight = 0.72;
         }
         if (hasSceneRefl) {
           vec4 ssr = traceSceneReflection(v_worldPos, N, R);
@@ -911,7 +928,17 @@
       this._aoBlurTex = null;
       this._aoFboW = 0;
       this._aoFboH = 0;
+      this._glMaxTexSize = 0;
       this.isReady = false;
+    }
+
+    _notifyWebGLDegraded() {
+      const now = Date.now();
+      if (this._lastWebGLWarnAt && (now - this._lastWebGLWarnAt) < 10000) return;
+      this._lastWebGLWarnAt = now;
+      if (typeof window !== 'undefined' && typeof window.showEditorToast === 'function') {
+        window.showEditorToast('Konteks WebGL 3D hilang atau gagal. Mode perspektif 3D didegradasi sementara.', 3500, 'error');
+      }
     }
 
     _initGL() {
@@ -924,10 +951,12 @@
             if (e && typeof e.preventDefault === 'function') e.preventDefault();
             this._contextLost = true;
             this._resetGpuResourceRefs();
+            this._notifyWebGLDegraded();
             console.warn('FishToolEngine: WebGL context lost (heavy GPU load). Waiting to restore...');
           }, false);
           this.glCanvas.addEventListener('webglcontextrestored', () => {
             this._contextLost = false;
+            this._lastWebGLWarnAt = 0;
             this._initGL();
             if (typeof window !== 'undefined') {
               if (typeof window.syncProjectEnvironmentTexture === 'function') {
@@ -1451,12 +1480,12 @@
                 0.78, 0.88, 1.0,
                 0.0, 0.0, 0.0
               ]),
-              intensities: new Float32Array([0.42, 0.85, 0.38, 0.0]),
+              intensities: new Float32Array([0.44, 0.86, 0.34, 0.0]),
               positions: new Float32Array(12),
               directions: new Float32Array([
                 0.0, 0.0, -1.0,
-                -0.45, -0.60, -0.66,
-                0.60, 0.25, 0.76,
+                0.42, 0.58, -0.70,
+                -0.58, -0.32, -0.75,
                 0.0, 0.0, -1.0
               ]),
               radii: new Float32Array([1000, 1000, 1000, 1000])
@@ -1555,6 +1584,9 @@
       if (layer && layer._baseW && layer._baseH) {
         pw = layer._baseW;
         ph = layer._baseH;
+      } else if (typeof window !== 'undefined' && window.currentActivePrecomp && window.currentActivePrecomp.mediaWidth > 0 && window.currentActivePrecomp.mediaHeight > 0) {
+        pw = Math.round(Math.abs(window.currentActivePrecomp.mediaWidth));
+        ph = Math.round(Math.abs(window.currentActivePrecomp.mediaHeight));
       } else if (typeof window !== 'undefined' && window.currentProjectState) {
         const ps = window.currentProjectState;
         if (ps._nativeBaseW && ps._nativeBaseH && (!ps.aspectRatio || ps.aspectRatio === ps._nativeAspect)) {
@@ -1650,14 +1682,37 @@
       let { w: ew, h: eh } = this._getElementDimensions(el);
       if (ew <= 0 || eh <= 0) return null;
 
-      // Downscale oversized static images (e.g. 4K/8K 3D model textures) to prevent mobile GPU OOM / black canvas
+      // Downscale oversized static images (e.g. 8K 3D model textures) to prevent mobile GPU OOM / black canvas,
+      // while preserving full project/4K/export resolution up to hardware MAX_TEXTURE_SIZE.
+      const glMaxTex = this._glMaxTexSize || (this._glMaxTexSize = (gl.getParameter(gl.MAX_TEXTURE_SIZE) || 4096));
       const isMobileGpu = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || ''));
-      const maxTexDim = isMobileGpu ? 1024 : 2048;
+      const baseMaxDim = isMobileGpu ? 1024 : 2048;
+      const wObj = (typeof window !== 'undefined') ? window : null;
+      const isExport = !!(wObj && (wObj.isExporting || wObj._isExportingVideo || wObj._isExportingSequence));
+      let compMaxDim = 0;
+      if (wObj) {
+        const pc = wObj.currentActivePrecomp;
+        if (pc && (pc.mediaWidth > 0 || pc.mediaHeight > 0)) {
+          compMaxDim = Math.max(Math.abs(pc.mediaWidth || 0), Math.abs(pc.mediaHeight || 0));
+        } else if (wObj.currentProjectState) {
+          const ps = wObj.currentProjectState;
+          if (ps._baseW > 0 || ps._baseH > 0) {
+            compMaxDim = Math.max(ps._baseW || 0, ps._baseH || 0);
+          } else if (typeof wObj.getProjectDimensions === 'function') {
+            const dims = wObj.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+            if (dims) compMaxDim = Math.max(dims[0] || 0, dims[1] || 0);
+          }
+        }
+      }
+      const maxTexDim = isExport ? glMaxTex : Math.min(glMaxTex, Math.max(baseMaxDim, compMaxDim));
       if (el.tagName === 'IMG' && (ew > maxTexDim || eh > maxTexDim)) {
+        const scale = Math.min(maxTexDim / ew, maxTexDim / eh);
+        const dw = Math.max(1, Math.round(ew * scale));
+        const dh = Math.max(1, Math.round(eh * scale));
+        if (el._oftsDownscaledCanvas && (el._oftsDownscaledCanvas.width < dw || el._oftsDownscaledCanvas.height < dh)) {
+          el._oftsDownscaledCanvas = null;
+        }
         if (!el._oftsDownscaledCanvas) {
-          const scale = Math.min(maxTexDim / ew, maxTexDim / eh);
-          const dw = Math.max(1, Math.round(ew * scale));
-          const dh = Math.max(1, Math.round(eh * scale));
           const sc = document.createElement('canvas');
           sc.width = dw;
           sc.height = dh;
@@ -2706,8 +2761,25 @@
      * Compute exact bounding quad, 8 handles, and center anchor
      */
     getBounds(layer, bufferScale = 1, camera = null, viewportW = null, viewportH = null) {
-      const bw = (layer.scaleW !== undefined ? layer.scaleW : (layer.normW || 100)) * bufferScale;
-      const bh = (layer.scaleH !== undefined ? layer.scaleH : (layer.normH || 100)) * bufferScale;
+      let rawScaleW = layer.scaleW;
+      let rawScaleH = layer.scaleH;
+      if (rawScaleW === undefined || rawScaleH === undefined) {
+        let baseW = (layer && layer._baseW) || (viewportW && bufferScale ? (viewportW / bufferScale) : 0);
+        let baseH = (layer && layer._baseH) || (viewportH && bufferScale ? (viewportH / bufferScale) : 0);
+        if (!(baseW > 0 && baseH > 0)) {
+          const vp = this._getProjectViewport(1, layer);
+          baseW = vp.vw || 1920;
+          baseH = vp.vh || 1080;
+        }
+        if (rawScaleW === undefined) {
+          rawScaleW = (layer.normW !== undefined) ? (layer.normW * baseW) : 100;
+        }
+        if (rawScaleH === undefined) {
+          rawScaleH = (layer.normH !== undefined) ? (layer.normH * baseH) : 100;
+        }
+      }
+      const bw = rawScaleW * bufferScale;
+      const bh = rawScaleH * bufferScale;
       const absW = Math.abs(bw);
       const absH = Math.abs(bh);
       const signX = Math.sign(bw) || 1;
@@ -3135,6 +3207,7 @@
         ctx.translate(bounds.cx + ax, bounds.cy + ay);
 
         if (is3D && !this.isReady) {
+          this._notifyWebGLDegraded();
           const posZ = bounds.posZ || 0;
           const camLens = Math.max(1, camera ? (camera.cameraLens !== undefined ? camera.cameraLens : 50) : 50);
           const camZoom = camera ? (camera.cameraZoom !== undefined ? camera.cameraZoom : 100) : 100;
@@ -3337,7 +3410,7 @@
         else if (modelFx) this._draw3DModelMesh(gl, mvp, bounds, normLayerOp, layer, sourceEl);
         else if (boxFx) this._draw3DBoxMesh(gl, mvp, boxFx, bounds, normLayerOp, layer, sourceEl);
         else if (extrudeFx) this._draw3DExtrudeMesh(gl, mvp, extrudeFx, bounds, normLayerOp, layer, sourceEl);
-        else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, bounds, normLayerOp, layer);
+        else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, bounds, normLayerOp, layer, sourceEl);
         else if (sphereFx) this._draw3DSphereMesh(gl, mvp, sphereFx, bounds, normLayerOp, layer);
         else if (coneFx) this._draw3DConeMesh(gl, mvp, coneFx, bounds, normLayerOp, layer, sourceEl);
         else if (cylinderFx) this._draw3DCylinderMesh(gl, mvp, cylinderFx, bounds, normLayerOp, layer, sourceEl);
@@ -4257,7 +4330,7 @@
       this._restoreMeshQuadState(gl);
     }
 
-    _draw3DPyramidMesh(gl, mvp, pyramidFx, bounds, layerOpacity, layer = null) {
+    _draw3DPyramidMesh(gl, mvp, pyramidFx, bounds, layerOpacity, layer = null, el = null) {
       const bScale = (bounds && bounds.bufferScale) ? bounds.bufferScale : 1;
       const defaultDepth = bounds && (bounds.w || bounds.h)
         ? Math.round(Math.min(bounds.w || (300 * bScale), bounds.h || (300 * bScale)))
@@ -4384,7 +4457,7 @@
         gl.disableVertexAttribArray(this.locations.color);
         const sSlot = (layer && Array.isArray(layer.materialSlots) && layer.materialSlots[0]) ? layer.materialSlots[0] : null;
         if (sSlot && sSlot.surfaceMode && sSlot.surfaceMode !== 'inherit') {
-          this.applyMaterialSlot(gl, layer, sSlot, null, faceOpacity, cBase, !isSolidMode);
+          this.applyMaterialSlot(gl, layer, sSlot, el, faceOpacity, cBase, !isSolidMode);
         } else {
           gl.vertexAttrib4f(this.locations.color, tintR, tintG, tintB, faceOpacity);
         }
@@ -4419,13 +4492,13 @@
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this._pyramidIdxBuffer);
       const pSlots = (layer && Array.isArray(layer.materialSlots) && layer.materialSlots.length > 0) ? layer.materialSlots : null;
       if (pSlots && pSlots.length >= 2 && shading <= 0.001) {
-        this.applyMaterialSlot(gl, layer, pSlots[0], null, faceOpacity, cBase, !isSolidMode);
+        this.applyMaterialSlot(gl, layer, pSlots[0], el, faceOpacity, cBase, !isSolidMode);
         gl.drawElements(gl.TRIANGLES, 12, gl.UNSIGNED_SHORT, 0);
-        this.applyMaterialSlot(gl, layer, pSlots[1], null, faceOpacity, cBase, !isSolidMode);
+        this.applyMaterialSlot(gl, layer, pSlots[1], el, faceOpacity, cBase, !isSolidMode);
         gl.drawElements(gl.TRIANGLES, 6, gl.UNSIGNED_SHORT, 12 * 2);
       } else {
         if (pSlots && pSlots[0] && shading <= 0.001) {
-          this.applyMaterialSlot(gl, layer, pSlots[0], null, faceOpacity, cBase, !isSolidMode);
+          this.applyMaterialSlot(gl, layer, pSlots[0], el, faceOpacity, cBase, !isSolidMode);
         }
         gl.drawElements(gl.TRIANGLES, 18, gl.UNSIGNED_SHORT, 0);
       }
@@ -4991,7 +5064,7 @@
           else if (modelFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
           else if (boxFx) this._draw3DBoxMesh(gl, mvp, boxFx, subBounds, normOp, subAnimLayer);
           else if (extrudeFx) this._draw3DExtrudeMesh(gl, mvp, extrudeFx, subBounds, normOp, subAnimLayer, sourceEl);
-          else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, subBounds, normOp, subAnimLayer);
+          else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, subBounds, normOp, subAnimLayer, sourceEl);
           else if (sphereFx) this._draw3DSphereMesh(gl, mvp, sphereFx, subBounds, normOp, subAnimLayer);
           else if (coneFx) this._draw3DConeMesh(gl, mvp, coneFx, subBounds, normOp, subAnimLayer, sourceEl);
           else if (cylinderFx) this._draw3DCylinderMesh(gl, mvp, cylinderFx, subBounds, normOp, subAnimLayer, sourceEl);
@@ -5046,7 +5119,7 @@
           else if (modelFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, sourceEl);
           else if (boxFx) this._draw3DBoxMesh(gl, mvp, boxFx, subBounds, normOp, subAnimLayer);
           else if (extrudeFx) this._draw3DExtrudeMesh(gl, mvp, extrudeFx, subBounds, normOp, subAnimLayer, sourceEl);
-          else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, subBounds, normOp, subAnimLayer);
+          else if (pyramidFx) this._draw3DPyramidMesh(gl, mvp, pyramidFx, subBounds, normOp, subAnimLayer, sourceEl);
           else if (sphereFx) this._draw3DSphereMesh(gl, mvp, sphereFx, subBounds, normOp, subAnimLayer);
           else if (coneFx) this._draw3DConeMesh(gl, mvp, coneFx, subBounds, normOp, subAnimLayer, sourceEl);
           else if (cylinderFx) this._draw3DCylinderMesh(gl, mvp, cylinderFx, subBounds, normOp, subAnimLayer, sourceEl);
@@ -5323,7 +5396,7 @@
           else if (mFx) this._draw3DModelMesh(gl, mvp, subBounds, normOp, subAnimLayer, srcEl);
           else if (bFx) this._draw3DBoxMesh(gl, mvp, bFx, subBounds, normOp, subAnimLayer, srcEl);
           else if (eFx) this._draw3DExtrudeMesh(gl, mvp, eFx, subBounds, normOp, subAnimLayer, srcEl);
-          else if (pFx) this._draw3DPyramidMesh(gl, mvp, pFx, subBounds, normOp, subAnimLayer);
+          else if (pFx) this._draw3DPyramidMesh(gl, mvp, pFx, subBounds, normOp, subAnimLayer, srcEl);
           else if (sFx) this._draw3DSphereMesh(gl, mvp, sFx, subBounds, normOp, subAnimLayer);
           else if (cFx) this._draw3DConeMesh(gl, mvp, cFx, subBounds, normOp, subAnimLayer, srcEl);
           else if (cylFx) this._draw3DCylinderMesh(gl, mvp, cylFx, subBounds, normOp, subAnimLayer, srcEl);
@@ -6149,7 +6222,7 @@
         else if (mFx) this._draw3DModelMesh(gl, useMvp, bounds, layerOpacity, layer, el);
         else if (bFx) this._draw3DBoxMesh(gl, useMvp, bFx, bounds, layerOpacity, layer, el);
         else if (eFx) this._draw3DExtrudeMesh(gl, useMvp, eFx, bounds, layerOpacity, layer, el);
-        else if (pFx) this._draw3DPyramidMesh(gl, useMvp, pFx, bounds, layerOpacity, layer);
+        else if (pFx) this._draw3DPyramidMesh(gl, useMvp, pFx, bounds, layerOpacity, layer, el);
         else if (sFx) this._draw3DSphereMesh(gl, useMvp, sFx, bounds, layerOpacity, layer);
         else if (cFx) this._draw3DConeMesh(gl, useMvp, cFx, bounds, layerOpacity, layer, el);
         else if (cylFx) this._draw3DCylinderMesh(gl, useMvp, cylFx, bounds, layerOpacity, layer, el);

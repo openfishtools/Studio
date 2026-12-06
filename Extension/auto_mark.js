@@ -270,16 +270,30 @@
   async function detectAudioLayerBPM(ctx, layer, sensitivity = 65) {
     const host = ctx.getHost();
     const target = layer || ctx.layers.getActive();
-    if (!target) return DSP_CONFIG.DEFAULT_BPM;
+    if (!target) {
+      ctx.showToast('Pilih layer audio terlebih dahulu untuk mendeteksi BPM.', true);
+      return null;
+    }
 
     let detected = DSP_CONFIG.DEFAULT_BPM;
     const durSec = target.durationSec || target.mediaDuration || 30;
-    const audioBuffer = await getAudioBufferForLayer(target, host);
+    let audioBuffer = null;
+    try {
+      audioBuffer = await getAudioBufferForLayer(target, host);
+    } catch (_) {}
+
     if (audioBuffer) {
       const beats = detectBassFromAudioBuffer(audioBuffer, sensitivity, durSec);
       detected = estimateBPMFromAudio(beats);
-    } else if (host && typeof host.getAudioPeaksForLayer === 'function') {
-      const peaks = await host.getAudioPeaksForLayer(target, 800);
+    } else {
+      let peaks = null;
+      if (host && typeof host.getAudioPeaksForLayer === 'function') {
+        try { peaks = await host.getAudioPeaksForLayer(target, 800); } catch (_) {}
+      }
+      if (!peaks || !peaks.some(v => v > 0.001)) {
+        ctx.showToast('Gagal mendeteksi BPM dari layer audio.', true);
+        return null;
+      }
       const beats = detectBassFromWaveformPeaks(peaks, durSec, sensitivity);
       detected = estimateBPMFromAudio(beats);
     }
@@ -340,17 +354,12 @@
         if (host && typeof host.getAudioPeaksForLayer === 'function') {
           try { peaks = await host.getAudioPeaksForLayer(layer, 800); } catch (_) {}
         }
-        if (peaks && peaks.length > 0) {
-          const relOffsets = detectBassFromWaveformPeaks(peaks, durSec, sensitivity);
-          detectedOffsets = relOffsets.map(t => startSec + t);
-        } else {
-          const interval = 0.5;
-          let t = startSec;
-          while (t <= endSec + 0.001) {
-            detectedOffsets.push(t);
-            t += interval;
-          }
+        if (!peaks || !peaks.some(v => v > 0.001)) {
+          ctx.showToast('Gagal mendeteksi beat: tidak ada sinyal audio atau format tidak didukung.', true);
+          return { error: true, message: 'Audio decode failed' };
         }
+        const relOffsets = detectBassFromWaveformPeaks(peaks, durSec, sensitivity);
+        detectedOffsets = relOffsets.map(t => startSec + t);
       }
     }
 
@@ -517,6 +526,7 @@
               ctx.showToast('Analyzing audio tempo...');
               try {
                 const detected = await detectAudioLayerBPM(ctx, layer, 65);
+                if (!detected) return;
                 bpmVal = Math.round(detected);
                 bpmInput.value = String(bpmVal);
                 ctx.storage.set('auto_mark_bpm', bpmVal);

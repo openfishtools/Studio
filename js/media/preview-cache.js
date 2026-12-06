@@ -713,7 +713,9 @@
         let localFrame = 0;
         if (l.type === 'precomp') {
           let innerSec = 0;
-          if (l.speedMode === 'time_remap') {
+          if (typeof window !== 'undefined' && window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function') {
+            innerSec = window.VideoCompEngine.computeLayerClipTime(l, sec, pps);
+          } else if (l.speedMode === 'time_remap') {
             innerSec = Math.max(0, eff.timeRemap !== undefined ? eff.timeRemap : ((l.sourceOffsetSec || 0) + (sec - startSec) * (l.speed || 1.0)));
           } else {
             const spd = (l.speed !== undefined) ? l.speed : 1.0;
@@ -724,10 +726,27 @@
           localFrame = Math.round(innerSec * fps);
           h = this._hashStrFnv1a(h, `|PC:${this._getPrecompVisualSig(l)}:${localFrame}:${l.collapseTransformations ? 1 : 0}`);
         } else if (l.type === 'video') {
-          const spd = (l.speed !== undefined) ? l.speed : 1.0;
-          const clipSec = Math.max(0, (l.sourceOffsetSec || 0) + (sec - startSec) * spd);
+          let clipSec = 0;
+          if (typeof window !== 'undefined' && window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function') {
+            clipSec = window.VideoCompEngine.computeLayerClipTime(l, sec, pps);
+          } else if (l.speedMode === 'time_remap') {
+            clipSec = Math.max(0, eff.timeRemap !== undefined ? eff.timeRemap : ((l.sourceOffsetSec || 0) + (sec - startSec) * (l.speed || 1.0)));
+          } else {
+            const spd = (l.speed !== undefined) ? l.speed : 1.0;
+            clipSec = spd < 0
+              ? Math.max(0, (l.sourceOffsetSec || 0) + Math.max(0, durSec - (sec - startSec)) * Math.abs(spd))
+              : Math.max(0, (l.sourceOffsetSec || 0) + (sec - startSec) * spd);
+          }
           localFrame = Math.round(clipSec * fps);
-          h = this._hashStrFnv1a(h, `|VID:${l.mediaId || l.dataUrl || ''}:${localFrame}`);
+          let vidBgTag = '';
+          if (typeof window !== 'undefined' && window.FishBgRemovalEngine && typeof window.FishBgRemovalEngine.isLayerMattingActive === 'function' && window.FishBgRemovalEngine.isLayerMattingActive(l)) {
+            const bgKey = l.mediaId || l.dataUrl || l.id;
+            const hasCutout = (!l._bgRemovalError && typeof window.FishBgRemovalEngine.getVideoCutoutFrame === 'function')
+              ? Boolean(window.FishBgRemovalEngine.getVideoCutoutFrame(bgKey, localFrame))
+              : false;
+            vidBgTag = `:bg1:${l._extractComplete ? 1 : 0}:${hasCutout ? 1 : 0}:${l._bgRemovalError ? 1 : 0}`;
+          }
+          h = this._hashStrFnv1a(h, `|VID:${l.mediaId || l.dataUrl || ''}:${localFrame}${vidBgTag}`);
         } else if (l.shapeType === '3d_model') {
           const mdlBundle = (typeof window !== 'undefined' && window.Fish3DLoader && typeof window.Fish3DLoader.getModel === 'function')
             ? window.Fish3DLoader.getModel(l.modelMediaId)
@@ -748,14 +767,21 @@
             const inDur = Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8);
             const outDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
             const outStart = Math.max(inDur, durSec - outDur);
-            const isCont = (rawIn === 'glitch' || rawOut === 'glitch' || rawMid !== 'none');
+            const isCont = (rawMid !== 'none');
             const inActive = (rawIn !== 'none') && localSec <= inDur + 0.05;
             const outActive = (rawOut !== 'none') && localSec >= outStart - 0.05;
             txtTimeTag = (isCont || inActive || outActive) ? (`:f${Math.round(localSec * fps)}`) : ':steady';
           }
           h = this._hashStrFnv1a(h, `|TXT:${tp ? this._fastObjectSig(tp) : (l.name || '')}:${l.materialSlots ? this._fastObjectSig(l.materialSlots) : ''}${txtTimeTag}`);
         } else {
-          h = this._hashStrFnv1a(h, `|${l.type}:${l.shapeType || ''}:${l.mediaId || l.fillMediaId || l.fillColor || ''}:${l.lightType || ''}:${eff.intensity !== undefined ? Math.round(eff.intensity) : (l.intensity || 0)}:${eff.cameraLens || l.cameraLens || 0}:${eff.cameraZoom || l.cameraZoom || 0}`);
+          let photoBgTag = '';
+          if (typeof window !== 'undefined' && window.FishBgRemovalEngine && typeof window.FishBgRemovalEngine.isLayerMattingActive === 'function' && window.FishBgRemovalEngine.isLayerMattingActive(l)) {
+            const hasPhotoCutout = (!l._bgRemovalError && typeof window.FishBgRemovalEngine.getPhotoCutout === 'function')
+              ? Boolean(window.FishBgRemovalEngine.getPhotoCutout(l))
+              : Boolean(l._bgCutoutBitmap && !l._bgRemovalError);
+            photoBgTag = `:bg1:${hasPhotoCutout ? 1 : 0}:${l._bgRemovalError ? 1 : 0}`;
+          }
+          h = this._hashStrFnv1a(h, `|${l.type}:${l.shapeType || ''}:${l.mediaId || l.fillMediaId || l.fillColor || ''}:${l.lightType || ''}:${eff.intensity !== undefined ? Math.round(eff.intensity) : (l.intensity || 0)}:${eff.cameraLens || l.cameraLens || 0}:${eff.cameraZoom || l.cameraZoom || 0}${photoBgTag}`);
         }
 
         // Quantized effective transform & appearance at sec (independent of layer.id & startSec)
@@ -2176,10 +2202,11 @@
       if (typeof window !== 'undefined' && window.FishBgRemovalEngine) {
         const bg = window.FishBgRemovalEngine;
         if (typeof bg.isLayerMattingActive === 'function' && bg.isLayerMattingActive(layer)) {
+          if (layer._bgRemovalError) return false;
           if (typeof bg.getActiveTasks === 'function') {
             const bgTasks = bg.getActiveTasks();
             const sourceKey = (layer.mediaId || layer.dataUrl || layer.id);
-            if (bgTasks.some(t => !t.cancelled && (t.percent === undefined || t.percent < 100) && t.status !== 'done' && (t.layerId === layer.id || (sourceKey && t.sourceKey === sourceKey)))) {
+            if (bgTasks.some(t => !t.cancelled && t.status !== 'done' && t.status !== 'error' && (t.percent === undefined || t.percent < 100) && (t.layerId === layer.id || (sourceKey && t.sourceKey === sourceKey)))) {
               return true;
             }
           }
@@ -2349,7 +2376,9 @@
             }
           }
           if (l.type === 'precomp' && Array.isArray(l.layers)) {
-            const precompTime = (sec - start) * (l.speed || 1.0) + (l.sourceOffsetSec || 0);
+            const precompTime = (typeof window !== 'undefined' && window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function')
+              ? window.VideoCompEngine.computeLayerClipTime(l, sec, pps)
+              : ((sec - start) * (l.speed || 1.0) + (l.sourceOffsetSec || 0));
             for (let j = 0; j < l.layers.length; j++) {
               const sub = l.layers[j];
               if (!sub || sub.hidden) continue;
@@ -2360,7 +2389,9 @@
                 if (sub.type === 'video' || sub.mediaType === 'video') {
                   const vsm = (typeof window !== 'undefined') ? window.VideoStreamManager : null;
                   const subKey = (vsm && typeof vsm.getSourceKey === 'function') ? vsm.getSourceKey(sub) : (sub.mediaId || sub.dataUrl || sub.id);
-                  const subClipTime = Math.max(0, (sub.sourceOffsetSec || 0) + (precompTime - subStart) * (sub.speed || 1.0));
+                  const subClipTime = (typeof window !== 'undefined' && window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function')
+                    ? window.VideoCompEngine.computeLayerClipTime(sub, precompTime, pps)
+                    : Math.max(0, (sub.sourceOffsetSec || 0) + (precompTime - subStart) * (sub.speed || 1.0));
                   if (!vsm || !vsm.isSupported || !subKey || typeof vsm.hasExactFrame !== 'function' || !vsm.hasExactFrame(subKey, subClipTime)) {
                     return false;
                   }
@@ -2369,11 +2400,14 @@
             }
           }
           if (typeof window !== 'undefined' && window.FishBgRemovalEngine && typeof window.FishBgRemovalEngine.isLayerMattingActive === 'function') {
-            if (window.FishBgRemovalEngine.isLayerMattingActive(l)) {
+            if (window.FishBgRemovalEngine.isLayerMattingActive(l) && !l._bgRemovalError) {
               if (l.type === 'video') {
                 const sourceKey = (l.mediaId || l.dataUrl || l.id);
                 const fps = this.fps || 60;
-                const fIdx = Math.round((sec - start) * fps);
+                const bgClipTime = (typeof window !== 'undefined' && window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function')
+                  ? window.VideoCompEngine.computeLayerClipTime(l, sec, pps)
+                  : Math.max(0, (l.sourceOffsetSec || 0) + (sec - start) * (l.speed || 1.0));
+                const fIdx = Math.round(bgClipTime * fps);
                 if (typeof window.FishBgRemovalEngine.getVideoCutoutFrame === 'function') {
                   if (!window.FishBgRemovalEngine.getVideoCutoutFrame(sourceKey, fIdx)) return false;
                 }

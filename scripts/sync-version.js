@@ -139,9 +139,9 @@ function syncHtmlChangelogFeed(filePath, changelogInfo) {
     if (newContent.length < content.length * 0.95 || !hasClosingAnchor) {
       throw new Error(`[SyncVersion] Integrity check failed for changelog feed in ${filePath}`);
     }
-    const tmpPath = filePath + '.tmp.' + Date.now() + Math.random().toString(36).substring(2, 6);
-    fs.writeFileSync(tmpPath, newContent, 'utf8');
-    fs.renameSync(tmpPath, filePath);
+    if (newContent !== content) {
+      fs.writeFileSync(filePath, newContent, 'utf8');
+    }
   }
 }
 
@@ -185,15 +185,23 @@ function syncVersion(specifiedVersion) {
   targetVersion = String(targetVersion).trim().replace(/^v\.?/i, '');
   console.log(`[SyncVersion] Synchronizing OpenFishTools Studio to v${targetVersion}...`);
 
-  // 1. Update version.json
-  fs.writeFileSync(versionJsonPath, JSON.stringify({ version: targetVersion }, null, 2) + '\n', 'utf8');
+  // 1. Update version.json (only write if changed to avoid triggering dev-server watcher loops)
+  const nextVersionJson = JSON.stringify({ version: targetVersion }, null, 2) + '\n';
+  const prevVersionJson = fs.existsSync(versionJsonPath) ? fs.readFileSync(versionJsonPath, 'utf8') : '';
+  if (prevVersionJson !== nextVersionJson) {
+    fs.writeFileSync(versionJsonPath, nextVersionJson, 'utf8');
+  }
 
   // 2. Update package.json
   if (fs.existsSync(packageJsonPath)) {
     try {
-      const pkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf8'));
+      const prevPkgRaw = fs.readFileSync(packageJsonPath, 'utf8');
+      const pkg = JSON.parse(prevPkgRaw);
       pkg.version = targetVersion;
-      fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2) + '\n', 'utf8');
+      const nextPkgRaw = JSON.stringify(pkg, null, 2) + '\n';
+      if (prevPkgRaw !== nextPkgRaw) {
+        fs.writeFileSync(packageJsonPath, nextPkgRaw, 'utf8');
+      }
     } catch (e) {
       console.error('[SyncVersion] Error updating package.json:', e);
     }
@@ -207,7 +215,8 @@ function syncVersion(specifiedVersion) {
     const fullPath = path.join(ROOT, relPath);
     if (!fs.existsSync(fullPath)) continue;
 
-    let content = fs.readFileSync(fullPath, 'utf8');
+    const origContent = fs.readFileSync(fullPath, 'utf8');
+    let content = origContent;
     const origLen = content.length;
 
     // Update #studio-version-badge
@@ -244,10 +253,9 @@ function syncVersion(specifiedVersion) {
       throw new Error(`[SyncVersion] Integrity check failed for ${relPath}: size shrank unexpectedly from ${origLen} to ${content.length}`);
     }
 
-    // Atomic write via temp file
-    const tmpPath = fullPath + '.tmp.' + Date.now() + Math.random().toString(36).substring(2, 6);
-    fs.writeFileSync(tmpPath, content, 'utf8');
-    fs.renameSync(tmpPath, fullPath);
+    if (content !== origContent) {
+      fs.writeFileSync(fullPath, content, 'utf8');
+    }
 
     // If changelog info matches this version, sync changelog feed
     if (changelogInfo && changelogInfo.version === targetVersion) {
@@ -258,15 +266,16 @@ function syncVersion(specifiedVersion) {
   // 4. Update shared Welcome Modal module (js/ui/welcome-modal.js)
   const welcomeModalPath = path.join(ROOT, 'js', 'ui', 'welcome-modal.js');
   if (fs.existsSync(welcomeModalPath)) {
-    let wmContent = fs.readFileSync(welcomeModalPath, 'utf8');
+    const origWmContent = fs.readFileSync(welcomeModalPath, 'utf8');
+    let wmContent = origWmContent;
     const origWmLen = wmContent.length;
     wmContent = wmContent.replace(/(<span class="welcome-badge">)([^<]*)(<\/span>)/g, `$1v${targetVersion}$3`);
     if (wmContent.length < origWmLen * 0.95 || !wmContent.includes('welcome-changelog-feed')) {
       throw new Error(`[SyncVersion] Integrity check failed for js/ui/welcome-modal.js`);
     }
-    const tmpWmPath = welcomeModalPath + '.tmp.' + Date.now() + Math.random().toString(36).substring(2, 6);
-    fs.writeFileSync(tmpWmPath, wmContent, 'utf8');
-    fs.renameSync(tmpWmPath, welcomeModalPath);
+    if (wmContent !== origWmContent) {
+      fs.writeFileSync(welcomeModalPath, wmContent, 'utf8');
+    }
 
     if (changelogInfo && changelogInfo.version === targetVersion) {
       syncHtmlChangelogFeed(welcomeModalPath, changelogInfo);

@@ -282,8 +282,12 @@
               _scratchCanvas = document.createElement('canvas');
               _scratchCtx = _scratchCanvas.getContext('2d');
             }
-            const sw = Math.min(1920, el.videoWidth || el.naturalWidth || el.width || w);
-            const sh = Math.min(1080, el.videoHeight || el.naturalHeight || el.height || h);
+            const maxTex = (_gl && _gl.getParameter(_gl.MAX_TEXTURE_SIZE)) || 4096;
+            const rawW = el.videoWidth || el.naturalWidth || el.width || w;
+            const rawH = el.videoHeight || el.naturalHeight || el.height || h;
+            const sScale = Math.min(1, maxTex / Math.max(1, rawW, rawH));
+            const sw = Math.max(1, Math.round(rawW * sScale));
+            const sh = Math.max(1, Math.round(rawH * sScale));
             if (_scratchCanvas.width !== sw || _scratchCanvas.height !== sh) {
               _scratchCanvas.width = sw;
               _scratchCanvas.height = sh;

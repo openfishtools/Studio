@@ -10,6 +10,7 @@
       if (typeof window._currentRenderSec === 'number' && !isNaN(window._currentRenderSec)) return window._currentRenderSec;
       if (typeof window.currentPlaybackSec === 'number' && !isNaN(window.currentPlaybackSec)) return window.currentPlaybackSec;
       if (typeof window.currentSec === 'number' && !isNaN(window.currentSec)) return window.currentSec;
+      if (window.timelinePanX !== undefined) return Math.max(0, -Math.min(0, window.timelinePanX)) / (window.currentPixelsPerSecond || 80);
     }
     return 0;
   }
@@ -23,6 +24,7 @@
   let _uvBuf = null;
   let _tex = null;
   let _glFailed = false;
+  let _warnedGLFail = false;
   let _scratchCanvas = null;
   let _scratchCtx = null;
 
@@ -182,11 +184,24 @@
     try {
       let gl = _gl;
       if (!shared) {
-        if (!_glCanvas) _glCanvas = document.createElement('canvas');
+        if (!_glCanvas) {
+          _glCanvas = document.createElement('canvas');
+          _glCanvas.addEventListener('webglcontextlost', (e) => {
+            if (e && e.preventDefault) e.preventDefault();
+            _gl = null; _glProg = null;
+          }, false);
+        }
         const opts = { alpha: true, depth: false, stencil: false, antialias: false, premultipliedAlpha: true, preserveDrawingBuffer: false };
         gl = _glCanvas.getContext('webgl2', opts) || _glCanvas.getContext('webgl', opts) || _glCanvas.getContext('experimental-webgl', opts);
         if (!gl) { _glFailed = true; return false; }
         _gl = gl;
+      }
+      if (_glCanvas && !_glCanvas._glitchRestoreBound) {
+        _glCanvas._glitchRestoreBound = true;
+        _glCanvas.addEventListener('webglcontextrestored', () => {
+          _glFailed = false; _warnedGLFail = false; _gl = null; _glProg = null;
+          if (typeof window !== 'undefined' && typeof window.redrawComposition === 'function') window.redrawComposition('glitchGLRestored');
+        }, false);
       }
 
       const compile = (type, src) => {
@@ -330,8 +345,12 @@
                 _scratchCanvas = document.createElement('canvas');
                 _scratchCtx = _scratchCanvas.getContext('2d');
               }
-              const sw = Math.min(1920, el.videoWidth || el.naturalWidth || el.width || rw);
-              const sh = Math.min(1080, el.videoHeight || el.naturalHeight || el.height || rh);
+              const maxTex = (_gl && _gl.getParameter(_gl.MAX_TEXTURE_SIZE)) || 4096;
+              const rawW = el.videoWidth || el.naturalWidth || el.width || w;
+              const rawH = el.videoHeight || el.naturalHeight || el.height || h;
+              const sScale = Math.min(1, maxTex / Math.max(1, rawW, rawH));
+              const sw = Math.max(1, Math.round(rawW * sScale));
+              const sh = Math.max(1, Math.round(rawH * sScale));
               if (_scratchCanvas.width !== sw || _scratchCanvas.height !== sh) {
                 _scratchCanvas.width = sw;
                 _scratchCanvas.height = sh;
@@ -375,6 +394,10 @@
         } catch (_) {}
       }
 
+      if (!_warnedGLFail && typeof window !== 'undefined' && typeof window.showEditorToast === 'function') {
+        _warnedGLFail = true;
+        window.showEditorToast('WebGL penuh/gagal pada efek Digital Glitch.', 3500, 'error');
+      }
       try { ctx.drawImage(el, x, y, w, h); } catch (_) {}
     }
   });

@@ -246,12 +246,14 @@
     return { canvas: _waveBuf, ctx: _waveBufCtx };
   }
 
-  // Parameter math shared by render() and the GPU chain (gpu.setup) — single source of truth.
-  function waveParams(layer, w, fx, currentSec) {
+  // Parameter math shared by render() and the GPU chain (gpu.setup) - single source of truth.
+  function waveParams(layer, w, fx, currentSec, unitScaleOverride) {
     const height = fx && fx.waveHeight !== undefined ? fx.waveHeight : 25;
     const width = Math.max(10, fx && fx.waveWidth !== undefined ? fx.waveWidth : 120);
     const baseRefW = Math.abs((layer && layer.scaleW) || (layer && layer.mediaWidth) || w);
-    const bufferScale = baseRefW > 0 ? (w / baseRefW) : 1;
+    const bufferScale = (typeof unitScaleOverride === 'number' && unitScaleOverride > 0)
+      ? unitScaleOverride
+      : (baseRefW > 0 ? (w / baseRefW) : 1);
     const effectiveHeight = height * bufferScale;
     const effectiveWidth = Math.max(1, width * bufferScale);
 
@@ -269,7 +271,7 @@
       else if (typeof window.currentSec === 'number') curSec = window.currentSec;
       else if (typeof window.getCurrentPlayheadTime === 'function') curSec = window.getCurrentPlayheadTime();
       else if (window.currentFrame !== undefined && window.currentFps) curSec = window.currentFrame / window.currentFps;
-      else if (window.timelinePanX !== undefined) curSec = Math.abs(window.timelinePanX) / (window.currentPixelsPerSecond || 80);
+      else if (window.timelinePanX !== undefined) curSec = Math.max(0, -Math.min(0, window.timelinePanX)) / (window.currentPixelsPerSecond || 80);
     }
     const _mbE = (typeof window !== 'undefined') ? window.FishMotionBlurEngine : null;
     if (_mbE && typeof _mbE.snapEffectSec === 'function') curSec = _mbE.snapEffectSec(curSec);
@@ -315,7 +317,7 @@
       fs: WAVE_FS_SOURCE,
       supports(fx) { return Math.abs(fx && fx.waveHeight !== undefined ? fx.waveHeight : 25) >= 0.05; },
       setup(gl, U, fx, layer, info) {
-        const P = waveParams(layer, info.w, fx, info.sec);
+        const P = waveParams(layer, info.w, fx, info.sec, info && info.unitScale);
         gl.uniform2f(U('u_resolution'), info.rw, info.rh);
         gl.uniform1f(U('u_waveHeight'), P.effectiveHeight);
         gl.uniform1f(U('u_waveWidth'), P.effectiveWidth);
@@ -338,7 +340,10 @@
         return;
       }
 
-      const P = waveParams(layer, w, fx, currentSec);
+      const unitScale = (bounds && typeof bounds.unitScale === 'number' && bounds.unitScale > 0)
+        ? bounds.unitScale
+        : ((bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : undefined);
+      const P = waveParams(layer, w, fx, currentSec, unitScale);
       const width = P.width;
       const effectiveHeight = P.effectiveHeight;
       const effectiveWidth = P.effectiveWidth;
@@ -395,8 +400,12 @@
                 _scratchCanvas = document.createElement('canvas');
                 _scratchCtx = _scratchCanvas.getContext('2d');
               }
-              const sw = Math.min(1920, el.videoWidth || el.naturalWidth || el.width || rw);
-              const sh = Math.min(1080, el.videoHeight || el.naturalHeight || el.height || rh);
+              const maxTex = (_gl && _gl.getParameter(_gl.MAX_TEXTURE_SIZE)) || 4096;
+              const rawW = el.videoWidth || el.naturalWidth || el.width || w;
+              const rawH = el.videoHeight || el.naturalHeight || el.height || h;
+              const sScale = Math.min(1, maxTex / Math.max(1, rawW, rawH));
+              const sw = Math.max(1, Math.round(rawW * sScale));
+              const sh = Math.max(1, Math.round(rawH * sScale));
               if (_scratchCanvas.width !== sw || _scratchCanvas.height !== sh) {
                 _scratchCanvas.width = sw;
                 _scratchCanvas.height = sh;

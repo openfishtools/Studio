@@ -631,11 +631,11 @@
         vy *= scaleRatioH;
         vz *= scaleRatioZ;
 
-        if (pRotZ !== 0) {
-          const radZ = (pRotZ * Math.PI) / 180;
-          const cZ = Math.cos(radZ), sZ = Math.sin(radZ);
-          const nvx = vx * cZ - vy * sZ, nvy = vx * sZ + vy * cZ;
-          vx = nvx; vy = nvy;
+        if (pRotX !== 0) {
+          const radX = (pRotX * Math.PI) / 180;
+          const cX = Math.cos(radX), sX = Math.sin(radX);
+          const nvy = vy * cX - vz * sX, nvz = vy * sX + vz * cX;
+          vy = nvy; vz = nvz;
         }
         if (pRotY !== 0) {
           const radY = (pRotY * Math.PI) / 180;
@@ -643,20 +643,26 @@
           const nvx = vx * cY + vz * sY, nvz = -vx * sY + vz * cY;
           vx = nvx; vz = nvz;
         }
-        if (pRotX !== 0) {
-          const radX = (pRotX * Math.PI) / 180;
-          const cX = Math.cos(radX), sX = Math.sin(radX);
-          const nvy = vy * cX - vz * sX, nvz = vy * sX + vz * cX;
-          vy = nvy; vz = nvz;
+        if (pRotZ !== 0) {
+          const radZ = (pRotZ * Math.PI) / 180;
+          const cZ = Math.cos(radZ), sZ = Math.sin(radZ);
+          const nvx = vx * cZ - vy * sZ, nvy = vx * sZ + vy * cZ;
+          vx = nvx; vy = nvy;
         }
 
         const worldPosX = pWorldX + vx;
         const worldPosY = pWorldY + vy;
         const worldPosZ = pWorldZ + vz;
 
-        const worldRotX = (childEff.rotX || 0) + pRotX;
-        const worldRotY = (childEff.rotY || 0) + pRotY;
-        const worldRotZ = ((childEff.rotZ !== undefined ? childEff.rotZ : (childEff.rotation || 0))) + pRotZ;
+        const cRotX = childEff.rotX || 0;
+        const cRotY = childEff.rotY || 0;
+        const cRotZ = childEff.rotZ !== undefined ? childEff.rotZ : (childEff.rotation || 0);
+        const compRot = (typeof composeEulerRotations === 'function')
+          ? composeEulerRotations(pRotX, pRotY, pRotZ, cRotX, cRotY, cRotZ)
+          : { rotX: cRotX + pRotX, rotY: cRotY + pRotY, rotZ: cRotZ + pRotZ };
+        const worldRotX = compRot.rotX;
+        const worldRotY = compRot.rotY;
+        const worldRotZ = compRot.rotZ;
 
         const childBaseW = (childEff.scaleW !== undefined ? childEff.scaleW : (child.scaleW || child.mediaWidth || 500));
         const childBaseH = (childEff.scaleH !== undefined ? childEff.scaleH : (child.scaleH || child.mediaHeight || 500));
@@ -711,11 +717,11 @@
         vy *= scaleRatioH;
         vz *= scaleRatioZ;
 
-        if (pRotZ !== 0) {
-          const radZ = (pRotZ * Math.PI) / 180;
-          const cZ = Math.cos(radZ), sZ = Math.sin(radZ);
-          const nvx = vx * cZ - vy * sZ, nvy = vx * sZ + vy * cZ;
-          vx = nvx; vy = nvy;
+        if (pRotX !== 0) {
+          const radX = (pRotX * Math.PI) / 180;
+          const cX = Math.cos(radX), sX = Math.sin(radX);
+          const nvy = vy * cX - vz * sX, nvz = vy * sX + vz * cX;
+          vy = nvy; vz = nvz;
         }
         if (pRotY !== 0) {
           const radY = (pRotY * Math.PI) / 180;
@@ -723,20 +729,26 @@
           const nvx = vx * cY + vz * sY, nvz = -vx * sY + vz * cY;
           vx = nvx; vz = nvz;
         }
-        if (pRotX !== 0) {
-          const radX = (pRotX * Math.PI) / 180;
-          const cX = Math.cos(radX), sX = Math.sin(radX);
-          const nvy = vy * cX - vz * sX, nvz = vy * sX + vz * cX;
-          vy = nvy; vz = nvz;
+        if (pRotZ !== 0) {
+          const radZ = (pRotZ * Math.PI) / 180;
+          const cZ = Math.cos(radZ), sZ = Math.sin(radZ);
+          const nvx = vx * cZ - vy * sZ, nvy = vx * sZ + vy * cZ;
+          vx = nvx; vy = nvy;
         }
 
         const worldPosX = pWorldX + vx;
         const worldPosY = pWorldY + vy;
         const worldPosZ = pWorldZ + vz;
 
-        const worldRotX = (childEff.rotX || 0) + pRotX;
-        const worldRotY = (childEff.rotY || 0) + pRotY;
-        const worldRotZ = ((childEff.rotZ !== undefined ? childEff.rotZ : (childEff.rotation || 0))) + pRotZ;
+        const cRotX = childEff.rotX || 0;
+        const cRotY = childEff.rotY || 0;
+        const cRotZ = childEff.rotZ !== undefined ? childEff.rotZ : (childEff.rotation || 0);
+        const compRot = (typeof composeEulerRotations === 'function')
+          ? composeEulerRotations(pRotX, pRotY, pRotZ, cRotX, cRotY, cRotZ)
+          : { rotX: cRotX + pRotX, rotY: cRotY + pRotY, rotZ: cRotZ + pRotZ };
+        const worldRotX = compRot.rotX;
+        const worldRotY = compRot.rotY;
+        const worldRotZ = compRot.rotZ;
 
         const childBaseW = (childEff.scaleW !== undefined ? childEff.scaleW : (child.scaleW || child.mediaWidth || 500));
         const childBaseH = (childEff.scaleH !== undefined ? childEff.scaleH : (child.scaleH || child.mediaHeight || 500));
@@ -872,11 +884,11 @@
       vy *= scaleRatioH;
       vz *= scaleRatioZ;
 
-      if (pRotZ !== 0) {
-        const radZ = (pRotZ * Math.PI) / 180;
-        const cZ = Math.cos(radZ), sZ = Math.sin(radZ);
-        const nvx = vx * cZ - vy * sZ, nvy = vx * sZ + vy * cZ;
-        vx = nvx; vy = nvy;
+      if (pRotX !== 0) {
+        const radX = (pRotX * Math.PI) / 180;
+        const cX = Math.cos(radX), sX = Math.sin(radX);
+        const nvy = vy * cX - vz * sX, nvz = vy * sX + vz * cX;
+        vy = nvy; vz = nvz;
       }
       if (pRotY !== 0) {
         const radY = (pRotY * Math.PI) / 180;
@@ -884,20 +896,26 @@
         const nvx = vx * cY + vz * sY, nvz = -vx * sY + vz * cY;
         vx = nvx; vz = nvz;
       }
-      if (pRotX !== 0) {
-        const radX = (pRotX * Math.PI) / 180;
-        const cX = Math.cos(radX), sX = Math.sin(radX);
-        const nvy = vy * cX - vz * sX, nvz = vy * sX + vz * cX;
-        vy = nvy; vz = nvz;
+      if (pRotZ !== 0) {
+        const radZ = (pRotZ * Math.PI) / 180;
+        const cZ = Math.cos(radZ), sZ = Math.sin(radZ);
+        const nvx = vx * cZ - vy * sZ, nvy = vx * sZ + vy * cZ;
+        vx = nvx; vy = nvy;
       }
 
       const worldPosX = pWorldX + vx;
       const worldPosY = pWorldY + vy;
       const worldPosZ = pWorldZ + vz;
 
-      const worldRotX = (childEff.rotX || 0) + pRotX;
-      const worldRotY = (childEff.rotY || 0) + pRotY;
-      const worldRotZ = ((childEff.rotZ !== undefined ? childEff.rotZ : (childEff.rotation || 0))) + pRotZ;
+      const cRotX = childEff.rotX || 0;
+      const cRotY = childEff.rotY || 0;
+      const cRotZ = childEff.rotZ !== undefined ? childEff.rotZ : (childEff.rotation || 0);
+      const compRot = (typeof composeEulerRotations === 'function')
+        ? composeEulerRotations(pRotX, pRotY, pRotZ, cRotX, cRotY, cRotZ)
+        : { rotX: cRotX + pRotX, rotY: cRotY + pRotY, rotZ: cRotZ + pRotZ };
+      const worldRotX = compRot.rotX;
+      const worldRotY = compRot.rotY;
+      const worldRotZ = compRot.rotZ;
 
       const childBaseW = (childEff.scaleW !== undefined ? childEff.scaleW : (child.scaleW || child.mediaWidth || 300));
       const childBaseH = (childEff.scaleH !== undefined ? childEff.scaleH : (child.scaleH || child.mediaHeight || 300));
@@ -986,19 +1004,47 @@
       for (let i = 0; i < layers.length; i++) {
         const c = layers[i];
         if (!c) continue;
-        h = _fnv1aHashStr(h, `${c.id || ''}|${c.type || ''}|${c.hidden ? 1 : 0}|${c.startSec ?? c.startPx ?? 0}|${c.durationSec ?? c.widthPx ?? 0}|${c.sourceOffsetSec || 0}|${c.speed ?? 1}|${c.speedMode || ''}|${c.speedInterpolation || ''}|${c.posX ?? 0}|${c.posY ?? 0}|${c.posZ ?? 0}|${c.scaleW ?? 0}|${c.scaleH ?? 0}|${c.scaleZ ?? 0}|${c.rotX ?? 0}|${c.rotY ?? 0}|${c.rotZ ?? 0}|${c.rotation ?? 0}|${c.opacity ?? 1}|${c.blendMode || ''}|${c.fillColor || ''}|${c.mediaId || ''}|${c.dataUrl || ''}|${c.text || ''}|${c.shapeType || ''}`);
+        h = _fnv1aHashStr(h, `${c.id || ''}|${c.type || ''}|${c.hidden ? 1 : 0}|${c.startSec ?? c.startPx ?? 0}|${c.durationSec ?? c.widthPx ?? 0}|${c.sourceOffsetSec || 0}|${c.speed ?? 1}|${c.speedMode || ''}|${c.speedInterpolation || ''}|${c.posX ?? 0}|${c.posY ?? 0}|${c.posZ ?? 0}|${c.scaleW ?? 0}|${c.scaleH ?? 0}|${c.scaleZ ?? 0}|${c.rotX ?? 0}|${c.rotY ?? 0}|${c.rotZ ?? 0}|${c.rotation ?? 0}|${c.anchorX ?? 0}|${c.anchorY ?? 0}|${c.anchorZ ?? 0}|${c.skewX ?? 0}|${c.skewY ?? 0}|${c.opacity ?? 1}|${c.blendMode || ''}|${c.fillColor || ''}|${c.mediaId || ''}|${c.dataUrl || ''}|${c.text || ''}|${c.shapeType || ''}|${c.is3D ? 1 : 0}`);
         if (Array.isArray(c.effects) && c.effects.length > 0) {
           for (let ei = 0; ei < c.effects.length; ei++) {
             const ef = c.effects[ei];
             if (!ef) continue;
-            h = _fnv1aHashStr(h, `|ef:${ef.type || ''}:${ef.disabled ? 1 : 0}:${ef.value ?? ''}:${ef.intensity ?? ''}:${ef.radius ?? ''}:${ef.color || ''}`);
+            h = _fnv1aHashStr(h, `|ef:${ef.type || ''}:${ef.disabled ? 1 : 0}`);
+            for (const ek in ef) {
+              if (!Object.prototype.hasOwnProperty.call(ef, ek)) continue;
+              if (ek === 'id' || ek === 'type' || ek === 'disabled' || ek === 'isExpanded' || ek === 'name' || ek.charCodeAt(0) === 95) continue;
+              const ev = ef[ek];
+              const evStr = Array.isArray(ev) ? JSON.stringify(ev) : String(ev ?? '');
+              h = _fnv1aHashStr(h, `:${ek}=${evStr}`);
+            }
           }
         }
         if (c.keyframes) {
           const kfKeys = Object.keys(c.keyframes);
           for (let ki = 0; ki < kfKeys.length; ki++) {
-            const arr = c.keyframes[kfKeys[ki]];
-            h = _fnv1aHashStr(h, `|kf:${kfKeys[ki]}:${Array.isArray(arr) ? arr.length : 0}`);
+            const kName = kfKeys[ki];
+            const arr = c.keyframes[kName];
+            h = _fnv1aHashStr(h, `|kf:${kName}:${Array.isArray(arr) ? arr.length : 0}`);
+            if (Array.isArray(arr)) {
+              for (let j = 0; j < arr.length; j++) {
+                const kf = arr[j];
+                if (!kf) continue;
+                for (const kk in kf) {
+                  if (!Object.prototype.hasOwnProperty.call(kf, kk) || kk.charCodeAt(0) === 95) continue;
+                  const kv = kf[kk];
+                  const kvStr = (kv !== null && typeof kv === 'object') ? JSON.stringify(kv) : String(kv ?? '');
+                  h = _fnv1aHashStr(h, `,${kk}=${kvStr}`);
+                }
+              }
+            }
+          }
+        }
+        if (c.expressions) {
+          const exKeys = Object.keys(c.expressions);
+          for (let xi = 0; xi < exKeys.length; xi++) {
+            const xk = exKeys[xi];
+            const xv = c.expressions[xk];
+            if (xv) h = _fnv1aHashStr(h, `|ex:${xk}:${String(xv)}`);
           }
         }
         if (c.type === 'precomp' && Array.isArray(c.layers)) {
@@ -1057,8 +1103,8 @@
       // Operates on the Precomp's own rendered frame sequence at precompFps without mutating child settings.
       const precompInterp = !_skipPrecompInterp ? (precompLayer.speedInterpolation || 'none') : 'none';
       if ((precompInterp === 'optical_flow' || precompInterp === 'blend') && window.FishToolEngine && window.FishToolEngine.isReady) {
-        const pw0 = targetW || targetCanvas.width || precompLayer.mediaWidth || 1920;
-        const ph0 = targetH || targetCanvas.height || precompLayer.mediaHeight || 1080;
+        const pw0 = targetW || precompLayer.mediaWidth || targetCanvas.width || 1920;
+        const ph0 = targetH || precompLayer.mediaHeight || targetCanvas.height || 1080;
         const precompFps = (precompLayer.fps && precompLayer.fps > 0)
           ? precompLayer.fps
           : ((typeof getProjectFps === 'function') ? getProjectFps() : 60);
@@ -1100,8 +1146,8 @@
       if (precompLayer.id) visitedPrecomps.add(precompLayer.id);
       const pctx = targetCanvas.getContext('2d');
       if (!pctx) return;
-      const pw = targetW || targetCanvas.width || precompLayer.mediaWidth || 1920;
-      const ph = targetH || targetCanvas.height || precompLayer.mediaHeight || 1080;
+      const pw = targetW || precompLayer.mediaWidth || targetCanvas.width || 1920;
+      const ph = targetH || precompLayer.mediaHeight || targetCanvas.height || 1080;
       const baseW = Math.round(Math.abs(precompLayer.mediaWidth || pw || 1920));
       const baseH = Math.round(Math.abs(precompLayer.mediaHeight || ph || 1080));
       const precompBufferScale = baseW > 0 ? (pw / baseW) : 1;
@@ -1886,7 +1932,23 @@
           if (window.isExporting || window._isExportingVideo || window._isExportingSequence) return 1.0;
           const dBtn = (typeof document !== 'undefined') ? document.getElementById('editor-icon-low-quality') : null;
           if (!dBtn || !dBtn.classList.contains('is-active')) return 1.0;
-          return 0.25;
+          const ac = (typeof document !== 'undefined') ? document.getElementById('editor-active-canvas') : null;
+          let bw = 0;
+          if (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp && currentActivePrecomp.mediaWidth > 0) {
+            bw = Math.round(Math.abs(currentActivePrecomp.mediaWidth));
+          } else if (window.currentProjectState) {
+            if (typeof window.getProjectDimensions === 'function' && window.currentProjectState.resolution && window.currentProjectState.aspectRatio) {
+              const dims = window.getProjectDimensions(window.currentProjectState.resolution, window.currentProjectState.aspectRatio);
+              if (dims && dims[0] > 0) bw = dims[0];
+            }
+            if (!bw && window.currentProjectState._baseW > 0) {
+              bw = window.currentProjectState._baseW;
+            }
+          }
+          if (ac && ac.width > 0 && bw > 0) {
+            return Math.min(1.0, ac.width / bw);
+          }
+          return 0.5;
         };
       }
 
@@ -2077,7 +2139,7 @@
         const draftBtnEl = (typeof document !== 'undefined') ? document.getElementById('editor-icon-low-quality') : null;
         const isDraftModeActive = !!(draftBtnEl && draftBtnEl.classList.contains('is-active'));
         const canUseAdaptiveDraft = isDraftModeActive && !isExport && !isTemplate;
-        const adaptiveScale = canUseAdaptiveDraft ? 0.25 : 1.0;
+        const adaptiveScale = canUseAdaptiveDraft ? Math.min(1.0, w / Math.max(1, baseW)) : 1.0;
         window._currentAdaptiveDraftScale = adaptiveScale;
         if (!window._adaptiveDraftState) {
           window._adaptiveDraftState = { scale: adaptiveScale, emaMs: 8.0, fastStreak: 0 };
@@ -2085,35 +2147,10 @@
           window._adaptiveDraftState.scale = adaptiveScale;
         }
 
+        // Canvas dimensions are already sized directly by fitPreviewCanvasBox (1:1 project resolution when normal,
+        // display-fitted resolution when Draft Mode is active) and inherited by PreviewCacheManager offscreen buffers.
         let useAdaptiveBuffer = false;
-        if (canUseAdaptiveDraft && outerCanvas.id !== 'editor-active-canvas' && outerW > 64 && outerH > 36) {
-          const rw = Math.max(32, Math.round(outerW * 0.25));
-          const rh = Math.max(18, Math.round(outerH * 0.25));
-          if (!window._adaptiveDraftCanvas) {
-            window._adaptiveDraftCanvas = document.createElement('canvas');
-          }
-          const dCanvas = window._adaptiveDraftCanvas;
-          if (dCanvas.width !== rw || dCanvas.height !== rh) {
-            dCanvas.width = rw;
-            dCanvas.height = rh;
-          }
-          const dCtx = dCanvas.getContext('2d', { alpha: needsAlphaCanvas }) || dCanvas.getContext('2d');
-          if (dCtx) {
-            dCtx.imageSmoothingEnabled = false;
-            dCtx.imageSmoothingQuality = 'low';
-            canvas = dCanvas;
-            ctx = dCtx;
-            w = rw;
-            h = rh;
-            bufferScaleX = w / baseW;
-            bufferScaleY = h / baseH;
-            bufferScale = (Math.abs(bufferScaleX - bufferScaleY) < 0.001) ? bufferScaleX : Math.min(bufferScaleX, bufferScaleY);
-            useAdaptiveBuffer = true;
-            window._inAdaptiveDraftBuffer = true;
-          }
-        } else {
-          window._inAdaptiveDraftBuffer = false;
-        }
+        window._inAdaptiveDraftBuffer = false;
 
         ctx.clearRect(0, 0, w, h);
 
@@ -2582,9 +2619,8 @@
             (tp.animMid && tp.animMid !== 'none') ||
             (tp.animOut && tp.animOut !== 'none')
           );
-          // For animated text, cap supersampling to 1.25x (or 1.0x on mobile/draft) so buffer memory stays compact
-          // and WebGL texture upload remains instant at locked 60 FPS.
-          const maxResScale = isDraft ? 1.0 : (isAnimatedText ? (isMobileText ? 1.0 : 1.25) : (isMobileText ? 1.5 : 2.0));
+          // Normal Mode keeps identical supersampling across mobile/tablet/desktop; Draft Mode caps at 1.0x for fast playback.
+          const maxResScale = isDraft ? 1.0 : (isAnimatedText ? 1.25 : 2.0);
           // During interactive transform drag, lock resScale to pre-drag value so canvas buffer doesn't thrash/reallocate on every mousemove
           const resScale = (isInteracting && layer._textResScaleApplied)
             ? layer._textResScaleApplied
@@ -3576,7 +3612,7 @@
         // LIVE FRAME CACHING (After Effects RAM Preview Style)
         // Caching during playback, scrubbing, and frame park ensures subsequent scrubbing is instant 60fps.
         if (canUseAdaptiveDraft) {
-          window._currentAdaptiveDraftScale = 0.25;
+          window._currentAdaptiveDraftScale = adaptiveScale;
         }
 
         // Ensure active video layers actually rendered exact decoded frames (never cache fallback/stale frames!)
@@ -3693,16 +3729,56 @@
         currentProjectState._baseW = baseDims[0];
         currentProjectState._baseH = baseDims[1];
         const isMobileDevice = (typeof window !== 'undefined' && (window.innerWidth <= 600 || ('ontouchstart' in window && window.innerWidth <= 900)));
-
-        // Speed Draft: When active, render buffer is locked strictly at quarter resolution (0.25x) like After Effects Quarter Preview.
-        const dpr = isMobileDevice ? 1.0 : Math.min(1.5, window.devicePixelRatio || 1);
         const draftBtn = (typeof document !== 'undefined') ? document.getElementById('editor-icon-low-quality') : null;
         const isDraftActive = !window.isExporting && !window._isExportingVideo && !window._isExportingSequence && !!(draftBtn && draftBtn.classList.contains('is-active'));
-        const draftMult = isDraftActive ? 0.25 : 1.0;
-        const targetW = Math.max(32, Math.round(Math.min(baseDims[0], Math.round(w * dpr)) * draftMult));
-        const targetH = Math.max(18, Math.round(Math.min(baseDims[1], Math.round(h * dpr)) * draftMult));
 
-        canvas.style.imageRendering = isDraftActive ? 'pixelated' : 'auto';
+        // Normal Mode: strictly lock canvas buffer 1:1 to project/precomp resolution across ALL devices
+        // (phone, tablet, desktop) so every pixel-based effect & stroke renders identically to final export.
+        // Draft Mode: adapt canvas buffer to viewport display box size for lightweight playback on heavy timelines.
+        if (!window._maxGpuCanvasDim) {
+          let detectedMax = 8192;
+          try {
+            let glProbe = (window.FishToolEngine && window.FishToolEngine.gl) ? window.FishToolEngine.gl : null;
+            let tempCanvas = null;
+            if (!glProbe && typeof document !== 'undefined') {
+              tempCanvas = document.createElement('canvas');
+              tempCanvas.width = 1;
+              tempCanvas.height = 1;
+              glProbe = tempCanvas.getContext('webgl2') || tempCanvas.getContext('webgl');
+            }
+            if (glProbe) {
+              const mts = glProbe.getParameter(glProbe.MAX_TEXTURE_SIZE) | 0;
+              const mvp = glProbe.getParameter(glProbe.MAX_VIEWPORT_DIMS);
+              if (mts > 0) detectedMax = mts;
+              if (mvp && mvp[0] > 0 && mvp[1] > 0) {
+                detectedMax = Math.min(detectedMax, mvp[0] | 0, mvp[1] | 0);
+              }
+              if (tempCanvas) {
+                const loseExt = glProbe.getExtension('WEBGL_lose_context');
+                if (loseExt) loseExt.loseContext();
+              }
+            }
+          } catch (_) {}
+          window._maxGpuCanvasDim = Math.max(2048, detectedMax);
+        }
+        const maxHwDim = window._maxGpuCanvasDim;
+        const hwScale = Math.min(1, maxHwDim / Math.max(1, baseDims[0], baseDims[1]));
+        let targetW;
+        let targetH;
+        if (isDraftActive) {
+          const dpr = isMobileDevice ? 1.0 : Math.min(1.5, window.devicePixelRatio || 1);
+          const fitRatioW = (w * dpr) / Math.max(1, baseDims[0]);
+          const fitRatioH = (h * dpr) / Math.max(1, baseDims[1]);
+          const maxDraftScale = isMobileDevice ? hwScale : Math.min(hwScale, 0.5);
+          const draftScale = Math.min(maxDraftScale, fitRatioW, fitRatioH);
+          targetW = Math.max(32, Math.round(baseDims[0] * draftScale));
+          targetH = Math.max(18, Math.round(baseDims[1] * draftScale));
+        } else {
+          targetW = Math.max(32, Math.round(baseDims[0] * hwScale));
+          targetH = Math.max(18, Math.round(baseDims[1] * hwScale));
+        }
+
+        canvas.style.imageRendering = 'auto';
 
         if (canvas.width !== targetW || canvas.height !== targetH) {
           canvas.width = targetW;
@@ -3863,6 +3939,18 @@
         const activeLayers = getActiveLayersAtPlayhead();
         return activeLayers.find(l => l && l.type === 'camera') || (currentProjectState.layers || []).find(l => l && l.type === 'camera' && !l.hidden) || null;
       }
+      function getActiveCompBaseDims() {
+        const aspect = currentProjectState.aspectRatio || '16:9';
+        const res = currentProjectState.resolution || '1080p';
+        const projDims = window.getProjectDimensions(res, aspect);
+        if (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp) {
+          const pw = Math.round(Math.abs(currentActivePrecomp.mediaWidth || projDims[0] || 1920));
+          const ph = Math.round(Math.abs(currentActivePrecomp.mediaHeight || projDims[1] || 1080));
+          if (pw > 0 && ph > 0) return [pw, ph];
+        }
+        return projDims;
+      }
+
       function getLayerInteractionBounds(layer, overrideSec = null) {
         if (!layer || layer.type === 'camera' || layer.type === 'audio') return null;
         if (layer._canvasBounds) return layer._canvasBounds;
@@ -3871,9 +3959,7 @@
         const pps = window.currentPixelsPerSecond || 80;
         const currentPanX = window.timelinePanX !== undefined ? Math.min(0, window.timelinePanX) : 0;
         const sec = overrideSec !== null ? overrideSec : Math.max(0, -currentPanX / pps);
-        const aspect = currentProjectState.aspectRatio || '16:9';
-        const res = currentProjectState.resolution || '1080p';
-        const baseDims = window.getProjectDimensions(res, aspect);
+        const baseDims = getActiveCompBaseDims();
         const baseW = baseDims[0];
         const baseH = baseDims[1];
         const bufferScale = window._lastBufferScale || (activeCanvasEl.width / (baseW || 1920));
@@ -4241,9 +4327,7 @@
             startBounds = { ...b };
             hasMoved = false;
 
-            const aspect = currentProjectState.aspectRatio || '16:9';
-            const res = currentProjectState.resolution || '1080p';
-            const baseDims = window.getProjectDimensions(res, aspect);
+            const baseDims = getActiveCompBaseDims();
             const baseW = baseDims[0];
             const baseH = baseDims[1];
             const bufferScale = activeCanvasEl.width / baseW;
@@ -4255,7 +4339,7 @@
 
             const activeCam = getActiveLayersAtPlayhead().find(l => l.type === 'camera' && !l.hidden);
             const curPanX = window.timelinePanX !== undefined ? window.timelinePanX : 0;
-            const curPlayheadSec = Math.abs(curPanX) / 80;
+            const curPlayheadSec = Math.max(0, -Math.min(0, curPanX)) / (window.currentPixelsPerSecond || 80);
             const camEff = activeCam ? ((typeof getLayerEffectivePropsAtTime === 'function') ? getLayerEffectivePropsAtTime(activeCam, curPlayheadSec) : activeCam) : null;
 
             const engine = window.FishToolEngine || window.LayerTransform;
@@ -4322,9 +4406,7 @@
             startBounds = { ...b };
             hasMoved = false;
 
-            const aspect = currentProjectState.aspectRatio || '16:9';
-            const res = currentProjectState.resolution || '1080p';
-            const baseDims = window.getProjectDimensions(res, aspect);
+            const baseDims = getActiveCompBaseDims();
             const baseW = baseDims[0];
             const baseH = baseDims[1];
 
@@ -4367,9 +4449,7 @@
           const isAlreadySelected = (hitLayer.id === window.selectedLayerId) ||
             (window.selectedLayerIds && window.selectedLayerIds.has(hitLayer.id));
 
-          const aspect = currentProjectState.aspectRatio || '16:9';
-          const res = currentProjectState.resolution || '1080p';
-          const baseDims = window.getProjectDimensions(res, aspect);
+          const baseDims = getActiveCompBaseDims();
           const baseW = baseDims[0];
           const baseH = baseDims[1];
 
@@ -4582,9 +4662,7 @@
           startBounds = { ...(selectedLayer._canvasBounds || {}) };
           hasMoved = false;
 
-          const aspect = currentProjectState.aspectRatio || '16:9';
-          const res = currentProjectState.resolution || '1080p';
-          const baseDims = window.getProjectDimensions(res, aspect);
+          const baseDims = getActiveCompBaseDims();
           const baseW = baseDims[0];
           const baseH = baseDims[1];
 
@@ -4771,9 +4849,7 @@
         const cw = activeCanvasEl.width;
         const ch = activeCanvasEl.height;
 
-        const aspect = currentProjectState.aspectRatio || '16:9';
-        const res = currentProjectState.resolution || '1080p';
-        const baseDims = window.getProjectDimensions(res, aspect);
+        const baseDims = getActiveCompBaseDims();
         const baseW = baseDims[0];
         const baseH = baseDims[1];
 

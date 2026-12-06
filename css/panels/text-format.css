@@ -153,6 +153,13 @@
   border-top: 1px solid var(--border-panel);
 }
 
+.text-anim-body,
+.text-anim-spring-group {
+  display: flex;
+  flex-direction: column;
+  gap: inherit;
+}
+
 .text-anim-section:first-child {
   border-top: none;
   padding-top: 0;

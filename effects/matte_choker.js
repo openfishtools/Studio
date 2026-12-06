@@ -132,8 +132,12 @@
       const absW = Math.max(1, Math.min(4096, Math.round(Math.abs(w))));
       const absH = Math.max(1, Math.min(4096, Math.round(Math.abs(h))));
 
-      const choke = fx.chokeMatte !== undefined ? Number(fx.chokeMatte) : 2;
-      const softness = Math.max(0, fx.softness !== undefined ? Number(fx.softness) : 1);
+      const unitScale = (bounds && typeof bounds.unitScale === 'number' && bounds.unitScale > 0)
+        ? bounds.unitScale
+        : ((bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : 1);
+
+      const choke = (fx.chokeMatte !== undefined ? Number(fx.chokeMatte) : 2) * unitScale;
+      const softness = Math.max(0, (fx.softness !== undefined ? Number(fx.softness) : 1) * unitScale);
       const inv = (fx.invertMatte === true || fx.invertMatte === 1 || fx.invertMatte === '1' || fx.invertMatte === 'true' || fx.invertMatte === 'on') ? 1.0 : 0.0;
 
       if (ensureGL()) {

@@ -182,9 +182,7 @@ function writeIfChanged(filePath, content) {
   try {
     if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') === content) return false;
   } catch (_) {}
-  const tmp = filePath + '.tmp.' + Date.now() + Math.random().toString(36).slice(2, 6);
-  fs.writeFileSync(tmp, content, 'utf8');
-  fs.renameSync(tmp, filePath);
+  fs.writeFileSync(filePath, content, 'utf8');
   return true;
 }
 

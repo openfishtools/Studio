@@ -9,6 +9,21 @@
     currentRotateAxis = 'z';
     window.currentRotateAxis = 'z';
 
+    function getActiveCompDims() {
+      if (typeof window.getActiveCompDimensions === 'function') {
+        return window.getActiveCompDimensions(true);
+      }
+      const activePc = window.currentActivePrecomp;
+      if (activePc && activePc.mediaWidth > 0 && activePc.mediaHeight > 0) {
+        return [Math.round(Math.abs(activePc.mediaWidth)), Math.round(Math.abs(activePc.mediaHeight))];
+      }
+      const ps = (typeof currentProjectState !== 'undefined' && currentProjectState) ? currentProjectState : (window.currentProjectState || {});
+      if (typeof window.getProjectDimensions === 'function') {
+        return window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+      }
+      return [1920, 1080];
+    }
+
     // Modular detector: true ONLY when drawer is open AND showing an active property editor (e.g. transform, graph)
     function isPropertyEditorActive() {
       const drawerEl = document.getElementById('timeline-layer-drawer');
@@ -1109,11 +1124,10 @@
       const targetId = window.selectedLayerId || (window.selectedLayerIds && window.selectedLayerIds.size > 0 ? Array.from(window.selectedLayerIds)[0] : null);
       const layer = (typeof findLayerById === 'function') ? findLayerById(targetId, layers) : layers.find(l => l.id === targetId);
       if (!layer) return null;
-      const proj = window.currentProjectState || currentProjectState || {};
-      const aspect = proj.aspectRatio || '16:9';
-      const res = proj.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
-      const parentPrecomp = layer._parentPrecomp || (typeof findLayerParentPrecomp === 'function' ? findLayerParentPrecomp(layer.id) : null);
+      const baseDims = getActiveCompDims();
+      const parentPrecomp = layer._parentPrecomp
+        || (typeof findLayerParentPrecomp === 'function' ? findLayerParentPrecomp(layer.id) : null)
+        || ((window.currentActivePrecomp && Array.isArray(window.currentActivePrecomp.layers) && window.currentActivePrecomp.layers.some(c => c && String(c.id) === String(layer.id))) ? window.currentActivePrecomp : null);
       if (parentPrecomp) {
         const pW = Math.round(Math.abs(parentPrecomp.mediaWidth || parentPrecomp.scaleW || baseDims[0]));
         const pH = Math.round(Math.abs(parentPrecomp.mediaHeight || parentPrecomp.scaleH || baseDims[1]));
@@ -1159,11 +1173,6 @@
           }
         }
       }
-      if (layer.widthPx && layer.heightPx) {
-        naturalW = layer.widthPx;
-        naturalH = layer.heightPx;
-      }
-
       // 2. Position values
       const curPosX = eff.posX !== undefined ? eff.posX : (layer.posX !== undefined ? layer.posX : ((layer.normX !== undefined ? (layer.normX + layer.normW / 2) : 0.5) * baseW));
       const curPosY = eff.posY !== undefined ? eff.posY : (layer.posY !== undefined ? layer.posY : ((layer.normY !== undefined ? (layer.normY + layer.normH / 2) : 0.5) * baseH));
@@ -1648,6 +1657,21 @@
 
       const btnEffectsExpression = document.getElementById('btn-effects-expression');
 
+      function setExpressionErrorMsg(msg) {
+        if (!exprErrorMsg) return;
+        if (exprErrorMsg.hasAttribute('style')) {
+          exprErrorMsg.removeAttribute('style');
+        }
+        if (msg) {
+          exprErrorMsg.textContent = msg;
+          exprErrorMsg.classList.remove('is-hidden');
+        } else {
+          exprErrorMsg.textContent = '';
+          exprErrorMsg.classList.add('is-hidden');
+        }
+      }
+      setExpressionErrorMsg('');
+
       if (btnTransformExpression && exprPopover && exprTextarea) {
         btnTransformExpression.addEventListener('click', (e) => {
           e.stopPropagation();
@@ -1667,10 +1691,12 @@
           }
           const curExpr = (layer.expressions && layer.expressions[activeTool]) ? layer.expressions[activeTool] : '';
           exprTextarea.value = curExpr;
-          if (exprErrorMsg) {
-            exprErrorMsg.style.display = 'none';
-            exprErrorMsg.textContent = '';
+          let existingErr = (layer._expressionErrors && layer._expressionErrors[activeTool]) ? layer._expressionErrors[activeTool] : '';
+          if (!existingErr && curExpr.trim() && window.FishExpressionSandbox && typeof window.FishExpressionSandbox.validate === 'function') {
+            const vRes = window.FishExpressionSandbox.validate(curExpr);
+            if (!vRes.ok) existingErr = vRes.error || vRes.reason || 'Syntax error in expression';
           }
+          setExpressionErrorMsg(existingErr);
           if (window.Popover) {
             window.Popover.toggle(btnTransformExpression, 'popover-transform-expression');
             if (window.Popover.isOpen && window.Popover.isOpen()) {
@@ -1708,10 +1734,12 @@
             }
             const curExpr = (layer.expressions && layer.expressions[curProp]) ? layer.expressions[curProp] : '';
             exprTextarea.value = curExpr;
-            if (exprErrorMsg) {
-              exprErrorMsg.style.display = 'none';
-              exprErrorMsg.textContent = '';
+            let existingErr = (layer._expressionErrors && layer._expressionErrors[curProp]) ? layer._expressionErrors[curProp] : '';
+            if (!existingErr && curExpr.trim() && window.FishExpressionSandbox && typeof window.FishExpressionSandbox.validate === 'function') {
+              const vRes = window.FishExpressionSandbox.validate(curExpr);
+              if (!vRes.ok) existingErr = vRes.error || vRes.reason || 'Syntax error in expression';
             }
+            setExpressionErrorMsg(existingErr);
             if (window.Popover) {
               window.Popover.toggle(btnEffectsExpression, 'popover-transform-expression');
               if (window.Popover.isOpen && window.Popover.isOpen()) {
@@ -1732,32 +1760,23 @@
           const trimmed = val.trim();
 
           if (!layer.expressions) layer.expressions = {};
+          if (layer._expressionErrors) {
+            delete layer._expressionErrors[targetProp];
+          }
 
+          let isValidExpr = true;
           if (!trimmed) {
             delete layer.expressions[targetProp];
-            if (exprErrorMsg) {
-              exprErrorMsg.style.display = 'none';
-              exprErrorMsg.textContent = '';
-            }
+            setExpressionErrorMsg('');
           } else {
-            // Syntax validation check
-            try {
-              let script = trimmed;
-              if (!script.includes('return ') && !script.includes('return\n')) {
-                const lines = script.split('\n');
-                lines[lines.length - 1] = 'return (' + lines[lines.length - 1].replace(/;$/, '') + ');';
-                script = lines.join('\n');
-              }
-              new Function('time', 'value', 'effect', 'wiggle', 'linear', 'clamp', 'thisLayer', 'thisComp', script);
-              if (exprErrorMsg) {
-                exprErrorMsg.style.display = 'none';
-                exprErrorMsg.textContent = '';
-              }
-            } catch (err) {
-              if (exprErrorMsg) {
-                exprErrorMsg.style.display = 'block';
-                exprErrorMsg.textContent = err.message || 'Syntax error in expression';
-              }
+            const vRes = (window.FishExpressionSandbox && typeof window.FishExpressionSandbox.validate === 'function')
+              ? window.FishExpressionSandbox.validate(val)
+              : { ok: true };
+            if (!vRes.ok) {
+              isValidExpr = false;
+              setExpressionErrorMsg(vRes.error || vRes.reason || 'Syntax error in expression');
+            } else {
+              setExpressionErrorMsg('');
             }
             layer.expressions[targetProp] = val;
           }
@@ -1779,6 +1798,9 @@
           if (typeof redrawComposition === 'function') {
             redrawComposition(isEffectProp ? 'effectExpressionEdit' : 'expressionEdit');
           }
+          if (trimmed && isValidExpr && layer._expressionErrors && layer._expressionErrors[targetProp]) {
+            setExpressionErrorMsg(layer._expressionErrors[targetProp]);
+          }
           if (typeof saveCurrentProjectLayers === 'function') {
             saveCurrentProjectLayers();
           }
@@ -1796,11 +1818,11 @@
             if (layer.expressions) {
               delete layer.expressions[targetProp];
             }
-            exprTextarea.value = '';
-            if (exprErrorMsg) {
-              exprErrorMsg.style.display = 'none';
-              exprErrorMsg.textContent = '';
+            if (layer._expressionErrors) {
+              delete layer._expressionErrors[targetProp];
             }
+            exprTextarea.value = '';
+            setExpressionErrorMsg('');
             if (isEffectProp) {
               if (typeof updateEffectsKeyframeAndGraphBtnStates === 'function') {
                 updateEffectsKeyframeAndGraphBtnStates();
@@ -2442,7 +2464,7 @@
       }, true);
 
       // 1. Scale Linked Jog Wheel (#jog-scale-linked)
-      let scaleLinkedInit = { w: 1080, h: 1920, z: 300, ratio: 1, targetL: null, baseW: 1920, baseH: 1080 };
+      let scaleLinkedInit = { w: 1920, h: 1080, z: 300, ratio: 1, targetL: null, baseW: 1920, baseH: 1080 };
       bindJogWheel(document.getElementById('jog-scale-linked'), {
         onStart: () => {
           const info = getSelectedLayerAndBaseDims();
@@ -2559,7 +2581,7 @@
       });
 
       // 2. Scale Width Unlinked Jog Wheel (#jog-scale-w)
-      let scaleWInit = { w: 1080, targetL: null, baseW: 1920, baseH: 1080 };
+      let scaleWInit = { w: 1920, targetL: null, baseW: 1920, baseH: 1080 };
       bindJogWheel(document.getElementById('jog-scale-w'), {
         onStart: () => {
           const info = getSelectedLayerAndBaseDims();
@@ -2633,7 +2655,7 @@
       });
 
       // 3. Scale Height Unlinked Jog Wheel (#jog-scale-h)
-      let scaleHInit = { h: 1920, targetL: null, baseW: 1920, baseH: 1080 };
+      let scaleHInit = { h: 1080, targetL: null, baseW: 1920, baseH: 1080 };
       bindJogWheel(document.getElementById('jog-scale-h'), {
         onStart: () => {
           const info = getSelectedLayerAndBaseDims();

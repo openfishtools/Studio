@@ -2744,6 +2744,7 @@
 }
 
 .text-preset-card {
+  position: relative;
   width: 100%;
   min-height: 4.75rem;
   background-color: var(--bg-dashboard);
@@ -2762,16 +2763,14 @@
   gap: 0.25rem;
 }
 
-.text-preset-card:hover {
-  background-color: var(--color-primary);
+.text-preset-card:not(.text-preset-add-card):hover {
+  background-color: var(--bg-panel-hover);
   border-color: var(--color-primary);
   transform: translateY(-0.125rem);
 }
 
-.text-preset-card:hover .text-preset-preview-text,
-.text-preset-card:hover .text-preset-title {
-  color: var(--bg-canvas) !important;
-  text-shadow: none !important;
+.text-preset-card:not(.text-preset-add-card):hover .text-preset-title {
+  color: var(--text-primary);
 }
 
 .text-preset-card:active {
@@ -2780,11 +2779,19 @@
 
 .text-preset-preview-box {
   width: 100%;
-  height: 2.25rem;
+  height: 2.625rem;
   display: flex;
   align-items: center;
   justify-content: center;
   overflow: hidden;
+}
+
+.text-preset-thumb-canvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  pointer-events: none;
 }
 
 .text-preset-preview-text {
@@ -2794,6 +2801,7 @@
   letter-spacing: 1px;
   white-space: nowrap;
   pointer-events: none;
+  paint-order: stroke fill;
 }
 
 .text-preset-title {
@@ -2806,6 +2814,113 @@
   overflow: hidden;
   text-overflow: ellipsis;
   max-width: 100%;
+}
+
+.text-preset-card.text-preset-add-card {
+  border: 1px dashed var(--border-subtle);
+  color: var(--color-primary);
+}
+
+.text-preset-card.text-preset-add-card:hover {
+  border-style: solid;
+  border-color: var(--color-primary);
+  background-color: var(--color-primary);
+  color: var(--bg-canvas);
+}
+
+.text-preset-add-icon {
+  width: 1.375rem;
+  height: 1.375rem;
+  font-size: 1.375rem;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+.text-preset-badge {
+  position: absolute;
+  top: 0.25rem;
+  left: 0.25rem;
+  padding: 0.0625rem 0.25rem;
+  border-radius: 0.25rem;
+  font-family: var(--font-brand);
+  font-size: 0.5rem;
+  font-weight: 800;
+  line-height: 1.2;
+  letter-spacing: 0.3px;
+  background-color: var(--bg-canvas);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  pointer-events: none;
+}
+
+.text-preset-card:not(.text-preset-add-card):hover .text-preset-badge {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.text-preset-preview-pill {
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+}
+
+.text-preset-delete-btn {
+  position: absolute;
+  top: 0.25rem;
+  right: 0.25rem;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 0.375rem;
+  background-color: var(--bg-canvas);
+  color: var(--text-muted);
+  border: 1px solid var(--border-subtle);
+  display: none;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  padding: 0;
+  opacity: 0;
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.15s ease, color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+  z-index: 5;
+}
+
+.text-preset-delete-btn i.fticon {
+  width: 0.75rem;
+  height: 0.75rem;
+  font-size: 0.75rem;
+  fill: currentColor;
+  pointer-events: none;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .text-preset-delete-btn {
+    display: flex;
+  }
+
+  .text-preset-card.is-user-preset:hover .text-preset-delete-btn {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .text-preset-delete-btn:hover {
+    color: var(--color-danger-text);
+    background-color: var(--color-danger);
+    border-color: var(--color-danger);
+  }
+}
+
+@media (max-width: 600px), (hover: none), (pointer: coarse) {
+  .text-preset-delete-btn {
+    display: none !important;
+    pointer-events: none !important;
+    visibility: hidden !important;
+  }
+}
+
+#popover-text-preset-menu {
+  min-width: 9.5rem;
 }
 
 .text-quick-preset-pill {
@@ -3113,16 +3228,16 @@
 }
 
 .text-preset-card {
-  min-height: 4.5rem;
-  height: 4.5rem;
-  padding: 0.375rem 0.5rem;
+  min-height: 4.875rem;
+  height: 4.875rem;
+  padding: 0.375rem 0.4375rem;
   border-radius: 0.625rem;
   gap: 0.1875rem;
   box-sizing: border-box;
 }
 
 .text-preset-preview-box {
-  height: 1.75rem;
+  height: 2.375rem;
 }
 
 .text-preset-preview-text {
@@ -3788,6 +3903,8 @@
 .light-classic-notice.is-hidden,
 #light-controls-container.is-hidden,
 .text-anim-section.is-hidden,
+.text-anim-body.is-hidden,
+.text-anim-spring-group.is-hidden,
 .effects-control-row.is-hidden {
   display: none !important;
 }

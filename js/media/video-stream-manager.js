@@ -82,7 +82,7 @@
         this._initWorker();
         this._bindLifecycleCleanup();
       } else if (safariVer > 0 && safariVer < 17) {
-        console.info('[VideoStreamManager] Safari ' + safariVer + ' detected — WebCodecs disabled, using fallback.');
+        console.info('[VideoStreamManager] Safari ' + safariVer + ' detected - WebCodecs disabled, using fallback.');
       }
     }
 
@@ -250,7 +250,10 @@
           } else {
             if (bitmap) bitmap._streamKey = 'vsm_' + mediaId;
             if (bitmap && streamInfo) {
-              this._storeSingleFrame(streamInfo, data.timeSec || 0, bitmap, !!req.isProxy);
+              const truePts = (typeof data.samplePts === 'number' && isFinite(data.samplePts))
+                ? data.samplePts
+                : (data.timeSec || 0);
+              this._storeSingleFrame(streamInfo, truePts, bitmap, !!req.isProxy);
               req.resolve(bitmap);
             } else {
               if (bitmap) _closeFrameSafe(bitmap);
@@ -283,6 +286,7 @@
         const item = frames[i];
         if (!item || !item.bitmap) continue;
         item.bitmap._streamKey = streamKey;
+        item.bitmap._isProxy = !!isProxy;
         const ptsKey = Math.round(item.pts * 1000);
         const existing = streamInfo.frames.get(ptsKey);
         if (existing) {
@@ -312,6 +316,7 @@
     _storeSingleFrame(streamInfo, ptsSec, bitmap, isProxy) {
       const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       bitmap._streamKey = 'vsm_' + streamInfo.mediaId;
+      bitmap._isProxy = !!isProxy;
       const ptsKey = Math.round(ptsSec * 1000);
       const existing = streamInfo.frames.get(ptsKey);
       if (existing) {
@@ -749,13 +754,14 @@
 
       const isExport = !!opts.isExport;
       const ownCopy = !!opts.ownCopy;
+      const exactSample = !!(ownCopy || isExport || opts.exactSample);
       const clampedSec = Math.max(0, Math.min(stream.duration > 0 ? stream.duration : timeSec, timeSec || 0));
       const sorted = this._ensureSortedFrames(stream);
       const closestIdx = this._findClosestIndex(sorted, clampedSec);
       const closest = closestIdx >= 0 ? sorted[closestIdx] : null;
-      // Exact consumers (AI matting) need the true frame, not a neighbour within the playback tolerance
-      const tolerance = ownCopy
-        ? Math.max(0.004, 0.55 / Math.max(15, stream.fps || 30))
+      // Exact consumers (export / Optical Flow / AI matting) need the true sample rather than a wide playback neighbour
+      const tolerance = exactSample
+        ? Math.max(0.004, 0.48 / Math.max(15, stream.fps || 30))
         : Math.max(0.04, 1.65 / Math.max(15, stream.fps || 30));
 
       if (closest && Math.abs(closest.pts - clampedSec) <= tolerance && (!isExport || !closest.isProxy)) {
@@ -799,6 +805,43 @@
 
     getFrameAsync(mediaId, timeSec, opts = {}) {
       return this.seekFrame(mediaId, timeSec, opts);
+    }
+
+    async getFramePairAsync(mediaId, timeSec, opts = {}) {
+      if (!this.isSupported || !this.worker) return null;
+      const stream = this.streams.get(mediaId);
+      if (!stream || !stream.ready || stream.failed) return null;
+
+      const isExport = !!opts.isExport;
+      const maxTime = stream.duration > 0 ? Math.max(0, stream.duration - 0.001) : Math.max(0, timeSec || 0);
+      const clampedSec = Math.max(0, Math.min(maxTime, timeSec || 0));
+
+      const check = this.getFrameSync(mediaId, clampedSec, { isExport: isExport, interpolate: true, noDecode: true });
+      if (check.exact && check.hasPair) {
+        return check.frame;
+      }
+
+      const srcFrameDur = 1 / Math.max(15, stream.fps || 30);
+      const seekOpts = Object.assign({}, opts, { exactSample: true });
+
+      const prevTarget = Math.max(0, clampedSec - srcFrameDur * 0.5);
+      await this.seekFrame(mediaId, prevTarget, seekOpts);
+      await this.seekFrame(mediaId, clampedSec, seekOpts);
+
+      const midCheck = this.getFrameSync(mediaId, clampedSec, { isExport: isExport, interpolate: true, noDecode: true });
+      if (!midCheck.hasPair) {
+        const backSec = clampedSec - srcFrameDur;
+        if (backSec >= 0) {
+          await this.seekFrame(mediaId, backSec, seekOpts);
+        }
+        const fwdSec = clampedSec + srcFrameDur;
+        if (!stream.duration || fwdSec <= stream.duration + 0.002) {
+          await this.seekFrame(mediaId, Math.min(maxTime, fwdSec), seekOpts);
+        }
+      }
+
+      const finalRes = this.getFrameSync(mediaId, clampedSec, { isExport: isExport, interpolate: true, noDecode: true });
+      return finalRes.frame;
     }
 
     getSourceKey(layer) {
@@ -845,7 +888,12 @@
             if (!vl.dataUrl && m.dataUrl) {
               vl.dataUrl = m.dataUrl;
             } else if (!vl.dataUrl && m.blob) {
-              try { vl.dataUrl = URL.createObjectURL(m.blob); } catch (_) {}
+              try {
+                const rawUrl = URL.createObjectURL(m.blob);
+                vl.dataUrl = (typeof window !== 'undefined' && typeof window.trackStudioObjectUrl === 'function')
+                  ? window.trackStudioObjectUrl(rawUrl)
+                  : rawUrl;
+              } catch (_) {}
             }
             if (m.duration && !vl.mediaDuration) vl.mediaDuration = m.duration;
           }

@@ -10,6 +10,21 @@ function initTimelineOperations() {
   let currentFps = window.currentTimelineFps || 60;
   panX = window.timelinePanX !== undefined ? window.timelinePanX : 0;
 
+      function getActiveCompDims() {
+        if (typeof window.getActiveCompDimensions === 'function') {
+          return window.getActiveCompDimensions(true);
+        }
+        const activePc = window.currentActivePrecomp;
+        if (activePc && activePc.mediaWidth > 0 && activePc.mediaHeight > 0) {
+          return [Math.round(Math.abs(activePc.mediaWidth)), Math.round(Math.abs(activePc.mediaHeight))];
+        }
+        const ps = (typeof currentProjectState !== 'undefined' && currentProjectState) ? currentProjectState : (window.currentProjectState || {});
+        if (typeof window.getProjectDimensions === 'function') {
+          return window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+        }
+        return [1920, 1080];
+      }
+
       function selectTimelineLayer(layerId, isMulti = false, keepKeyframes = false) {
         if (!layerId) return;
         if (window._layerDrawerResetTimer) {
@@ -919,8 +934,9 @@ function initTimelineOperations() {
             });
 
             if (nextState) {
-              currentProjectState.motionBlur = currentProjectState.motionBlur || { shutterAngle: 180, shutterPhase: 0, samples: 16 };
-              currentProjectState.motionBlur.enabled = true;
+              const targetMbComp = window.currentActivePrecomp || currentProjectState;
+              targetMbComp.motionBlur = targetMbComp.motionBlur || { shutterAngle: 180, shutterPhase: 0, samples: 16 };
+              targetMbComp.motionBlur.enabled = true;
               try { localStorage.setItem('oft_global_motion_blur', 'true'); } catch (_) {}
               const globalMbIcon = document.getElementById('editor-icon-motion-blur');
               if (globalMbIcon) globalMbIcon.classList.add('is-active');
@@ -1903,7 +1919,10 @@ function initTimelineOperations() {
           }
 
           if (l.type === 'video' && !clonedLayer.mediaId) {
-            clonedLayer.mediaId = l.mediaId || l.sourceVideoId || l.id;
+            const resolvedMediaId = l.mediaId || l.sourceVideoId || '';
+            if (resolvedMediaId) {
+              clonedLayer.mediaId = resolvedMediaId;
+            }
           }
 
           invalidatePreviewCacheForLayer(clonedLayer);
@@ -2090,11 +2109,7 @@ function initTimelineOperations() {
         }
 
         const pps = window.currentPixelsPerSecond || pixelsPerSecond || 80;
-        const aspect = currentProjectState.aspectRatio || '16:9';
-        const res = currentProjectState.resolution || '1080p';
-        const baseDims = window.getProjectDimensions(res, aspect);
-        const baseW = baseDims[0];
-        const baseH = baseDims[1];
+        const [baseW, baseH] = getActiveCompDims();
 
         // 1. Calculate bounding time span
         let minStartSec = Infinity;
@@ -2278,8 +2293,8 @@ function initTimelineOperations() {
 
         const srcComp = currentActivePrecomp || currentProjectState || {};
         const srcMb = (srcComp.motionBlur && typeof srcComp.motionBlur === 'object')
-          ? { enabled: Boolean(srcComp.motionBlur.enabled), shutterAngle: srcComp.motionBlur.shutterAngle ?? 180, shutterPhase: srcComp.motionBlur.shutterPhase ?? -90, samples: srcComp.motionBlur.samples ?? 16 }
-          : { enabled: false, shutterAngle: 180, shutterPhase: -90, samples: 16 };
+          ? { enabled: Boolean(srcComp.motionBlur.enabled), shutterAngle: srcComp.motionBlur.shutterAngle ?? 180, shutterPhase: srcComp.motionBlur.shutterPhase ?? 0, samples: srcComp.motionBlur.samples ?? 16 }
+          : { enabled: false, shutterAngle: 180, shutterPhase: 0, samples: 16 };
         const precompLayer = {
           id: precompId,
           mediaId: mediaId,
@@ -2298,7 +2313,7 @@ function initTimelineOperations() {
           mediaHeight: compH,
           aspectRatio: srcComp.aspectRatio || currentProjectState.aspectRatio || '16:9',
           resolution: srcComp.resolution || currentProjectState.resolution || '1080p',
-          fps: parseInt(srcComp.fps || currentProjectState.fps || 60, 10) || 60,
+          fps: (typeof getProjectFps === 'function') ? getProjectFps() : (parseInt(srcComp.fps || currentProjectState.fps || 60, 10) || 60),
           bgColor: 'transparent',
           motionBlur: srcMb,
           threeDEngine: srcComp.threeDEngine || 'classic',
@@ -2422,13 +2437,7 @@ function initTimelineOperations() {
         }
 
         const pps = window.currentPixelsPerSecond || pixelsPerSecond || 80;
-        const aspect = currentProjectState.aspectRatio || '16:9';
-        const res = currentProjectState.resolution || '1080p';
-        const baseDims = (typeof window.getProjectDimensions === 'function')
-          ? window.getProjectDimensions(res, aspect)
-          : [1920, 1080];
-        const baseW = baseDims[0];
-        const baseH = baseDims[1];
+        const [baseW, baseH] = getActiveCompDims();
 
         function cleanLayerForClone(layer) {
           try {
@@ -2634,6 +2643,17 @@ function initTimelineOperations() {
                   child.keyframes.rotate.forEach(kf => {
                     if (typeof kf.value === 'number') {
                       kf.value = Number((kf.value + pRotZ).toFixed(2));
+                    } else if (kf.value && typeof kf.value === 'object') {
+                      const kfRotX = kf.value.rotX || 0;
+                      const kfRotY = kf.value.rotY || 0;
+                      const kfRotZ = kf.value.rotZ !== undefined ? kf.value.rotZ : (kf.value.rotation || 0);
+                      const kfCompRot = (typeof composeEulerRotations === 'function')
+                        ? composeEulerRotations(pRotX, pRotY, pRotZ, kfRotX, kfRotY, kfRotZ)
+                        : { rotX: kfRotX + pRotX, rotY: kfRotY + pRotY, rotZ: kfRotZ + pRotZ };
+                      kf.value.rotZ = Number(kfCompRot.rotZ.toFixed(2));
+                      if (kf.value.rotation !== undefined) kf.value.rotation = kf.value.rotZ;
+                      if (kf.value.rotX !== undefined || Math.abs(pRotX) > 1e-4) kf.value.rotX = Number(kfCompRot.rotX.toFixed(2));
+                      if (kf.value.rotY !== undefined || Math.abs(pRotY) > 1e-4) kf.value.rotY = Number(kfCompRot.rotY.toFixed(2));
                     }
                   });
                 }
@@ -2647,6 +2667,8 @@ function initTimelineOperations() {
                 child.keyframes.opacity.forEach(kf => {
                   if (typeof kf.value === 'number') {
                     kf.value = Number((kf.value * precompOpacity).toFixed(4));
+                  } else if (kf.value && typeof kf.value === 'object' && kf.value.opacity !== undefined) {
+                    kf.value.opacity = Number((kf.value.opacity * precompOpacity).toFixed(4));
                   }
                 });
               }
@@ -2770,11 +2792,7 @@ function initTimelineOperations() {
         }
 
         const pps = window.currentPixelsPerSecond || pixelsPerSecond || 80;
-        const aspect = currentProjectState.aspectRatio || '16:9';
-        const res = currentProjectState.resolution || '1080p';
-        const baseDims = window.getProjectDimensions(res, aspect);
-        const baseW = baseDims[0];
-        const baseH = baseDims[1];
+        const [baseW, baseH] = getActiveCompDims();
         const centerPosX = Math.round(baseW / 2);
         const centerPosY = Math.round(baseH / 2);
 
@@ -2959,22 +2977,18 @@ function initTimelineOperations() {
       function duplicatePrecompLayer(newName) {
         const layers = currentProjectState.layers || [];
         const selId = window.selectedLayerId || selectedLayerId;
-        let targetPrecompLayer = layers.find(l => l.id === selId);
+        const targetPrecompLayer = selId ? layers.find(l => l.id === selId) : null;
 
         if (!targetPrecompLayer || targetPrecompLayer.type !== 'precomp') {
-          if (window.currentActivePrecomp) {
-            targetPrecompLayer = window.currentActivePrecomp;
-          } else {
-            targetPrecompLayer = layers.find(l => l.type === 'precomp');
+          const msg = 'Pilih layer Precompose terlebih dahulu untuk menduplikasi.';
+          if (typeof window.showEditorToast === 'function') {
+            window.showEditorToast(msg, 2800, 'error');
           }
-        }
-
-        if (!targetPrecompLayer || targetPrecompLayer.type !== 'precomp') {
           return JSON.stringify({
             error: true,
             tool: 'Duplicate Comp',
             type: 'warn',
-            message: 'Please select a precomp layer, not a regular layer.'
+            message: msg
           });
         }
 
@@ -3001,14 +3015,30 @@ function initTimelineOperations() {
         const newPrecompId = 'layer_precomp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
         const newMediaId = 'media_comp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
 
-        // Deep clone internal layers with new IDs
+        // Deep clone internal layers with new IDs and remap parent/focus references
         let clonedChildren = [];
         if (Array.isArray(targetPrecompLayer.layers)) {
           clonedChildren = (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(targetPrecompLayer.layers) : (Array.isArray(targetPrecompLayer.layers) ? [] : {}));
+          const idMap = new Map();
           clonedChildren.forEach(child => {
-            child.id = 'layer_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+            const oldId = child.id;
+            const newId = 'layer_' + Date.now() + '_' + Math.random().toString(36).substring(2, 7);
+            if (oldId) idMap.set(oldId, newId);
+            child.id = newId;
+          });
+          clonedChildren.forEach(child => {
+            if (child.parentId && idMap.has(child.parentId)) {
+              child.parentId = idMap.get(child.parentId);
+            }
+            if (child.cameraFocusTargetLayerId && idMap.has(child.cameraFocusTargetLayerId)) {
+              child.cameraFocusTargetLayerId = idMap.get(child.cameraFocusTargetLayerId);
+            }
           });
         }
+
+        const [compBaseW, compBaseH] = getActiveCompDims();
+        const pcW = Math.round(Math.abs(targetPrecompLayer.mediaWidth || targetPrecompLayer.scaleW || compBaseW));
+        const pcH = Math.round(Math.abs(targetPrecompLayer.mediaHeight || targetPrecompLayer.scaleH || compBaseH));
 
         // 1. Save in Media Pool
         const precompMediaItem = {
@@ -3018,8 +3048,8 @@ function initTimelineOperations() {
           type: 'precomp',
           precompId: newPrecompId,
           duration: targetPrecompLayer.durationSec || 5,
-          width: targetPrecompLayer.scaleW || 1920,
-          height: targetPrecompLayer.scaleH || 1080,
+          width: pcW,
+          height: pcH,
           layers: (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(clonedChildren) : (Array.isArray(clonedChildren) ? [] : {}))
         };
 
@@ -3039,6 +3069,8 @@ function initTimelineOperations() {
           id: newPrecompId,
           mediaId: newMediaId,
           name: compName,
+          mediaWidth: pcW,
+          mediaHeight: pcH,
           layers: clonedChildren,
           _precompBufferCanvas: null
         };
@@ -3070,29 +3102,92 @@ function initTimelineOperations() {
       // OPENFISHTOOLS FORMAT: COMPOSITION RATIO & FPS
       // ======================================================================
       function changeCompositionRatio(w, h) {
-        const wVal = parseInt(w, 10);
-        const hVal = parseInt(h, 10);
-        if (isNaN(wVal) || isNaN(hVal) || wVal <= 0 || hVal <= 0) {
-          return JSON.stringify({ error: true, message: `Invalid ratio dimensions: ${w}x${h}` });
+        const activePc = window.currentActivePrecomp;
+        const activeComp = activePc || currentProjectState || {};
+        const resMap = window.RES_MAP || window.resMap || {};
+
+        let aspect = 'Custom';
+        let res = '1080p';
+        let baseW = 1920;
+        let baseH = 1080;
+
+        if (typeof w === 'string' && h === undefined && w.includes(':')) {
+          const ratioStr = w.trim();
+          const curTier = (activeComp.resolution && resMap[activeComp.resolution]) ? activeComp.resolution : '1080p';
+          if (resMap[curTier] && resMap[curTier][ratioStr]) {
+            aspect = ratioStr;
+            res = curTier;
+            const dims = window.getProjectDimensions(res, aspect);
+            baseW = dims[0];
+            baseH = dims[1];
+          } else {
+            return JSON.stringify({ error: true, message: `Invalid ratio label: ${w}` });
+          }
+        } else {
+          const wVal = parseInt(w, 10);
+          const hVal = parseInt(h, 10);
+          if (isNaN(wVal) || isNaN(hVal) || wVal <= 0 || hVal <= 0) {
+            return JSON.stringify({ error: true, message: `Invalid ratio dimensions: ${w}x${h}` });
+          }
+
+          let matchedTier = null;
+          let matchedAspect = null;
+          const curTier = activeComp.resolution;
+          if (curTier && resMap[curTier]) {
+            for (const [ar, dims] of Object.entries(resMap[curTier])) {
+              if (dims[0] === wVal && dims[1] === hVal) {
+                matchedTier = curTier;
+                matchedAspect = ar;
+                break;
+              }
+            }
+          }
+          if (!matchedTier) {
+            for (const [tier, ratios] of Object.entries(resMap)) {
+              for (const [ar, dims] of Object.entries(ratios)) {
+                if (dims[0] === wVal && dims[1] === hVal) {
+                  matchedTier = tier;
+                  matchedAspect = ar;
+                  break;
+                }
+              }
+              if (matchedTier) break;
+            }
+          }
+
+          aspect = matchedAspect || 'Custom';
+          res = matchedTier || `${wVal}x${hVal}`;
+          const dims = (typeof window.getProjectDimensions === 'function')
+            ? window.getProjectDimensions(res, aspect)
+            : [wVal, hVal];
+          baseW = dims[0];
+          baseH = dims[1];
         }
 
-        const ratio = wVal / hVal;
-        let aspect = '16:9';
-        if (Math.abs(ratio - 1.0) < 0.05) aspect = '1:1';
-        else if (Math.abs(ratio - (9 / 16)) < 0.05) aspect = '9:16';
-        else if (Math.abs(ratio - (16 / 9)) < 0.05) aspect = '16:9';
-        else if (Math.abs(ratio - (3 / 4)) < 0.05) aspect = '3:4';
-        else if (Math.abs(ratio - (4 / 3)) < 0.05) aspect = '4:3';
-        else if (Math.abs(ratio - (21 / 9)) < 0.05) aspect = '21:9';
-        else aspect = `${wVal}:${hVal}`;
-
-        const res = (wVal >= 3840 || hVal >= 3840) ? '4K'
-                  : (wVal >= 2560 || hVal >= 2560) ? '2K'
-                  : (wVal >= 1920 || hVal >= 1920 || wVal === 1080) ? '1080p'
-                  : '720p';
-
-        if (typeof updatePreviewCanvas === 'function') {
+        if (activePc) {
+          activePc.aspectRatio = aspect;
+          activePc.resolution = res;
+          activePc.mediaWidth = baseW;
+          activePc.mediaHeight = baseH;
+          activePc.scaleW = baseW;
+          activePc.scaleH = baseH;
+          activePc._precompBufferCanvas = null;
+          activePc._dirty = true;
+          if (window.PreviewCacheManager && typeof window.PreviewCacheManager.clearCompCache === 'function') {
+            window.PreviewCacheManager.clearCompCache(activePc.id);
+          }
+          if (typeof fitPreviewCanvasBox === 'function') {
+            fitPreviewCanvasBox();
+          }
+        } else if (typeof updatePreviewCanvas === 'function') {
           updatePreviewCanvas(aspect, res, currentProjectState.fps, currentProjectState.bgColor);
+        } else {
+          currentProjectState.aspectRatio = aspect;
+          currentProjectState.resolution = res;
+          currentProjectState._baseW = baseW;
+          currentProjectState._baseH = baseH;
+          currentProjectState.baseW = baseW;
+          currentProjectState.baseH = baseH;
         }
         if (typeof redrawComposition === 'function') {
           redrawComposition('changeCompRatio');
@@ -3104,7 +3199,7 @@ function initTimelineOperations() {
         return JSON.stringify({
           error: false,
           type: 'info',
-          message: `Composition ratio updated to ${wVal}x${hVal} (${aspect}).`
+          message: `Composition ratio updated to ${baseW}x${baseH} (${aspect}).`
         });
       }
       window.changeCompositionRatio = changeCompositionRatio;
@@ -3115,7 +3210,13 @@ function initTimelineOperations() {
           return JSON.stringify({ error: true, message: `Invalid FPS value: ${newFPS}` });
         }
 
-        currentProjectState.fps = fpsVal;
+        if (window.currentActivePrecomp) {
+          window.currentActivePrecomp.fps = fpsVal;
+          window.currentActivePrecomp._precompBufferCanvas = null;
+          window.currentActivePrecomp._dirty = true;
+        } else {
+          currentProjectState.fps = fpsVal;
+        }
         window.currentTimelineFps = fpsVal;
 
         if (typeof window.setTimelineFps === 'function') {
@@ -3156,11 +3257,7 @@ function initTimelineOperations() {
           return false;
         }
 
-        const aspect = currentProjectState?.aspectRatio || '16:9';
-        const res = currentProjectState?.resolution || '1080p';
-        const baseDims = window.getProjectDimensions(res, aspect);
-        const baseW = baseDims[0];
-        const baseH = baseDims[1];
+        const [baseW, baseH] = getActiveCompDims();
 
         const bw = (precompLayer.scaleW !== undefined ? precompLayer.scaleW : baseW);
         const bh = (precompLayer.scaleH !== undefined ? precompLayer.scaleH : baseH);
@@ -6573,11 +6670,9 @@ function initTimelineOperations() {
           const dur = item.duration || defaultDur;
           const widthPx = Math.max(80, Math.round(dur * pixelsPerSecond));
           const startPx = Math.round(currentSec * pixelsPerSecond);
-          const aspect = currentProjectState.aspectRatio || '16:9';
-          const res = currentProjectState.resolution || '1080p';
-          const baseDims = window.getProjectDimensions(res, aspect);
-          const baseW = baseDims[0];
-          const baseH = baseDims[1];
+          const [baseW, baseH] = getActiveCompDims();
+          const pcW = item.width || baseW;
+          const pcH = item.height || baseH;
 
           const newPrecompLayer = {
             id: item.precompId || ('layer_precomp_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6)),
@@ -6590,8 +6685,10 @@ function initTimelineOperations() {
             widthPx: widthPx,
             posX: baseW / 2,
             posY: baseH / 2,
-            scaleW: baseW,
-            scaleH: baseH,
+            scaleW: pcW,
+            scaleH: pcH,
+            mediaWidth: pcW,
+            mediaHeight: pcH,
             rotZ: 0,
             rotX: 0,
             rotY: 0,
@@ -7360,11 +7457,7 @@ function initTimelineOperations() {
           ? getLayerEffectivePropsAtTime(layer, currentSec)
           : layer;
 
-        const aspect = currentProjectState.aspectRatio || '16:9';
-        const res = currentProjectState.resolution || '1080p';
-        const baseDims = window.getProjectDimensions(res, aspect);
-        const baseW = baseDims[0];
-        const baseH = baseDims[1];
+        const [baseW, baseH] = getActiveCompDims();
 
         const effPosX = effProps.posX !== undefined ? effProps.posX : (layer.posX !== undefined ? layer.posX : baseW / 2);
         const effPosY = effProps.posY !== undefined ? effProps.posY : (layer.posY !== undefined ? layer.posY : baseH / 2);
@@ -7891,7 +7984,7 @@ function initTimelineOperations() {
             layer._cachedEndSec = endSec;
           } else {
             // Playhead at or past end: move start to playhead with minimal duration
-            const minDur = Math.max(0.1, 1 / (window.currentTimelineFps || 60));
+            const minDur = Math.max(0.1, 1 / ((typeof getProjectFps === 'function') ? getProjectFps() : (window.currentTimelineFps || 60)));
             layer.startSec = currentSec;
             layer.startPx = Math.round(currentSec * pps);
             layer.durationSec = minDur;
@@ -7963,7 +8056,7 @@ function initTimelineOperations() {
             layer._cachedEndSec = currentSec;
           } else {
             // Playhead at or before start: collapse to minimal duration ending at playhead
-            const minDur = Math.max(0.1, 1 / (window.currentTimelineFps || 60));
+            const minDur = Math.max(0.1, 1 / ((typeof getProjectFps === 'function') ? getProjectFps() : (window.currentTimelineFps || 60)));
             const newStart = Math.max(0, currentSec - minDur);
             layer.startSec = newStart;
             layer.startPx = Math.round(newStart * pps);

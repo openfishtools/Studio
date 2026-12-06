@@ -65,8 +65,8 @@
         : ((bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : 1);
 
       const curTime = getCurrentTime(layer, currentSec);
-      const size = Math.max(5, (fx.size !== undefined ? fx.size : 60) * unitScale);
-      const border = Math.max(1, (fx.border !== undefined ? fx.border : 2) * unitScale);
+      const size = Math.max(2, (fx.size !== undefined ? fx.size : 60) * unitScale);
+      const border = Math.max(0.2, (fx.border !== undefined ? fx.border : 2) * unitScale);
       const op = Math.max(0, Math.min(1, (fx.opacity !== undefined ? fx.opacity : 80) / 100));
       const colorStr = hexToRgba(fx.color || '#00e5ff', op);
       const sx = (fx.speedX || 0) * unitScale * curTime;
@@ -90,25 +90,28 @@
         const startY = y + ay;
         for (let gx = startX - size; gx < x + w + size; gx += size) {
           for (let gy = startY - size; gy < y + h + size; gy += size) {
-            ctx.clearRect(gx + halfB, gy + halfB, size - border, size - border);
+            ctx.clearRect(gx + halfB, gy + halfB, Math.max(0.1, size - border), Math.max(0.1, size - border));
           }
         }
       } else {
-        // Crisp vector grid lines
+        // Crisp vector grid lines (sub-pixel accurate when Draft downscales, pixel-snapped at 1:1 odd strokes)
         ctx.strokeStyle = colorStr;
         ctx.lineWidth = border;
         ctx.beginPath();
 
+        const snapOdd = (unitScale >= 0.95) && (Math.abs(Math.round(border) % 2) === 1);
         const startX = x + ((ax % size + size) % size);
         for (let gx = startX; gx <= x + w; gx += size) {
-          ctx.moveTo(Math.round(gx) + 0.5, y);
-          ctx.lineTo(Math.round(gx) + 0.5, y + h);
+          const lx = snapOdd ? (Math.round(gx) + 0.5) : gx;
+          ctx.moveTo(lx, y);
+          ctx.lineTo(lx, y + h);
         }
 
         const startY = y + ((ay % size + size) % size);
         for (let gy = startY; gy <= y + h; gy += size) {
-          ctx.moveTo(x, Math.round(gy) + 0.5);
-          ctx.lineTo(x + w, Math.round(gy) + 0.5);
+          const ly = snapOdd ? (Math.round(gy) + 0.5) : gy;
+          ctx.moveTo(x, ly);
+          ctx.lineTo(x + w, ly);
         }
         ctx.stroke();
       }

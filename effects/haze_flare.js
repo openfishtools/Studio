@@ -394,9 +394,14 @@
         try { ctx.drawImage(el, bx, by, w, h); } catch (_) {}
       }
 
+      const unitScale = (bounds && typeof bounds.unitScale === 'number' && bounds.unitScale > 0)
+        ? bounds.unitScale
+        : ((bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : 1);
+
       // Read parameters with fallback aliases for backward compatibility
       const spillage = Math.max(0, Math.min(100, fx && fx.spillage !== undefined ? Number(fx.spillage) : (fx && fx.highlight !== undefined ? 100 - Number(fx.highlight) : 40))) / 100;
-      const softness = Math.max(5, Math.min(150, fx && fx.softness !== undefined ? Number(fx.softness) : (fx && fx.bloom !== undefined ? Number(fx.bloom) : 50)));
+      const rawSoftness = Math.max(5, Math.min(150, fx && fx.softness !== undefined ? Number(fx.softness) : (fx && fx.bloom !== undefined ? Number(fx.bloom) : 50)));
+      const softness = Math.max(1, rawSoftness * unitScale);
       const reach = Math.max(0, Math.min(100, fx && fx.reach !== undefined ? Number(fx.reach) : 40)) / 100;
       const expVal = fx && fx.exposure !== undefined ? Number(fx.exposure) : (fx && fx.amount !== undefined ? Number(fx.amount) * 2 : 100);
       const exposure = Math.max(0, Math.min(200, expVal)) / 100;

@@ -276,9 +276,10 @@
         return (fx && fx.sharpenAmp !== undefined ? Number(fx.sharpenAmp) : 1.0) > 0.001;
       },
       setup(gl, U, fx, layer, info) {
+        const uScale = (info && info.unitScale > 0) ? info.unitScale : 1;
         gl.uniform2f(U('u_texelSize'), 1.0 / info.rw, 1.0 / info.rh);
         gl.uniform1f(U('u_amp'), fx.sharpenAmp !== undefined ? Number(fx.sharpenAmp) : 1.0);
-        gl.uniform1f(U('u_width'), fx.sharpenWidth !== undefined ? Number(fx.sharpenWidth) : 1.0);
+        gl.uniform1f(U('u_width'), Math.max(0.1, (fx.sharpenWidth !== undefined ? Number(fx.sharpenWidth) : 1.0) * uScale));
         gl.uniform1f(U('u_edgeThresh'), fx.edgeThreshold !== undefined ? Number(fx.edgeThreshold) : 0.15);
         gl.uniform1f(U('u_scaleTiny'), fx.scaleTiny !== undefined ? Number(fx.scaleTiny) : 3.0);
         gl.uniform1f(U('u_scaleSmall'), fx.scaleSmall !== undefined ? Number(fx.scaleSmall) : 1.5);
@@ -322,7 +323,11 @@
         return;
       }
 
-      const sharpenWidth  = Math.max(0.1, Number(fx.sharpenWidth  !== undefined ? fx.sharpenWidth  : (fx.width !== undefined ? fx.width : 1.0)));
+      const unitScale = (bounds && typeof bounds.unitScale === 'number' && bounds.unitScale > 0)
+        ? bounds.unitScale
+        : ((bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0) ? bounds.bufferScale : 1);
+
+      const sharpenWidth  = Math.max(0.1, Number(fx.sharpenWidth  !== undefined ? fx.sharpenWidth  : (fx.width !== undefined ? fx.width : 1.0)) * unitScale);
       const edgeThreshold = Math.max(0,   Number(fx.edgeThreshold !== undefined ? fx.edgeThreshold : (fx.edge_threshold !== undefined ? fx.edge_threshold : 0.15)));
       const scaleTiny     = Math.max(0,   Number(fx.scaleTiny     !== undefined ? fx.scaleTiny     : 3.0));
       const scaleSmall    = Math.max(0,   Number(fx.scaleSmall    !== undefined ? fx.scaleSmall    : 1.5));

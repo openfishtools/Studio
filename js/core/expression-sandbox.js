@@ -46,7 +46,7 @@
   ]);
 
   var NON_EXPR_STMT_LEADERS = new Set([
-    'return', 'if', 'for', 'while', 'do', 'switch', 'try', 'throw',
+    'return', 'if', 'else', 'for', 'while', 'do', 'switch', 'try', 'throw',
     'break', 'continue', 'var', 'let', 'const', 'function', 'class'
   ]);
 
@@ -636,13 +636,15 @@
             (prevNonWs.type === 'punct' && (prevNonWs.value === ')' || prevNonWs.value === ']' || prevNonWs.value === '}' || prevNonWs.value === '++' || prevNonWs.value === '--'))
           );
           var nextContinuesExpr = (
-            nextNonWs.type === 'punct' && (
+            (nextNonWs.type === 'ident' && nextNonWs.value === 'else') ||
+            (nextNonWs.type === 'punct' && (
               nextNonWs.value === '.' || nextNonWs.value === '?.' ||
               nextNonWs.value === '+' || nextNonWs.value === '-' ||
-              nextNonWs.value === '*' || nextNonWs.value === '/' || nextNonWs.value === '%' ||
+              nextNonWs.value === '*' || nextNonWs.value === '/' ||
+              nextNonWs.value === '%' ||
               nextNonWs.value === '&&' || nextNonWs.value === '||' || nextNonWs.value === '??' ||
               nextNonWs.value === '?' || nextNonWs.value === ':' || nextNonWs.value === '='
-            )
+            ))
           );
           if (prevEndsExpr && !nextContinuesExpr) {
             lastSplitTokenIdx = i;
@@ -685,6 +687,30 @@
   var MAX_CACHE_ENTRIES = 512;
   var NOOP_FN = function () { return undefined; };
 
+  function tryCompileValidated(res) {
+    var fn = null;
+    var lastErr = null;
+    if (res.implicitVars.length === 0) {
+      try {
+        fn = Function.apply(null, SANDBOX_PARAM_NAMES.concat(['"use strict";\nreturn (\n' + res.code + '\n);']));
+      } catch (e1) {
+        fn = null;
+        lastErr = e1;
+      }
+    }
+    if (!fn) {
+      try {
+        var body = buildMultiStatementBody(res.code, res.implicitVars);
+        fn = Function.apply(null, SANDBOX_PARAM_NAMES.concat([body]));
+        lastErr = null;
+      } catch (e2) {
+        fn = null;
+        lastErr = e2;
+      }
+    }
+    return { fn: fn, error: lastErr };
+  }
+
   function compile(rawCode) {
     if (!rawCode || typeof rawCode !== 'string') return NOOP_FN;
     var trimmed = rawCode.trim();
@@ -697,26 +723,8 @@
     var fn = NOOP_FN;
 
     if (res.ok) {
-      // Fast path 1: pure single expression with no implicit assignments
-      if (res.implicitVars.length === 0) {
-        try {
-          fn = Function.apply(null, SANDBOX_PARAM_NAMES.concat(['"use strict";\nreturn (\n' + res.code + '\n);']));
-        } catch (_) {
-          fn = null;
-        }
-      } else {
-        fn = null;
-      }
-
-      // Fast path 2: multi-statement / AE implicit local script
-      if (!fn) {
-        try {
-          var body = buildMultiStatementBody(res.code, res.implicitVars);
-          fn = Function.apply(null, SANDBOX_PARAM_NAMES.concat([body]));
-        } catch (_) {
-          fn = NOOP_FN;
-        }
-      }
+      var comp = tryCompileValidated(res);
+      fn = comp.fn || NOOP_FN;
     }
 
     if (_compiledCache.size >= MAX_CACHE_ENTRIES) {
@@ -732,7 +740,12 @@
     var trimmed = rawCode.trim();
     if (!trimmed) return { ok: true };
     var res = rewriteValidatedSource(trimmed, false);
-    if (!res.ok) return { ok: false, reason: res.reason };
+    if (!res.ok) return { ok: false, error: res.reason, reason: res.reason };
+    var comp = tryCompileValidated(res);
+    if (!comp.fn) {
+      var msg = (comp.error && comp.error.message) ? comp.error.message : 'Syntax error in expression';
+      return { ok: false, error: msg, reason: msg };
+    }
     return { ok: true };
   }
 

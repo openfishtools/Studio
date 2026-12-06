@@ -251,8 +251,8 @@
     const inDur = Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8);
     const outDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
     const outStart = Math.max(inDur, clipDur - outDur);
-    const hasInOp = (rawIn === 'fade' || rawIn === 'glitch' || (tp.animOpacity !== undefined && Number(tp.animOpacity) < 100));
-    const hasOutOp = (rawOut === 'fade' || rawOut === 'glitch' || (tp.animOutOpacity !== undefined && Number(tp.animOutOpacity) < 100));
+    const hasInOp = (tp.animOpacity !== undefined && Number(tp.animOpacity) < 100);
+    const hasOutOp = (tp.animOutOpacity !== undefined && Number(tp.animOutOpacity) < 100);
     if (rawIn !== 'none' && hasInOp && localSec <= inDur + 0.05) return true;
     if (rawOut !== 'none' && hasOutOp && localSec >= outStart - 0.05) return true;
     if (rawMid !== 'none' && ((tp.animMidInOpacity !== undefined && Number(tp.animMidInOpacity) < 100) || (tp.animMidOutOpacity !== undefined && Number(tp.animMidOutOpacity) < 100))) {
@@ -2174,16 +2174,16 @@
     const rawIn = tp.animIn || tp.animation || 'none';
     const rawMid = tp.animMid || 'none';
     const rawOut = tp.animOut || 'none';
-    const normIn = (rawIn === 'none') ? 'none' : ((textEngine && textEngine.normalizeAnimIn) ? textEngine.normalizeAnimIn(rawIn) : rawIn);
+    const normIn = (rawIn === 'none') ? 'none' : ((textEngine && textEngine.normalizeAnimIn) ? textEngine.normalizeAnimIn(rawIn, tp.animEase) : rawIn);
     const normMid = (rawMid === 'none') ? 'none' : ((textEngine && textEngine.normalizeAnimMid) ? textEngine.normalizeAnimMid(rawMid) : rawMid);
-    const normOut = (rawOut === 'none') ? 'none' : ((textEngine && textEngine.normalizeAnimOut) ? textEngine.normalizeAnimOut(rawOut) : rawOut);
+    const normOut = (rawOut === 'none') ? 'none' : ((textEngine && textEngine.normalizeAnimOut) ? textEngine.normalizeAnimOut(rawOut, tp.animOutEase) : rawOut);
 
     const hasAnim = (normIn !== 'none' || normMid !== 'none' || normOut !== 'none');
     const inDur = hasAnim ? Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8) : 0.8;
     const outDur = hasAnim ? Math.max(0.1, Number(tp.animOutDuration) || 0.6) : 0.6;
     const safeDur = Math.max(inDur, Number(clipDur) || 5);
     const outStartSec = Math.max(inDur, safeDur - outDur);
-    const isContinuous = hasAnim && (normIn === 'glitch' || normOut === 'glitch' || normMid !== 'none');
+    const isContinuous = hasAnim && (normMid !== 'none');
     const isSteadyPose = !hasAnim || (!isContinuous && localSec >= inDur && (normOut === 'none' || localSec < outStartSec));
 
     const glyphs = geom.glyphs;
@@ -2204,13 +2204,6 @@
         _scratchGlyphOrder[i] = i;
       }
     } else {
-      const isTypewriterIn = (normIn === 'typewriter');
-      const visibleCharsIn = isTypewriterIn ? Math.floor(Math.min(1, Math.max(0, localSec / inDur)) * geom.totalChars) : geom.totalChars;
-      const isTypewriterOut = (normOut === 'typewriter');
-      const visibleCharsOut = (isTypewriterOut && localSec >= outStartSec)
-        ? Math.floor((1 - Math.min(1, (localSec - outStartSec) / outDur)) * geom.totalChars)
-        : geom.totalChars;
-
       const animCfg = (textEngine && typeof textEngine.buildAnimConfig === 'function')
         ? textEngine.buildAnimConfig(tp, normIn, normOut, inDur, outDur, outStartSec, geom.totalUnits, geom.baseFontSize, 1.0, true, safeDur, _scratchAnimCfg)
         : null;
@@ -2224,11 +2217,6 @@
       for (let i = 0; i < numGlyphs; i++) {
         const g = glyphs[i];
         const ci = g.charIndex;
-        if ((isTypewriterIn && ci > visibleCharsIn) || (isTypewriterOut && ci >= visibleCharsOut)) {
-          g.vis = false;
-          hasHiddenGlyph = true;
-          continue;
-        }
 
         let offX = 0, offY = 0, offZ = 0, sX = 1, sY = 1, rotXDeg = 0, rotYDeg = 0, rotDeg = 0, alpha = 1;
         if (animCfg && textEngine && typeof textEngine.evalGlyphAnim === 'function') {

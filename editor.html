@@ -2514,21 +2514,25 @@
                           </button>
                           <div class="custom-dropdown-menu" role="listbox" style="max-height: 12.5rem; overflow-y: auto; scrollbar-width: thin; z-index: 1050;">
                             <div class="custom-dropdown-item is-selected" role="option" data-val="none">None</div>
-                            <div class="custom-dropdown-item" role="option" data-val="transform">Transform</div>
-                            <div class="custom-dropdown-item" role="option" data-val="bounce">Bounce</div>
+                            <div class="custom-dropdown-item" role="option" data-val="linear">Linear</div>
+                            <div class="custom-dropdown-item" role="option" data-val="ease_out">Ease Out</div>
+                            <div class="custom-dropdown-item" role="option" data-val="ease_in_out">Easy Ease</div>
                             <div class="custom-dropdown-item" role="option" data-val="overshoot">Overshoot</div>
-                            <div class="custom-dropdown-item" role="option" data-val="fade">Fade</div>
-                            <div class="custom-dropdown-item" role="option" data-val="typewriter">Typewriter</div>
+                            <div class="custom-dropdown-item" role="option" data-val="bounce">Bounce</div>
+                            <div class="custom-dropdown-item" role="option" data-val="elastic">Elastic</div>
                             <div class="custom-dropdown-item" role="option" data-val="glitch">Glitch</div>
                           </div>
                         </div></div></div>
+                      <div class="text-anim-body is-hidden" id="text-anim-in-body">
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Duration</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animInDuration" data-min="0.1" data-max="5" data-step="0.05" data-unit="s" data-decimals="2" title="Duration"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animInDuration">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Stagger</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animStagger" data-min="0" data-max="1" data-step="0.01" data-unit="" data-decimals="2" title="Stagger"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animStagger">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Order</span></div><div class="effects-param-val-col"><div class="segmented-switch is-compact" data-text-switch="animInOrder" data-type="str" role="tablist"><button type="button" class="segmented-switch-item" data-val="rtl" title="Right to Left" aria-label="Right to Left"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button><button type="button" class="segmented-switch-item" data-val="all" title="All Together (Simultaneous)" aria-label="All Together"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="3"/></svg></button><button type="button" class="segmented-switch-item" data-val="ltr" title="Left to Right" aria-label="Left to Right"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button></div></div></div>
+                      <div class="text-anim-spring-group is-hidden" id="text-anim-in-spring">
                       <div class="text-anim-sub">Spring</div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Decay</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animDecay" data-min="0.5" data-max="20" data-step="0.1" data-unit="" data-decimals="1" title="Decay"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animDecay">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Frequency</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animFreq" data-min="0.5" data-max="8" data-step="0.1" data-unit="" data-decimals="1" title="Frequency"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animFreq">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Amplitude</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animAmplitude" data-min="0.05" data-max="2" data-step="0.01" data-unit="" data-decimals="2" title="Amplitude"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animAmplitude">-</span></div></div></div>
+                      </div>
                       <div class="text-anim-sub">From</div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Position X</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animPosX" data-min="-600" data-max="600" data-step="1" data-unit="px" data-decimals="0" title="Position X"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animPosX">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Position Y</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animPosY" data-min="-600" data-max="600" data-step="1" data-unit="px" data-decimals="0" title="Position Y"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animPosY">-</span></div></div></div>
@@ -2538,19 +2542,7 @@
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static" data-text-rot-z-label="1">Rotation</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animRotation" data-min="-720" data-max="720" data-step="1" data-unit="°" data-decimals="0" title="Rotation"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animRotation">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Scale</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animScale" data-min="0" data-max="400" data-step="0.5" data-unit="%" data-decimals="0" title="Scale"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animScale">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Opacity</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOpacity" data-min="0" data-max="100" data-step="0.5" data-unit="%" data-decimals="0" title="Opacity"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOpacity">-</span></div></div></div>
-                      <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Ease</span></div><div class="effects-param-val-col"><div class="custom-dropdown" data-text-select="animEase" style="width: 100%;">
-                          <button type="button" class="custom-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Ease">
-                            <span class="custom-dropdown-label">Ease Out (Expo)</span>
-                            <i class='fticon fticon-select-font-family custom-dropdown-arrow' aria-hidden='true'></i>
-                          </button>
-                          <div class="custom-dropdown-menu" role="listbox" style="max-height: 12.5rem; overflow-y: auto; scrollbar-width: thin; z-index: 1050;">
-                            <div class="custom-dropdown-item" role="option" data-val="ease_out">Ease Out (Expo)</div>
-                            <div class="custom-dropdown-item" role="option" data-val="ease_in_out">Easy Ease (In-Out)</div>
-                            <div class="custom-dropdown-item" role="option" data-val="back">Back (Overshoot)</div>
-                            <div class="custom-dropdown-item" role="option" data-val="elastic">Elastic</div>
-                            <div class="custom-dropdown-item" role="option" data-val="linear">Linear</div>
-                          </div>
-                        </div></div></div>
+                      </div>
                       </div>
 
                       <div class="text-anim-section is-hidden" id="text-anim-mid-section">
@@ -2570,6 +2562,7 @@
                             <div class="custom-dropdown-item" role="option" data-val="glitch">Glitch</div>
                           </div>
                         </div></div></div>
+                      <div class="text-anim-body is-hidden" id="text-anim-mid-body">
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Duration</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animMidDuration" data-min="0.2" data-max="10" data-step="0.05" data-unit="s" data-decimals="2" title="Cycle / Sweep Duration"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animMidDuration">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Stagger</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animMidStagger" data-min="0" data-max="1" data-step="0.01" data-unit="" data-decimals="2" title="Stagger"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animMidStagger">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Order</span></div><div class="effects-param-val-col"><div class="segmented-switch is-compact" data-text-switch="animMidOrder" data-type="str" role="tablist"><button type="button" class="segmented-switch-item" data-val="rtl" title="Right to Left" aria-label="Right to Left"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button><button type="button" class="segmented-switch-item" data-val="all" title="All Together (Simultaneous)" aria-label="All Together"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="3"/></svg></button><button type="button" class="segmented-switch-item" data-val="ltr" title="Left to Right" aria-label="Left to Right"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button></div></div></div>
@@ -2605,6 +2598,7 @@
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Scale</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animMidOutScale" data-min="0" data-max="400" data-step="0.5" data-unit="%" data-decimals="0" title="Middle Out Scale"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animMidOutScale">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Opacity</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animMidOutOpacity" data-min="0" data-max="100" data-step="0.5" data-unit="%" data-decimals="0" title="Middle Out Opacity"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animMidOutOpacity">-</span></div></div></div>
                       </div>
+                      </div>
 
                       <div class="text-anim-section is-hidden" id="text-anim-out-section">
                       <div class="text-anim-head"><span class="text-section-title">Out</span></div>
@@ -2613,19 +2607,27 @@
                             <span class="custom-dropdown-label">None</span>
                             <i class='fticon fticon-select-animation-target custom-dropdown-arrow' aria-hidden='true'></i>
                           </button>
-                          <div class="custom-dropdown-menu" role="listbox" style="max-height: 11.25rem; overflow-y: auto; scrollbar-width: thin; z-index: 1050;">
+                          <div class="custom-dropdown-menu" role="listbox" style="max-height: 12.5rem; overflow-y: auto; scrollbar-width: thin; z-index: 1050;">
                             <div class="custom-dropdown-item is-selected" role="option" data-val="none">None</div>
-                            <div class="custom-dropdown-item" role="option" data-val="transform">Transform</div>
-                            <div class="custom-dropdown-item" role="option" data-val="bounce">Bounce</div>
+                            <div class="custom-dropdown-item" role="option" data-val="linear">Linear</div>
+                            <div class="custom-dropdown-item" role="option" data-val="ease_out">Ease Out</div>
+                            <div class="custom-dropdown-item" role="option" data-val="ease_in_out">Easy Ease</div>
                             <div class="custom-dropdown-item" role="option" data-val="overshoot">Overshoot</div>
-                            <div class="custom-dropdown-item" role="option" data-val="fade">Fade</div>
-                            <div class="custom-dropdown-item" role="option" data-val="typewriter">Typewriter</div>
+                            <div class="custom-dropdown-item" role="option" data-val="bounce">Bounce</div>
+                            <div class="custom-dropdown-item" role="option" data-val="elastic">Elastic</div>
                             <div class="custom-dropdown-item" role="option" data-val="glitch">Glitch</div>
                           </div>
                         </div></div></div>
+                      <div class="text-anim-body is-hidden" id="text-anim-out-body">
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Duration</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutDuration" data-min="0.1" data-max="5" data-step="0.05" data-unit="s" data-decimals="2" title="Duration"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutDuration">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Stagger</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutStagger" data-min="0" data-max="1" data-step="0.01" data-unit="" data-decimals="2" title="Stagger"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutStagger">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Order</span></div><div class="effects-param-val-col"><div class="segmented-switch is-compact" data-text-switch="animOutOrder" data-type="str" role="tablist"><button type="button" class="segmented-switch-item" data-val="rtl" title="Right to Left" aria-label="Right to Left"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3 5 8l5 5"/></svg></button><button type="button" class="segmented-switch-item" data-val="all" title="All Together (Simultaneous)" aria-label="All Together"><svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><circle cx="8" cy="8" r="3"/></svg></button><button type="button" class="segmented-switch-item" data-val="ltr" title="Left to Right" aria-label="Left to Right"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3l5 5-5 5"/></svg></button></div></div></div>
+                      <div class="text-anim-spring-group is-hidden" id="text-anim-out-spring">
+                      <div class="text-anim-sub">Spring</div>
+                      <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Decay</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutDecay" data-min="0.5" data-max="20" data-step="0.1" data-unit="" data-decimals="1" title="Decay"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutDecay">-</span></div></div></div>
+                      <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Frequency</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutFreq" data-min="0.5" data-max="8" data-step="0.1" data-unit="" data-decimals="1" title="Frequency"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutFreq">-</span></div></div></div>
+                      <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Amplitude</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutAmplitude" data-min="0.05" data-max="2" data-step="0.01" data-unit="" data-decimals="2" title="Amplitude"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutAmplitude">-</span></div></div></div>
+                      </div>
                       <div class="text-anim-sub">To</div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Position X</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutPosX" data-min="-600" data-max="600" data-step="1" data-unit="px" data-decimals="0" title="Position X"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutPosX">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Position Y</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutPosY" data-min="-600" data-max="600" data-step="1" data-unit="px" data-decimals="0" title="Position Y"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutPosY">-</span></div></div></div>
@@ -2635,19 +2637,7 @@
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static" data-text-rot-z-label="1">Rotation</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutRotation" data-min="-720" data-max="720" data-step="1" data-unit="°" data-decimals="0" title="Rotation"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutRotation">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Scale</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutScale" data-min="0" data-max="400" data-step="0.5" data-unit="%" data-decimals="0" title="Scale"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutScale">-</span></div></div></div>
                       <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Opacity</span></div><div class="effects-param-val-col"><div class="effects-param-pill jog-wheel-container is-horizontal effects-ruler-scrubber" data-text-jog="animOutOpacity" data-min="0" data-max="100" data-step="0.5" data-unit="%" data-decimals="0" title="Opacity"><div class="jog-wheel-track-viewport"><div class="jog-wheel-ticks is-bounded-tape" style="--tape-width:480px;--tape-offset:0px" data-tape-width="480"></div></div><div class="jog-wheel-needle"></div><span class="effects-param-pill-val" data-text-badge="animOutOpacity">-</span></div></div></div>
-                      <div class="effects-control-row"><div class="effects-param-label-col"><span class="effects-param-label-static">Ease</span></div><div class="effects-param-val-col"><div class="custom-dropdown" data-text-select="animOutEase" style="width: 100%;">
-                          <button type="button" class="custom-dropdown-trigger" aria-haspopup="listbox" aria-expanded="false" aria-label="Ease">
-                            <span class="custom-dropdown-label">Ease Out (Expo)</span>
-                            <i class='fticon fticon-select-font-family custom-dropdown-arrow' aria-hidden='true'></i>
-                          </button>
-                          <div class="custom-dropdown-menu" role="listbox" style="max-height: 12.5rem; overflow-y: auto; scrollbar-width: thin; z-index: 1050;">
-                            <div class="custom-dropdown-item" role="option" data-val="ease_out">Ease Out (Expo)</div>
-                            <div class="custom-dropdown-item" role="option" data-val="ease_in_out">Easy Ease (In-Out)</div>
-                            <div class="custom-dropdown-item" role="option" data-val="back">Back (Overshoot)</div>
-                            <div class="custom-dropdown-item" role="option" data-val="elastic">Elastic</div>
-                            <div class="custom-dropdown-item" role="option" data-val="linear">Linear</div>
-                          </div>
-                        </div></div></div>
+                      </div>
                       </div>
                       </div>
 
@@ -3721,7 +3711,7 @@
         </div>
         <div class="export-option-info">
           <span class="export-option-label">Image Sequence</span>
-          <span class="export-option-desc" id="export-card-desc-sequence">ZIP · GIF · WebP</span>
+          <span class="export-option-desc" id="export-card-desc-sequence">ZIP (PNG)</span>
         </div>
         <button type="button" class="export-option-chevron" data-settings-panel="export-settings-sequence" title="Sequence settings" aria-label="Sequence settings">
           <i class='fticon fticon-video-settings' style='width:1.125rem;height:1.125rem;font-size:1.125rem;line-height:1;' aria-hidden='true'></i>
@@ -3913,10 +3903,12 @@
               <i class='fticon fticon-select-animation-target custom-dropdown-arrow' style='width:0.875rem;height:0.875rem;font-size:0.875rem;line-height:1;' aria-hidden='true'></i>
             </button>
             <div class="custom-dropdown-menu" role="listbox">
+              <div class="custom-dropdown-item" role="option" data-val="4K">4K</div>
               <div class="custom-dropdown-item" role="option" data-val="2K">2K</div>
               <div class="custom-dropdown-item is-selected" role="option" data-val="1080p">1080p</div>
               <div class="custom-dropdown-item" role="option" data-val="720p">720p</div>
               <div class="custom-dropdown-item" role="option" data-val="480p">480p</div>
+              <div class="custom-dropdown-item" role="option" data-val="360p">360p</div>
             </div>
           </div>
         </div>
@@ -4110,9 +4102,7 @@
       <div class="export-setting-group">
         <span class="export-setting-label">Export Format</span>
         <div class="export-format-pill-row">
-          <button type="button" class="export-format-pill is-active" data-seq-format="zip">.zip</button>
-          <button type="button" class="export-format-pill" data-seq-format="gif">.gif</button>
-          <button type="button" class="export-format-pill" data-seq-format="webp">.webp</button>
+          <button type="button" class="export-format-pill is-active" data-seq-format="zip">.zip (PNG)</button>
         </div>
       </div>
     </div>
@@ -4192,6 +4182,15 @@
       <div class="popover-menu-divider" id="divider-media-convert-audio"></div>
       <button type="button" class="popover-menu-item is-danger" id="btn-media-delete">
         <span>Delete Media</span>
+      </button>
+    </div>
+  </div>
+
+  <div class="popover-card is-menu-popover" id="popover-text-preset-menu" role="dialog" aria-hidden="true">
+    <div class="popover-tail" aria-hidden="true"></div>
+    <div class="popover-menu-list">
+      <button type="button" class="popover-menu-item is-danger" id="btn-text-preset-delete">
+        <span>Delete Preset</span>
       </button>
     </div>
   </div>
@@ -4852,6 +4851,12 @@
   <script src="js/app/template-editor.js?v=0.9.1"></script>
   <script src="js/core/text-engine.js?v=0.9.1"></script>
   <script src="js/plugins/text/default.js?v=0.9.1"></script>
+  <script src="js/plugins/text/clean_outline.js?v=0.9.1"></script>
+  <script src="js/plugins/text/caption_pill.js?v=0.9.1"></script>
+  <script src="js/plugins/text/retro_block.js?v=0.9.1"></script>
+  <script src="js/plugins/text/bevel_round.js?v=0.9.1"></script>
+  <script src="js/plugins/text/bevel_double.js?v=0.9.1"></script>
+  <script src="js/plugins/text/bevel_step.js?v=0.9.1"></script>
   <script src="js/core/motion-blur-engine.js?v=0.9.1"></script>
 
   <script src="js/media/interface-export-renderer.js?v=0.9.1"></script>

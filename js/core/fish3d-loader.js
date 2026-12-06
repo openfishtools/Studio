@@ -15,6 +15,9 @@
   const _modelCache = new Map();     // modelId -> parsed model bundle { id, name, positions, normals, uvs, groups, slots, aspect, textures }
   const _gpuMeshCache = new WeakMap(); // modelBundle -> { gl, vao, posBuf, normBuf, uvBuf, groups }
   const _loadingIds = new Set();
+  const _failedModelIds = new Set();
+  const _warnedModelIds = new Set();
+  const NON_ALBEDO_TEX_RE = /(?:^|[_\-\s])(normal|norm|nrm|rough|roughness|metal|metallic|metalness|ao|ambientocclusion|occlusion|height|bump|disp|displacement|spec|specular|emissive|emit|opacity|alpha|orm|rma)(?:$|[_\-\s.])/i;
 
   const _scratchMvp = new Float32Array(16);
   const _scratchModel = new Float32Array(16);
@@ -966,9 +969,16 @@
     }
 
     const embeddedTextures = {};
+    const unsupportedEmbeddedTextures = [];
     videos.forEach(v => {
+      if (v.fileName && /\.(tga|dds|ktx2?|exr|hdr|tiff?)$/i.test(v.fileName)) {
+        unsupportedEmbeddedTextures.push(v.fileName);
+        return;
+      }
       if (v.bytes && v.bytes.length > 16) {
-        const mime = (v.bytes[0] === 0xFF && v.bytes[1] === 0xD8) ? 'image/jpeg' : 'image/png';
+        const mime = (v.bytes[0] === 0xFF && v.bytes[1] === 0xD8)
+          ? 'image/jpeg'
+          : ((v.bytes[0] === 0x52 && v.bytes[1] === 0x49 && v.bytes[2] === 0x46 && v.bytes[3] === 0x46) ? 'image/webp' : 'image/png');
         let bin = '';
         for (let i = 0; i < v.bytes.length; i++) bin += String.fromCharCode(v.bytes[i]);
         embeddedTextures[v.fileName] = `data:${mime};base64,${btoa(bin)}`;
@@ -1247,6 +1257,9 @@
 
     const bundle = finalizeBucketsToBundle(groupBuckets, mtlMap);
     bundle._embeddedTextures = embeddedTextures;
+    if (unsupportedEmbeddedTextures.length > 0) {
+      bundle._unsupportedTextures = unsupportedEmbeddedTextures;
+    }
 
     // Attach Rig + Bind-Pose Normalization when nodes/bones/animations are present
     if (nodes.length > 0 && bonePairs.length > 0 && bundle.vertexCount > 0) {
@@ -1419,8 +1432,13 @@
     if (!jsonObj) {
       throw new Error('Invalid GLB: missing JSON chunk.');
     }
-    if (Array.isArray(jsonObj.extensionsRequired) && jsonObj.extensionsRequired.includes('KHR_draco_mesh_compression')) {
-      throw new Error('GLB uses Draco mesh compression (KHR_draco_mesh_compression) — re-export without Draco compression.');
+    const extReq = Array.isArray(jsonObj.extensionsRequired) ? jsonObj.extensionsRequired : [];
+    const extUsed = Array.isArray(jsonObj.extensionsUsed) ? jsonObj.extensionsUsed : [];
+    if (extReq.includes('KHR_draco_mesh_compression') || extUsed.includes('KHR_draco_mesh_compression')) {
+      throw new Error('GLB uses Draco mesh compression (KHR_draco_mesh_compression) - re-export without Draco compression.');
+    }
+    if (extReq.includes('EXT_meshopt_compression') || extUsed.includes('EXT_meshopt_compression')) {
+      throw new Error('GLB uses Meshopt compression (EXT_meshopt_compression) - re-export without Meshopt compression.');
     }
 
     const accessors = Array.isArray(jsonObj.accessors) ? jsonObj.accessors : [];
@@ -1490,11 +1508,17 @@
 
     // Extract embedded images -> textureMap keys
     const embeddedTextures = {};
+    const unsupportedEmbeddedTextures = [];
     const imageKeyByIdx = new Map();
     for (let i = 0; i < images.length; i++) {
       const img = images[i];
       if (!img) continue;
       const texKey = `glb_img_${i}`;
+      const rawMime = String(img.mimeType || '').toLowerCase();
+      if (rawMime && /(ktx|dds|tga|exr|hdr|tiff)/.test(rawMime)) {
+        unsupportedEmbeddedTextures.push(img.name || rawMime);
+        continue;
+      }
       if (typeof img.uri === 'string' && img.uri.startsWith('data:')) {
         embeddedTextures[texKey] = img.uri;
         imageKeyByIdx.set(i, texKey);
@@ -1512,7 +1536,12 @@
           }
         }
       } else if (typeof img.uri === 'string') {
-        imageKeyByIdx.set(i, basenameLower(img.uri));
+        const baseUri = basenameLower(img.uri);
+        if (/\.(tga|dds|ktx2?|exr|hdr|tiff?)$/i.test(baseUri)) {
+          unsupportedEmbeddedTextures.push(baseUri);
+        } else {
+          imageKeyByIdx.set(i, baseUri);
+        }
       }
     }
 
@@ -1575,6 +1604,9 @@
 
     function appendPrimitive(prim, worldMat) {
       if (!prim || !prim.attributes || prim.attributes.POSITION === undefined) return;
+      if (prim.extensions && (prim.extensions.KHR_draco_mesh_compression || prim.extensions.EXT_meshopt_compression)) {
+        throw new Error('GLB uses compressed mesh geometry (Draco/Meshopt) - re-export without mesh compression.');
+      }
       const mode = prim.mode !== undefined ? prim.mode : 4;
       if (mode !== 4 && mode !== 5 && mode !== 6) return;
 
@@ -1725,6 +1757,9 @@
 
     const bundle = finalizeBucketsToBundle(groupBuckets, mtlMap);
     bundle._embeddedTextures = embeddedTextures;
+    if (unsupportedEmbeddedTextures.length > 0) {
+      bundle._unsupportedTextures = unsupportedEmbeddedTextures;
+    }
     return bundle;
   }
 
@@ -1852,143 +1887,190 @@
     const files = Array.from(fileList || []);
     if (files.length === 0) throw new Error('No files selected');
 
-    let objText = null;
-    let objName = '';
-    let mtlText = '';
-    let fbxBuf = null;
-    let fbxName = '';
-    let glbBuf = null;
-    let glbName = '';
-    const textureMap = {}; // lowercase basename -> dataUrl
-
-    for (const file of files) {
-      const lower = (file.name || '').toLowerCase();
-      if (lower.endsWith('.zip')) {
-        if (!global.JSZip && typeof global.ensureJSZip === 'function') {
-          await global.ensureJSZip();
-        }
-        if (!global.JSZip) throw new Error('JSZip is not loaded');
-        const zipBuf = await readFileAsArrayBuffer(file);
-        const zip = await global.JSZip.loadAsync(zipBuf);
-        const entries = Object.values(zip.files);
-        for (const entry of entries) {
-          if (entry.dir) continue;
-          const base = basenameLower(entry.name);
-          if (base.startsWith('.') || entry.name.includes('__MACOSX')) continue;
-          if (base.endsWith('.obj') && !objText) {
-            objText = await entry.async('string');
-            objName = entry.name.replace(/^.*\//, '').replace(/\.obj$/i, '');
-          } else if (base.endsWith('.mtl')) {
-            mtlText += '\n' + (await entry.async('string'));
-          } else if (base.endsWith('.fbx') && !fbxBuf) {
-            fbxBuf = await entry.async('arraybuffer');
-            fbxName = entry.name.replace(/^.*\//, '').replace(/\.fbx$/i, '');
-          } else if (base.endsWith('.glb') && !glbBuf) {
-            glbBuf = await entry.async('arraybuffer');
-            glbName = entry.name.replace(/^.*\//, '').replace(/\.glb$/i, '');
-          } else if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(base)) {
-            const ext = base.split('.').pop();
-            const mime = (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : 'image/png');
-            const b64 = await entry.async('base64');
-            textureMap[base] = `data:${mime};base64,${b64}`;
-          }
-        }
-        if (!objName && !fbxName && !glbName) {
-          objName = file.name.replace(/\.zip$/i, '');
-        }
-      } else if (lower.endsWith('.obj')) {
-        objText = await readFileAsText(file);
-        objName = file.name.replace(/\.obj$/i, '');
-      } else if (lower.endsWith('.mtl')) {
-        mtlText += '\n' + (await readFileAsText(file));
-      } else if (lower.endsWith('.fbx')) {
-        fbxBuf = await readFileAsArrayBuffer(file);
-        fbxName = file.name.replace(/\.fbx$/i, '');
-      } else if (lower.endsWith('.glb')) {
-        glbBuf = await readFileAsArrayBuffer(file);
-        glbName = file.name.replace(/\.glb$/i, '');
-      } else if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(lower)) {
-        textureMap[basenameLower(file.name)] = await readFileAsDataUrl(file);
-      }
-    }
-
-    let parsed = null;
-    let modelName = objName || fbxName || glbName || '3D Model';
-    if (objText) {
-      const mtlMap = parseMTL(mtlText);
-      parsed = parseOBJ(objText, mtlMap);
-    } else if (fbxBuf) {
-      parsed = await parseFBX(fbxBuf);
-      if (parsed._embeddedTextures) {
-        Object.assign(textureMap, parsed._embeddedTextures);
-      }
-    } else if (glbBuf) {
-      parsed = parseGLB(glbBuf);
-      if (parsed._embeddedTextures) {
-        Object.assign(textureMap, parsed._embeddedTextures);
-      }
-    } else {
-      throw new Error('No .obj, .fbx, or .glb file found in the selected files.');
-    }
-
-    if (!parsed || parsed.vertexCount === 0) {
-      throw new Error('3D file has no valid vertex or triangle data.');
-    }
-
-    const modelId = 'mdl3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+    let createdModelId = null;
     const registeredTextures = {}; // synthetic mediaId -> dataUrl
-    const texKeys = Object.keys(textureMap);
-    const slots = parsed.mtlDefs.map((def, idx) => {
-      let mediaId = null;
-      let matchedTexKey = (def.mapKd && textureMap[def.mapKd]) ? def.mapKd : null;
-      if (!matchedTexKey && def.name) {
-        const cleanMat = def.name.toLowerCase().replace(/[^a-z0-9_]/g, '');
-        matchedTexKey = texKeys.find(k => {
-          const stem = k.replace(/\.[^.]+$/, '');
-          return stem === cleanMat || stem.includes(cleanMat) || (cleanMat.length >= 4 && cleanMat.includes(stem));
-        }) || null;
+    const skippedUnsupportedTextures = [];
+
+    try {
+      let objText = null;
+      let objName = '';
+      let mtlText = '';
+      let fbxBuf = null;
+      let fbxName = '';
+      let glbBuf = null;
+      let glbName = '';
+      const textureMap = {}; // lowercase basename -> dataUrl
+
+      for (const file of files) {
+        const lower = (file.name || '').toLowerCase();
+        if (lower.endsWith('.zip')) {
+          if (!global.JSZip && typeof global.ensureJSZip === 'function') {
+            await global.ensureJSZip();
+          }
+          if (!global.JSZip) throw new Error('JSZip is not loaded');
+          const zipBuf = await readFileAsArrayBuffer(file);
+          const zip = await global.JSZip.loadAsync(zipBuf);
+          const entries = Object.values(zip.files);
+          for (const entry of entries) {
+            if (entry.dir) continue;
+            const base = basenameLower(entry.name);
+            if (base.startsWith('.') || entry.name.includes('__MACOSX')) continue;
+            if (base.endsWith('.obj') && !objText) {
+              objText = await entry.async('string');
+              objName = entry.name.replace(/^.*\//, '').replace(/\.obj$/i, '');
+            } else if (base.endsWith('.mtl')) {
+              mtlText += '\n' + (await entry.async('string'));
+            } else if (base.endsWith('.fbx') && !fbxBuf) {
+              fbxBuf = await entry.async('arraybuffer');
+              fbxName = entry.name.replace(/^.*\//, '').replace(/\.fbx$/i, '');
+            } else if (base.endsWith('.glb') && !glbBuf) {
+              glbBuf = await entry.async('arraybuffer');
+              glbName = entry.name.replace(/^.*\//, '').replace(/\.glb$/i, '');
+            } else if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(base)) {
+              const ext = base.split('.').pop();
+              const mime = (ext === 'jpg' || ext === 'jpeg') ? 'image/jpeg' : (ext === 'webp' ? 'image/webp' : 'image/png');
+              const b64 = await entry.async('base64');
+              textureMap[base] = `data:${mime};base64,${b64}`;
+            } else if (/\.(tga|dds|ktx2?|exr|hdr|tiff?)$/i.test(base)) {
+              skippedUnsupportedTextures.push(base);
+            }
+          }
+          if (!objName && !fbxName && !glbName) {
+            objName = file.name.replace(/\.zip$/i, '');
+          }
+        } else if (lower.endsWith('.obj')) {
+          objText = await readFileAsText(file);
+          objName = file.name.replace(/\.obj$/i, '');
+        } else if (lower.endsWith('.mtl')) {
+          mtlText += '\n' + (await readFileAsText(file));
+        } else if (lower.endsWith('.fbx')) {
+          fbxBuf = await readFileAsArrayBuffer(file);
+          fbxName = file.name.replace(/\.fbx$/i, '');
+        } else if (lower.endsWith('.glb')) {
+          glbBuf = await readFileAsArrayBuffer(file);
+          glbName = file.name.replace(/\.glb$/i, '');
+        } else if (/\.(png|jpe?g|webp|bmp|gif)$/i.test(lower)) {
+          textureMap[basenameLower(file.name)] = await readFileAsDataUrl(file);
+        } else if (/\.(tga|dds|ktx2?|exr|hdr|tiff?)$/i.test(lower)) {
+          skippedUnsupportedTextures.push(basenameLower(file.name));
+        } else if (lower.endsWith('.gltf')) {
+          throw new Error('Format .gltf terpisah tidak didukung langsung - gunakan .glb (Binary glTF) atau .zip.');
+        }
       }
-      if (matchedTexKey) {
-        mediaId = `mtex_${modelId}_${idx}`;
-        registeredTextures[mediaId] = textureMap[matchedTexKey];
+
+      let parsed = null;
+      let modelName = objName || fbxName || glbName || '3D Model';
+      if (objText) {
+        const mtlMap = parseMTL(mtlText);
+        parsed = parseOBJ(objText, mtlMap);
+      } else if (fbxBuf) {
+        parsed = await parseFBX(fbxBuf);
+        if (parsed._embeddedTextures) {
+          Object.assign(textureMap, parsed._embeddedTextures);
+        }
+        if (Array.isArray(parsed._unsupportedTextures)) {
+          skippedUnsupportedTextures.push(...parsed._unsupportedTextures);
+        }
+      } else if (glbBuf) {
+        parsed = parseGLB(glbBuf);
+        if (parsed._embeddedTextures) {
+          Object.assign(textureMap, parsed._embeddedTextures);
+        }
+        if (Array.isArray(parsed._unsupportedTextures)) {
+          skippedUnsupportedTextures.push(...parsed._unsupportedTextures);
+        }
+      } else {
+        throw new Error('File 3D tidak didukung (gunakan .obj, .fbx, .glb, atau .zip).');
       }
-      return {
-        id: `mat_${idx}`,
-        name: def.name || `Material ${idx + 1}`,
-        surfaceMode: mediaId ? 'media' : 'solid',
-        color: def.color || '#cccccc',
-        mediaId: mediaId,
-        acceptsLights: true,
-        glossy: def.glossy || 0,
-        metallic: typeof def.metallic === 'number' ? def.metallic : 0,
-        roughness: def.roughness !== undefined ? def.roughness : 55,
-        diffuse: 100,
-        specular: 50,
-        envReflection: 100
+
+      if (!parsed || parsed.vertexCount === 0 || !parsed.positions || parsed.positions.length < 9) {
+        throw new Error('Geometri 3D kosong atau rusak (tidak ada vertex/segitiga yang valid).');
+      }
+      const bnd = computePositionsBounds(parsed.positions);
+      if (!isFinite(bnd.minX) || !isFinite(bnd.maxX) ||
+          ((bnd.maxX - bnd.minX) < 1e-7 && (bnd.maxY - bnd.minY) < 1e-7 && (bnd.maxZ - bnd.minZ) < 1e-7)) {
+        throw new Error('Geometri 3D rusak atau terkompresi dengan format yang tidak didukung.');
+      }
+
+      const modelId = 'mdl3d_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+      createdModelId = modelId;
+      const texKeys = Object.keys(textureMap);
+      const slots = parsed.mtlDefs.map((def, idx) => {
+        let mediaId = null;
+        let matchedTexKey = (def.mapKd && textureMap[def.mapKd]) ? def.mapKd : null;
+        if (def.mapKd && !matchedTexKey && /\.(tga|dds|ktx2?|exr|hdr|tiff?)$/i.test(def.mapKd)) {
+          if (!skippedUnsupportedTextures.includes(def.mapKd)) skippedUnsupportedTextures.push(def.mapKd);
+        }
+        if (!matchedTexKey && def.name) {
+          const cleanMat = def.name.toLowerCase().replace(/[^a-z0-9_]/g, '');
+          matchedTexKey = texKeys.find(k => {
+            if (NON_ALBEDO_TEX_RE.test(k)) return false;
+            const stem = k.replace(/\.[^.]+$/, '');
+            return stem === cleanMat || stem.includes(cleanMat) || (cleanMat.length >= 4 && cleanMat.includes(stem));
+          }) || null;
+        }
+        if (matchedTexKey) {
+          mediaId = `mtex_${modelId}_${idx}`;
+          registeredTextures[mediaId] = textureMap[matchedTexKey];
+        }
+        return {
+          id: `mat_${idx}`,
+          name: def.name || `Material ${idx + 1}`,
+          surfaceMode: mediaId ? 'media' : 'solid',
+          color: def.color || '#cccccc',
+          mediaId: mediaId,
+          acceptsLights: true,
+          glossy: def.glossy || 0,
+          metallic: typeof def.metallic === 'number' ? def.metallic : 0,
+          roughness: def.roughness !== undefined ? def.roughness : 55,
+          diffuse: 100,
+          specular: 50,
+          envReflection: 100
+        };
+      });
+
+      const bundle = {
+        id: modelId,
+        name: modelName,
+        positions: parsed.positions,
+        normals: parsed.normals,
+        uvs: parsed.uvs,
+        groups: parsed.groups,
+        slots: slots,
+        textures: registeredTextures,
+        vertexCount: parsed.vertexCount,
+        triangleCount: parsed.triangleCount,
+        localBounds: bnd,
+        basePositions: parsed.basePositions || null,
+        baseNormals: parsed.baseNormals || null,
+        skinIndices: parsed.skinIndices || null,
+        skinWeights: parsed.skinWeights || null,
+        rig: parsed.rig || null,
+        animations: parsed.animations || []
       };
-    });
 
-    const bundle = {
-      id: modelId,
-      name: modelName,
-      positions: parsed.positions,
-      normals: parsed.normals,
-      uvs: parsed.uvs,
-      groups: parsed.groups,
-      slots: slots,
-      textures: registeredTextures,
-      vertexCount: parsed.vertexCount,
-      triangleCount: parsed.triangleCount,
-      basePositions: parsed.basePositions || null,
-      baseNormals: parsed.baseNormals || null,
-      skinIndices: parsed.skinIndices || null,
-      skinWeights: parsed.skinWeights || null,
-      rig: parsed.rig || null,
-      animations: parsed.animations || []
-    };
-
-    registerBundle(bundle);
-    return bundle;
+      registerBundle(bundle);
+      if (skippedUnsupportedTextures.length > 0 && typeof global.showEditorToast === 'function') {
+        global.showEditorToast(
+          'Tekstur format tidak didukung dilewati (' + skippedUnsupportedTextures.slice(0, 2).join(', ') + '). Gunakan PNG/JPG/WebP.',
+          4000,
+          'warning'
+        );
+      }
+      return bundle;
+    } catch (err) {
+      if (createdModelId) {
+        removeModel(createdModelId);
+      }
+      Object.keys(registeredTextures).forEach(tid => {
+        if (global._missing3DMediaIds) global._missing3DMediaIds.delete(tid);
+      });
+      if (typeof global.showEditorToast === 'function') {
+        global.showEditorToast('Gagal memuat model 3D: ' + (err && err.message ? err.message : 'Format tidak didukung'), 3800, 'error');
+        if (err && typeof err === 'object') err._toastShown = true;
+      }
+      throw err;
+    }
   }
 
   function computePositionsBounds(positions) {
@@ -2007,8 +2089,15 @@
     return { minX, maxX, minY, maxY, minZ, maxZ };
   }
 
+  function clearFailedModelId(modelId) {
+    if (!modelId) return;
+    _failedModelIds.delete(modelId);
+    _warnedModelIds.delete(modelId);
+  }
+
   function registerBundle(bundle) {
     if (!bundle || !bundle.id) return;
+    clearFailedModelId(bundle.id);
     if (!bundle.localBounds) {
       bundle.localBounds = computePositionsBounds(bundle.positions);
     }
@@ -2020,8 +2109,8 @@
     }
   }
 
-  function getModel(modelId) {
-    if (!modelId) return null;
+  function getModel(modelId, layer = null) {
+    if (!modelId || _failedModelIds.has(modelId)) return null;
     const cached = _modelCache.get(modelId);
     if (cached) return cached;
     if (!_loadingIds.has(modelId) && global.FishDatabase && typeof global.FishDatabase.getProjectMedia === 'function') {
@@ -2029,19 +2118,20 @@
       const pid = (global.currentProjectState && global.currentProjectState.id) || '';
       global.FishDatabase.getProjectMedia(pid).then(items => {
         const rec = (items || []).find(m => m && m.id === modelId);
-        if (rec && rec.modelData) {
-          const md = rec.modelData;
+        const md = rec && rec.modelData;
+        const pos = md && (md.positions instanceof Float32Array ? md.positions : (md.positions ? new Float32Array(md.positions) : null));
+        if (rec && md && pos && pos.length >= 9) {
           const bundle = {
             id: rec.id,
             name: rec.name || '3D Model',
-            positions: md.positions instanceof Float32Array ? md.positions : new Float32Array(md.positions || []),
+            positions: pos,
             normals: md.normals instanceof Float32Array ? md.normals : new Float32Array(md.normals || []),
             uvs: md.uvs instanceof Float32Array ? md.uvs : new Float32Array(md.uvs || []),
             groups: md.groups || [],
             slots: md.slots || [],
             textures: md.textures || {},
-            vertexCount: md.vertexCount || 0,
-            triangleCount: md.triangleCount || 0,
+            vertexCount: md.vertexCount || (pos.length / 3),
+            triangleCount: md.triangleCount || (pos.length / 9),
             basePositions: md.basePositions ? (md.basePositions instanceof Float32Array ? md.basePositions : new Float32Array(md.basePositions)) : null,
             baseNormals: md.baseNormals ? (md.baseNormals instanceof Float32Array ? md.baseNormals : new Float32Array(md.baseNormals)) : null,
             skinIndices: md.skinIndices ? (md.skinIndices instanceof Uint16Array ? md.skinIndices : new Uint16Array(md.skinIndices)) : null,
@@ -2051,10 +2141,21 @@
           };
           registerBundle(bundle);
           if (typeof global.redrawComposition === 'function') global.redrawComposition();
+        } else {
+          _failedModelIds.add(modelId);
+          if (!_warnedModelIds.has(modelId) && typeof global.showEditorToast === 'function') {
+            _warnedModelIds.add(modelId);
+            global.showEditorToast('Model 3D "' + ((layer && layer.name) || (rec && rec.name) || modelId) + '" hilang atau rusak.', 3500, 'error');
+          }
         }
         _loadingIds.delete(modelId);
       }).catch(() => {
         _loadingIds.delete(modelId);
+        _failedModelIds.add(modelId);
+        if (!_warnedModelIds.has(modelId) && typeof global.showEditorToast === 'function') {
+          _warnedModelIds.add(modelId);
+          global.showEditorToast('Model 3D "' + ((layer && layer.name) || modelId) + '" hilang atau rusak.', 3500, 'error');
+        }
       });
     }
     return null;
@@ -2110,7 +2211,7 @@
 
   function draw3DModelMesh(gl, locations, mvp, bounds, layerOpacity, layer, el, modelMatrix, engine) {
     if (!gl || !locations || !mvp || !layer || !layer.modelMediaId) return;
-    const bundle = getModel(layer.modelMediaId);
+    const bundle = getModel(layer.modelMediaId, layer);
     if (!bundle || !bundle.positions || bundle.positions.length === 0) return;
 
     const bScale = (bounds && bounds.bufferScale) ? bounds.bufferScale : 1;
@@ -2208,6 +2309,7 @@
       _gpuMeshCache.delete(bundle);
     }
     _modelCache.delete(modelId);
+    clearFailedModelId(modelId);
     if (typeof window !== 'undefined') window._assetReadyVersion = ((window._assetReadyVersion | 0) + 1) | 0;
     _loadingIds.delete(modelId);
   }
@@ -2287,6 +2389,8 @@
     importFiles,
     registerBundle,
     getModel,
+    ensureModelLoaded: getModel,
+    clearFailedModelId,
     removeModel,
     captureModelThumbnail,
     draw3DModelMesh

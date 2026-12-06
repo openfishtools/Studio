@@ -268,13 +268,13 @@
       if (!tp) return false;
 
       const normIn = (typeof window !== 'undefined' && window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimIn === 'function')
-        ? window.FishTextEngine.normalizeAnimIn(tp.animIn || tp.animation)
+        ? window.FishTextEngine.normalizeAnimIn(tp.animIn || tp.animation, tp.animEase)
         : (tp.animIn || tp.animation || 'none');
       const normMid = (typeof window !== 'undefined' && window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimMid === 'function')
         ? window.FishTextEngine.normalizeAnimMid(tp.animMid)
         : (tp.animMid || 'none');
       const normOut = (typeof window !== 'undefined' && window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimOut === 'function')
-        ? window.FishTextEngine.normalizeAnimOut(tp.animOut)
+        ? window.FishTextEngine.normalizeAnimOut(tp.animOut, tp.animOutEase)
         : (tp.animOut || 'none');
 
       const pps = (typeof window !== 'undefined' && window.currentPixelsPerSecond) || 80;
@@ -293,8 +293,8 @@
       // Layer not visible within this shutter window
       if (localT1 < 0 || localT0 > clipDur) return false;
 
-      // Continuous kinetic motions and Middle animations are active throughout clip
-      if (normIn === 'glitch' || normOut === 'glitch' || normMid !== 'none') {
+      // Middle animations are active throughout clip
+      if (normMid !== 'none') {
         return true;
       }
 
@@ -541,8 +541,8 @@
       const pivotY = ph / 2 + (parentEff.anchorY || 0);
       const pivotZ = parentEff.anchorZ || 0;
 
-      const pWorldX = (parentEff.posX !== undefined ? parentEff.posX : 540) + (parentEff.anchorX || 0);
-      const pWorldY = (parentEff.posY !== undefined ? parentEff.posY : 960) + (parentEff.anchorY || 0);
+      const pWorldX = (parentEff.posX !== undefined ? parentEff.posX : pw / 2) + (parentEff.anchorX || 0);
+      const pWorldY = (parentEff.posY !== undefined ? parentEff.posY : ph / 2) + (parentEff.anchorY || 0);
       const pWorldZ = (parentEff.posZ || 0) + (parentEff.anchorZ || 0);
 
       let vx = (childEff.posX !== undefined ? childEff.posX : pw / 2) - pivotX;
@@ -813,8 +813,11 @@
               const destId = f.destLayer;
               const lFirst = pool && firstId ? pool.find(l => l && (l.id === firstId || String(l.id) === String(firstId))) : null;
               const lDest = pool && destId ? pool.find(l => l && (l.id === destId || String(l.id) === String(destId))) : null;
-              if ((lFirst && this.hasMotion(lFirst, tStart, cfg, 60, pool, camLayer)) ||
-                  (lDest && this.hasMotion(lDest, tStart, cfg, 60, pool, camLayer))) {
+              const compFps = (compState && compState.fps > 0)
+                ? compState.fps
+                : ((typeof window !== 'undefined' && typeof window.getProjectFps === 'function') ? window.getProjectFps() : 60);
+              if ((lFirst && this.hasMotion(lFirst, tStart, cfg, compFps, pool, camLayer)) ||
+                  (lDest && this.hasMotion(lDest, tStart, cfg, compFps, pool, camLayer))) {
                 otherMove = true;
               }
             }

@@ -20,24 +20,119 @@
     };
     window.RES_MAP = _resMap;
     window.resMap = _resMap;
+
+    function _dispatchEditorStateToast(msgStr, dur, type) {
+      if (typeof window === 'undefined') return false;
+      if (typeof window.showEditorToast === 'function') {
+        window.showEditorToast(msgStr, dur, type);
+        return true;
+      }
+      if (typeof window.showDashboardToast === 'function') {
+        window.showDashboardToast(msgStr, dur, type);
+        return true;
+      }
+      if (typeof window.showEffectsRackToast === 'function') {
+        window.showEffectsRackToast(msgStr);
+        return true;
+      }
+      return false;
+    }
+
+    window._oftToastThrottleMap = window._oftToastThrottleMap || new Map();
+    window.showToast = function(message, typeOrErrorBool, durationMs) {
+      if (!message) return;
+      const msgStr = String(message);
+      const type = (typeOrErrorBool === true || typeOrErrorBool === 'error' || typeOrErrorBool === 'warn') ? 'error' : 'info';
+      const dur = durationMs || (type === 'error' ? 3500 : 2200);
+      const key = type + ':' + msgStr;
+      const now = Date.now();
+      const map = window._oftToastThrottleMap;
+      if (map) {
+        const last = map.get(key);
+        if (typeof last === 'number' && (now - last) < 2500) {
+          return;
+        }
+        if (map.size > 64) {
+          map.forEach((ts, k) => {
+            if (now - ts >= 2500) map.delete(k);
+          });
+        }
+        map.set(key, now);
+      }
+      if (!_dispatchEditorStateToast(msgStr, dur, type)) {
+        if (type === 'error' && typeof console !== 'undefined' && console.warn) {
+          console.warn('[Studio Toast]', msgStr);
+        }
+        setTimeout(() => {
+          _dispatchEditorStateToast(msgStr, dur, type);
+        }, 120);
+      }
+    };
+
     window.getProjectDimensions = function(res, aspect) {
-      if (aspect === 'Custom' || (typeof res === 'string' && res.includes('x'))) {
-        const parts = String(res).split('x');
+      const parseDimsPair = (str, sepRegex) => {
+        if (typeof str !== 'string') return null;
+        const parts = str.trim().split(sepRegex);
         if (parts.length === 2) {
           const w = parseInt(parts[0], 10);
           const h = parseInt(parts[1], 10);
           if (!isNaN(w) && !isNaN(h) && w > 0 && h > 0) return [w, h];
         }
+        return null;
+      };
+
+      if (typeof res === 'string' && /[xX]/.test(res)) {
+        const parsedRes = parseDimsPair(res, /[xX]/);
+        if (parsedRes) return parsedRes;
       }
       if (window.resMap && window.resMap[res] && window.resMap[res][aspect]) {
         return window.resMap[res][aspect];
       }
+      if (res === 'Custom' || aspect === 'Custom') {
+        const fromResX = parseDimsPair(res, /[xX]/);
+        if (fromResX) return fromResX;
+        const fromAspectX = parseDimsPair(aspect, /[xX]/);
+        if (fromAspectX) return fromAspectX;
+        if (res === 'Custom') {
+          const fromAspectColon = parseDimsPair(aspect, /:/);
+          if (fromAspectColon) return fromAspectColon;
+        }
+      } else if (typeof aspect === 'string') {
+        const fromAspectX = parseDimsPair(aspect, /[xX]/);
+        if (fromAspectX) return fromAspectX;
+        if (aspect.includes(':') && !(window.resMap && window.resMap['1080p'] && window.resMap['1080p'][aspect])) {
+          const fromAspectColon = parseDimsPair(aspect, /:/);
+          if (fromAspectColon && fromAspectColon[0] >= 32 && fromAspectColon[1] >= 32) return fromAspectColon;
+        }
+      }
+
       if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
-        window.showToast(`Error: Invalid project resolution '${res}' (${aspect}).`, 'error');
+        window.showToast(`Resolusi proyek tidak valid '${res}' (${aspect}).`, 'error');
       } else if (typeof console !== 'undefined' && console.error) {
         console.error(`[Resolution Error] Invalid resolution '${res}' (${aspect})`);
       }
+      if (window.currentProjectState && window.currentProjectState._baseW > 0 && window.currentProjectState._baseH > 0) {
+        return [window.currentProjectState._baseW, window.currentProjectState._baseH];
+      }
       return (window.resMap && window.resMap['1080p'] && window.resMap['1080p']['16:9']) || [1920, 1080];
+    };
+
+    window.getActiveCompDimensions = function(preferPrecomp = true) {
+      if (preferPrecomp !== false && window.currentActivePrecomp) {
+        const pw = Number(window.currentActivePrecomp.mediaWidth);
+        const ph = Number(window.currentActivePrecomp.mediaHeight);
+        if (pw > 0 && ph > 0) {
+          return [Math.round(Math.abs(pw)), Math.round(Math.abs(ph))];
+        }
+      }
+      const ps = window.currentProjectState || (typeof currentProjectState !== 'undefined' ? currentProjectState : null);
+      if (ps && ps.resolution && ps.aspectRatio) {
+        return window.getProjectDimensions(ps.resolution, ps.aspectRatio);
+      }
+      if (ps && ps._baseW > 0 && ps._baseH > 0) {
+        return [ps._baseW, ps._baseH];
+      }
+      return [1920, 1080];
     };
 
     window.toggleResolutionUI = function(containerId, aspectVal) {
@@ -605,25 +700,58 @@
         this.updateUI();
       },
 
+      _isSkippedCloneKey(k) {
+        return typeof k === 'string' && k.startsWith('_') &&
+          k !== '_userResized' && k !== '_userTrimmed' &&
+          k !== '_defaultEasing' && k !== '_defaultEasingConfig';
+      },
+
+      _isRuntimeObject(v) {
+        if (!v || typeof v !== 'object') return false;
+        if (typeof Element !== 'undefined' && v instanceof Element) return true;
+        if (typeof Node !== 'undefined' && v instanceof Node) return true;
+        if (typeof Window !== 'undefined' && v instanceof Window) return true;
+        if (typeof OffscreenCanvas !== 'undefined' && v instanceof OffscreenCanvas) return true;
+        if (typeof CanvasRenderingContext2D !== 'undefined' && v instanceof CanvasRenderingContext2D) return true;
+        if (typeof WebGLRenderingContext !== 'undefined' && v instanceof WebGLRenderingContext) return true;
+        if (typeof WebGL2RenderingContext !== 'undefined' && v instanceof WebGL2RenderingContext) return true;
+        if (typeof ImageBitmap !== 'undefined' && v instanceof ImageBitmap) return true;
+        if (typeof VideoFrame !== 'undefined' && v instanceof VideoFrame) return true;
+        if (typeof AudioContext !== 'undefined' && v instanceof AudioContext) return true;
+        if (typeof MediaStream !== 'undefined' && v instanceof MediaStream) return true;
+        if (typeof Event !== 'undefined' && v instanceof Event) return true;
+        return false;
+      },
+
       _safeClone(obj) {
         if (!obj) return obj;
         try {
-          const seen = new WeakSet();
-          return JSON.parse(JSON.stringify(obj, (k, v) => {
-            if (typeof k === 'string' && k.startsWith('_') && k !== '_userResized' && k !== '_defaultEasing') return undefined;
+          const self = this;
+          const ancestors = [];
+          const serialized = JSON.stringify(obj, function(k, v) {
+            if (self._isSkippedCloneKey(k)) return undefined;
+            if (typeof v === 'function' || typeof v === 'symbol') return undefined;
+            if (typeof v === 'bigint') return Number(v);
             if (v !== null && typeof v === 'object') {
-              if (typeof Element !== 'undefined' && v instanceof Element) return undefined;
-              if (typeof Node !== 'undefined' && v instanceof Node) return undefined;
-              if (typeof Window !== 'undefined' && v instanceof Window) return undefined;
-              if (seen.has(v)) return undefined;
-              seen.add(v);
+              if (self._isRuntimeObject(v)) return undefined;
+              while (ancestors.length > 0 && ancestors[ancestors.length - 1] !== this) {
+                ancestors.pop();
+              }
+              if (ancestors.indexOf(v) !== -1) return undefined;
+              ancestors.push(v);
             }
-            if (typeof v === 'function') return undefined;
             return v;
-          }));
+          });
+          if (serialized === undefined) {
+            return Array.isArray(obj) ? (obj.length > 0 ? null : []) : {};
+          }
+          return JSON.parse(serialized);
         } catch (e) {
           console.warn('[UndoRedo] Clone failed:', e);
-          return Array.isArray(obj) ? [] : {}; 
+          if (Array.isArray(obj) && obj.length > 0) {
+            return null;
+          }
+          return Array.isArray(obj) ? [] : {};
         }
       },
 
@@ -678,15 +806,14 @@
           return;
         }
         if (t === 'object') {
-          if ((typeof Element !== 'undefined' && val instanceof Element) ||
-              (typeof Node !== 'undefined' && val instanceof Node)) {
+          if (this._isRuntimeObject(val)) {
             return;
           }
           const keys = Object.keys(val);
           this._hashMixNum(st, keys.length + 31);
           for (let i = 0; i < keys.length; i++) {
             const k = keys[i];
-            if (k.startsWith('_') && k !== '_userResized' && k !== '_defaultEasing') continue;
+            if (this._isSkippedCloneKey(k)) continue;
             this._hashMixStr(st, k);
             this._hashAny(st, val[k], depth + 1);
           }
@@ -736,6 +863,8 @@
         if (l.shapeProps) this._hashAny(st, l.shapeProps, 1);
         if (l.textProps) this._hashAny(st, l.textProps, 1);
         if (l.defaultEasing || l._defaultEasing) this._hashAny(st, l.defaultEasing || l._defaultEasing, 1);
+        if (l.defaultEasingConfig || l._defaultEasingConfig) this._hashAny(st, l.defaultEasingConfig || l._defaultEasingConfig, 1);
+        if (l.groupType) this._hashMixStr(st, l.groupType);
         if (Array.isArray(l.layers)) {
           this._hashMixNum(st, l.layers.length + 97);
           for (let i = 0; i < l.layers.length; i++) {
@@ -767,15 +896,18 @@
 
           const c = {};
           for (const k in l) {
-            if (typeof k === 'string' && k.startsWith('_') && k !== '_userResized' && k !== '_defaultEasing') continue;
+            if (this._isSkippedCloneKey(k)) continue;
+            if (typeof l[k] === 'function' || this._isRuntimeObject(l[k])) continue;
             c[k] = l[k];
           }
           if (l.keyframes) c.keyframes = this._safeClone(l.keyframes);
           if (l.expressions) c.expressions = this._safeClone(l.expressions);
           if (l.defaultEasing) c.defaultEasing = this._safeClone(l.defaultEasing);
           if (l._defaultEasing) c._defaultEasing = this._safeClone(l._defaultEasing);
-          if (l.effects) c.effects = this._safeClone(l.effects);
-          if (l.audioEffects) c.audioEffects = this._safeClone(l.audioEffects);
+          if (l.defaultEasingConfig) c.defaultEasingConfig = this._safeClone(l.defaultEasingConfig);
+          if (l._defaultEasingConfig) c._defaultEasingConfig = this._safeClone(l._defaultEasingConfig);
+          if (l.effects) c.effects = this._safeClone(l.effects) || [];
+          if (l.audioEffects) c.audioEffects = this._safeClone(l.audioEffects) || [];
           if (l.shapeProps) c.shapeProps = this._safeClone(l.shapeProps);
           if (l.textProps) c.textProps = this._safeClone(l.textProps);
           if (l.parentBind) c.parentBind = this._safeClone(l.parentBind);
@@ -840,7 +972,7 @@
               duration: l.durationSec || 4,
               width: l.mediaWidth || l.scaleW || (projDims ? projDims[0] : undefined),
               height: l.mediaHeight || l.scaleH || (projDims ? projDims[1] : undefined),
-              layers: this._safeClone(Array.isArray(l.layers) ? l.layers : [])
+              layers: this._safeClone(Array.isArray(l.layers) ? l.layers : []) || []
             });
           }
           if (Array.isArray(l.layers)) {
@@ -967,7 +1099,16 @@
           }
 
           const prevLayers = Array.isArray(currentProjectState.layers) ? currentProjectState.layers : [];
-          currentProjectState.layers = (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(snapshot.layers || []) : (Array.isArray(snapshot.layers || []) ? [] : {}));
+          const srcSnapshotLayers = Array.isArray(snapshot.layers) ? snapshot.layers : [];
+          const clonedSnapshotLayers = this._safeClone(srcSnapshotLayers);
+          if (srcSnapshotLayers.length > 0 && (!Array.isArray(clonedSnapshotLayers) || clonedSnapshotLayers.length === 0)) {
+            console.error('[UndoRedo] Aborting applySnapshot: failed to clone non-empty layers array');
+            if (typeof window.showToast === 'function') {
+              window.showToast('Gagal memulihkan langkah Undo/Redo: data layer tidak valid.', 'error');
+            }
+            return;
+          }
+          currentProjectState.layers = Array.isArray(clonedSnapshotLayers) ? clonedSnapshotLayers : [];
 
           // Keep active precomp reference synced when undoing inside a precompose
           if (targetScope !== 'root' && window.currentActivePrecomp && window.currentActivePrecomp.id === targetScope) {
@@ -1387,6 +1528,27 @@
     window.syncLayerWithEffectiveProps = syncLayerWithEffectiveProps;
 
 
+    let _projectLoadFailed = false;
+
+    function resolveRootProjectLayers() {
+      if (currentActivePrecomp) {
+        currentActivePrecomp.layers = currentProjectState.layers;
+        if (compositionStack && compositionStack.length > 0 && Array.isArray(compositionStack[0].layers)) {
+          return compositionStack[0].layers;
+        }
+        if (Array.isArray(window._mainProjectLayersBackup)) {
+          return window._mainProjectLayersBackup;
+        }
+      }
+      if (compositionStack && compositionStack.length > 0 && Array.isArray(compositionStack[0].layers)) {
+        return compositionStack[0].layers;
+      }
+      if (Array.isArray(window._mainProjectLayersBackup) && currentActivePrecomp) {
+        return window._mainProjectLayersBackup;
+      }
+      return currentProjectState.layers || [];
+    }
+
     let saveLayersDebounceTimer = null;
 
     function captureProjectThumbnailPreview() {
@@ -1458,11 +1620,21 @@
           });
         }
 
-        if (!window.FishDatabase) return;
+        if (!window.FishDatabase) return false;
+        if (_projectLoadFailed && (!Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0)) {
+          return false;
+        }
+        if (Array.isArray(currentProjectState.layers) && currentProjectState.layers.length > 0) {
+          _projectLoadFailed = false;
+        }
         try {
           let prj = null;
           if (currentProjectState.id) {
-            prj = await window.FishDatabase.getProject(currentProjectState.id);
+            try {
+              prj = await window.FishDatabase.getProject(currentProjectState.id);
+            } catch (_) {
+              prj = null;
+            }
           }
           if (!prj) {
             prj = {
@@ -1492,28 +1664,30 @@
             prj.pixelsPerSecond = window.currentPixelsPerSecond || 80;
             currentProjectState.pixelsPerSecond = prj.pixelsPerSecond;
 
-            // Sync current active precomp layers if inside precomp
-            if (currentActivePrecomp) {
-              currentActivePrecomp.layers = currentProjectState.layers;
-            }
-
-            const layersToSave = (compositionStack && compositionStack.length > 0)
-              ? compositionStack[0].layers
-              : (currentProjectState.layers || []);
+            const layersToSave = resolveRootProjectLayers();
 
             const visitedSerialize = new Set();
             function serializeLayer(l) {
               if (!l || visitedSerialize.has(l) || (l.id && visitedSerialize.has(l.id))) return null;
               if (l.id) visitedSerialize.add(l.id);
               visitedSerialize.add(l);
+              const safeCloneHelper = (v) => (window.UndoRedoManager && window.UndoRedoManager._safeClone) ? window.UndoRedoManager._safeClone(v) : v;
+              const clonedEffects = Array.isArray(l.effects) ? safeCloneHelper(l.effects) : undefined;
+              const clonedGradStops = Array.isArray(l.fillGradStops) ? safeCloneHelper(l.fillGradStops) : undefined;
+              const clonedAudioEffects = Array.isArray(l.audioEffects) ? safeCloneHelper(l.audioEffects) : undefined;
+              const clonedMaterialSlots = Array.isArray(l.materialSlots) ? safeCloneHelper(l.materialSlots) : undefined;
+              const rawDefEaseCfg = l.defaultEasingConfig || l._defaultEasingConfig;
+              const clonedDefEaseCfg = rawDefEaseCfg ? safeCloneHelper(rawDefEaseCfg) : undefined;
               return {
                 id: l.id,
                 sourceLayerId: l.sourceLayerId || undefined,
                 mediaId: l.mediaId,
                 name: l.name,
                 type: l.type,
+                groupType: l.groupType || undefined,
+                hasAudio: l.hasAudio !== undefined ? Boolean(l.hasAudio) : undefined,
                 parentId: l.parentId || null,
-                parentBind: l.parentBind ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.parentBind) : (Array.isArray(l.parentBind) ? [] : {})) : undefined,
+                parentBind: l.parentBind ? safeCloneHelper(l.parentBind) : undefined,
                 startPx: l.startPx,
                 startSec: l.startSec,
                 durationSec: l.durationSec,
@@ -1548,7 +1722,7 @@
                 brightness: l.brightness !== undefined ? l.brightness : 0,
                 contrast: l.contrast !== undefined ? l.contrast : 0,
                 effectsDisabled: !!l.effectsDisabled,
-                effects: Array.isArray(l.effects) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.effects) : (Array.isArray(l.effects) ? [] : {})) : undefined,
+                effects: Array.isArray(clonedEffects) ? clonedEffects : undefined,
                 thumbUrl: '',
                 dataUrl: (l.mediaId ? '' : (l.dataUrl || '')),
                 mediaWidth: l.mediaWidth || null,
@@ -1558,7 +1732,7 @@
                 userTrimmed: !!(l._userTrimmed || l.userTrimmed),
                 hidden: !!l.hidden,
                 motionBlur: (l.type === 'precomp' && l.motionBlur && typeof l.motionBlur === 'object')
-                  ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.motionBlur) : Object.assign({}, l.motionBlur))
+                  ? safeCloneHelper(l.motionBlur)
                   : !!l.motionBlur,
                 is3D: !!l.is3D,
                 collapseTransformations: !!l.collapseTransformations,
@@ -1573,10 +1747,12 @@
                 enableReflection: (l.type === 'precomp' && l.enableReflection !== undefined) ? Boolean(l.enableReflection) : undefined,
                 environmentMediaId: l.type === 'precomp' ? (l.environmentMediaId || undefined) : undefined,
                 environmentName: l.type === 'precomp' ? (l.environmentName || undefined) : undefined,
-                keyframes: l.keyframes ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.keyframes) : (Array.isArray(l.keyframes) ? [] : {})) : undefined,
-                expressions: (l.expressions && typeof l.expressions === 'object' && Object.keys(l.expressions).length > 0) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.expressions) : (Array.isArray(l.expressions) ? [] : {})) : undefined,
-                defaultEasing: (l.defaultEasing || l._defaultEasing) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.defaultEasing || l._defaultEasing) : (Array.isArray(l.defaultEasing || l._defaultEasing) ? [] : {})) : undefined,
-                _defaultEasing: (l.defaultEasing || l._defaultEasing) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.defaultEasing || l._defaultEasing) : (Array.isArray(l.defaultEasing || l._defaultEasing) ? [] : {})) : undefined,
+                keyframes: l.keyframes ? safeCloneHelper(l.keyframes) : undefined,
+                expressions: (l.expressions && typeof l.expressions === 'object' && Object.keys(l.expressions).length > 0) ? safeCloneHelper(l.expressions) : undefined,
+                defaultEasing: (l.defaultEasing || l._defaultEasing) ? safeCloneHelper(l.defaultEasing || l._defaultEasing) : undefined,
+                _defaultEasing: (l.defaultEasing || l._defaultEasing) ? safeCloneHelper(l.defaultEasing || l._defaultEasing) : undefined,
+                defaultEasingConfig: clonedDefEaseCfg || undefined,
+                _defaultEasingConfig: clonedDefEaseCfg || undefined,
                 // Recursively serialize precompose child layers to prevent DataCloneError and strip temporary canvas buffers
                 layers: Array.isArray(l.layers) ? l.layers.map(serializeLayer).filter(Boolean) : undefined,
                 // Fill & Replaced Media properties
@@ -1586,7 +1762,7 @@
                 fillGradAngle: l.fillGradAngle !== undefined ? l.fillGradAngle : undefined,
                 fillGradColor1: l.fillGradColor1 || undefined,
                 fillGradColor2: l.fillGradColor2 || undefined,
-                fillGradStops: Array.isArray(l.fillGradStops) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.fillGradStops) : (Array.isArray(l.fillGradStops) ? [] : {})) : undefined,
+                fillGradStops: Array.isArray(clonedGradStops) ? clonedGradStops : undefined,
                 fillMediaId: l.fillMediaId || undefined,
                 fillMediaName: l.fillMediaName || undefined,
                 fillMediaUrl: l.fillMediaUrl || undefined,
@@ -1596,10 +1772,10 @@
                 transformScaleZ: (typeof l.transformScaleZ === 'number' && !isNaN(l.transformScaleZ)) ? l.transformScaleZ : undefined,
                 // Shape & Roundness settings
                 shapeType: l.shapeType || undefined,
-                shapeProps: l.shapeProps ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.shapeProps) : (Array.isArray(l.shapeProps) ? [] : {})) : undefined,
+                shapeProps: l.shapeProps ? safeCloneHelper(l.shapeProps) : undefined,
                 roundness: l.roundness !== undefined ? l.roundness : undefined,
                 // Text specific settings
-                textProps: l.textProps ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.textProps) : (Array.isArray(l.textProps) ? [] : {})) : undefined,
+                textProps: l.textProps ? safeCloneHelper(l.textProps) : undefined,
                 strokeColor: l.strokeColor || undefined,
                 strokeWidth: l.strokeWidth !== undefined ? l.strokeWidth : undefined,
                 // Camera specific settings
@@ -1613,12 +1789,12 @@
                 cameraBlurAmount: l.cameraBlurAmount !== undefined ? l.cameraBlurAmount : undefined,
                 cameraBlurNearFar: l.cameraBlurNearFar !== undefined ? l.cameraBlurNearFar : undefined,
                 cameraBlurBalance: l.cameraBlurBalance !== undefined ? l.cameraBlurBalance : undefined,
-                // Overlap layer type flags — MUST be persisted or leapfrog behavior is lost on reload
+                // Overlap layer type flags - MUST be persisted or leapfrog behavior is lost on reload
                 isOverlapCamera: l.isOverlapCamera ? true : undefined,
                 isOverlapNull: l.isOverlapNull ? true : undefined,
                 // Audio & Volume settings
                 volume: l.volume !== undefined ? l.volume : 1.0,
-                audioEffects: Array.isArray(l.audioEffects) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.audioEffects) : (Array.isArray(l.audioEffects) ? [] : {})) : undefined,
+                audioEffects: Array.isArray(clonedAudioEffects) ? clonedAudioEffects : undefined,
                 // Speed & Video Interpolation settings
                 speed: l.speed !== undefined ? l.speed : 1.0,
                 speedMode: l.speedMode || undefined,
@@ -1631,8 +1807,8 @@
                 radius: l.radius !== undefined ? l.radius : undefined,
                 color: l.color || undefined,
                 acceptsLights: l.acceptsLights !== undefined ? l.acceptsLights : undefined,
-                materialOptions: (l.materialOptions && typeof l.materialOptions === 'object') ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.materialOptions) : { ...l.materialOptions }) : undefined,
-                materialSlots: (Array.isArray(l.materialSlots)) ? (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(l.materialSlots) : l.materialSlots.map(s => Object.assign({}, s))) : undefined,
+                materialOptions: (l.materialOptions && typeof l.materialOptions === 'object') ? safeCloneHelper(l.materialOptions) : undefined,
+                materialSlots: Array.isArray(clonedMaterialSlots) ? clonedMaterialSlots : undefined,
                 modelMediaId: l.modelMediaId || undefined
               };
             }
@@ -1644,10 +1820,11 @@
               currentProjectState.duration = prj.duration;
             }
             if (currentProjectState.motionBlur) {
-              prj.motionBlur = (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(currentProjectState.motionBlur) : (Array.isArray(currentProjectState.motionBlur) ? [] : {}));
+              prj.motionBlur = (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(currentProjectState.motionBlur) : Object.assign({}, currentProjectState.motionBlur));
             }
             if (currentProjectState.customEasingPresets) {
-              prj.customEasingPresets = (window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(currentProjectState.customEasingPresets) : (Array.isArray(currentProjectState.customEasingPresets) ? [] : {}));
+              const clonedCe = window.UndoRedoManager && window.UndoRedoManager._safeClone ? window.UndoRedoManager._safeClone(currentProjectState.customEasingPresets) : currentProjectState.customEasingPresets;
+              if (Array.isArray(clonedCe)) prj.customEasingPresets = clonedCe;
             }
             prj.isTemplate = !!currentProjectState.isTemplate;
             prj.threeDEngine = currentProjectState.threeDEngine || 'classic';
@@ -1696,9 +1873,19 @@
                 }
               } catch (_) {}
             }
+            return true;
           }
+          return false;
         } catch (err) {
           console.warn('Failed saving project layers to DB:', err);
+          _projectDirty = true;
+          if (typeof writeEmergencySnapshot === 'function') {
+            writeEmergencySnapshot();
+          }
+          if (typeof window.showToast === 'function') {
+            window.showToast('Gagal menyimpan proyek ke database: penyimpanan penuh atau terkunci.', 'error');
+          }
+          return false;
         }
       };
 
@@ -1707,8 +1894,8 @@
       } else {
         return new Promise(resolve => {
           saveLayersDebounceTimer = setTimeout(async () => {
-            await doSave();
-            resolve();
+            const ok = await doSave();
+            resolve(ok);
           }, 350);
         });
       }
@@ -1735,22 +1922,43 @@
 
     function writeEmergencySnapshot() {
       if (!currentProjectState.id) return;
+      if (_projectLoadFailed && (!Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0)) {
+        return;
+      }
       try {
         // Sync active precomp's layers and ALWAYS snapshot the ROOT composition layers,
         // never the inner precomp layers (otherwise refresh gets stuck inside the precomp!).
-        if (currentActivePrecomp) {
-          currentActivePrecomp.layers = currentProjectState.layers;
-        }
-        const rootLayers = (compositionStack && compositionStack.length > 0)
-          ? (compositionStack[0].layers || [])
-          : (currentProjectState.layers || []);
+        const rootLayers = resolveRootProjectLayers();
         const clonedRootLayers = (window.UndoRedoManager && window.UndoRedoManager._safeClone
           ? window.UndoRedoManager._safeClone(rootLayers)
           : (Array.isArray(rootLayers) ? [] : {}));
+        if (Array.isArray(rootLayers) && rootLayers.length > 0 && (!Array.isArray(clonedRootLayers) || clonedRootLayers.length === 0)) {
+          return;
+        }
+        const clonedMb = currentProjectState.motionBlur
+          ? (window.UndoRedoManager && window.UndoRedoManager._safeClone
+              ? window.UndoRedoManager._safeClone(currentProjectState.motionBlur)
+              : Object.assign({}, currentProjectState.motionBlur))
+          : undefined;
+        const previewCacheFlag = typeof currentProjectState.previewCacheEnabled === 'boolean'
+          ? currentProjectState.previewCacheEnabled
+          : (typeof window.isPreviewCacheEnabled === 'boolean' ? window.isPreviewCacheEnabled : undefined);
+        const markerNamesSnapshot = (currentProjectState.markerNames && typeof currentProjectState.markerNames === 'object')
+          ? Object.assign({}, currentProjectState.markerNames)
+          : {};
         const snapshot = {
           projectId: currentProjectState.id,
           timestamp: Date.now(),
-          layers: clonedRootLayers
+          layers: Array.isArray(clonedRootLayers) ? clonedRootLayers : [],
+          threeDEngine: currentProjectState.threeDEngine || 'classic',
+          ambientOcclusion: currentProjectState.ambientOcclusion || 'disabled',
+          shadowQuality: currentProjectState.shadowQuality || 'disabled',
+          enableReflection: Boolean(currentProjectState.enableReflection),
+          environmentMediaId: currentProjectState.environmentMediaId || null,
+          environmentName: currentProjectState.environmentName || '',
+          motionBlur: clonedMb,
+          markerNames: markerNamesSnapshot,
+          previewCacheEnabled: previewCacheFlag
         };
         localStorage.setItem(_EMERGENCY_KEY, JSON.stringify(snapshot));
         const activeProj = {
@@ -1761,14 +1969,24 @@
           fps: String(currentProjectState.fps || 60),
           defaultDuration: currentProjectState.defaultDuration || 5,
           bgColor: currentProjectState.bgColor || 'transparent',
-          layers: clonedRootLayers,
-          beatmarks: currentProjectState.beatmarks || [],
+          threeDEngine: currentProjectState.threeDEngine || 'classic',
+          ambientOcclusion: currentProjectState.ambientOcclusion || 'disabled',
+          shadowQuality: currentProjectState.shadowQuality || 'disabled',
+          enableReflection: Boolean(currentProjectState.enableReflection),
+          environmentMediaId: currentProjectState.environmentMediaId || null,
+          environmentName: currentProjectState.environmentName || '',
+          motionBlur: clonedMb,
+          markerNames: markerNamesSnapshot,
+          previewCacheEnabled: previewCacheFlag,
+          layers: Array.isArray(clonedRootLayers) ? clonedRootLayers : [],
+          beatmarks: Array.isArray(currentProjectState.beatmarks) ? [...currentProjectState.beatmarks] : [],
           pixelsPerSecond: window.currentPixelsPerSecond || 80,
+          thumbnail: currentProjectState.thumbnail || '',
           updatedAt: new Date().toISOString()
         };
         localStorage.setItem('oft_active_project_backup_' + currentProjectState.id, JSON.stringify(activeProj));
       } catch (e) {
-        // localStorage full or quota exceeded — silent fail
+        // localStorage full or quota exceeded - silent fail
       }
     }
     window.writeEmergencySnapshot = writeEmergencySnapshot;
@@ -1785,23 +2003,31 @@
     // This is MORE reliable than beforeunload for async saves
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') {
+        if (_projectLoadFailed && (!Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0)) {
+          return;
+        }
         if (saveLayersDebounceTimer) {
           clearTimeout(saveLayersDebounceTimer);
           saveLayersDebounceTimer = null;
         }
         // Fire immediate save + emergency snapshot
         writeEmergencySnapshot();
-        _origSave(true).then(() => {
-          _projectDirty = false;
-          _lastSaveTime = Date.now();
-          clearEmergencySnapshot();
+        _origSave(true).then((savedOk) => {
+          if (savedOk !== false) {
+            _projectDirty = false;
+            _lastSaveTime = Date.now();
+            clearEmergencySnapshot();
+          }
         }).catch(() => {});
       }
     });
 
     // 2) BEFOREUNLOAD & PAGEHIDE: write synchronous localStorage snapshot as last resort
-    // IndexedDB async can NOT complete during unload — localStorage CAN
+    // IndexedDB async can NOT complete during unload - localStorage CAN
     window.addEventListener('beforeunload', () => {
+      if (_projectLoadFailed && (!Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0)) {
+        return;
+      }
       if (saveLayersDebounceTimer) {
         clearTimeout(saveLayersDebounceTimer);
         saveLayersDebounceTimer = null;
@@ -1811,6 +2037,9 @@
     });
 
     window.addEventListener('pagehide', () => {
+      if (_projectLoadFailed && (!Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0)) {
+        return;
+      }
       if (saveLayersDebounceTimer) {
         clearTimeout(saveLayersDebounceTimer);
         saveLayersDebounceTimer = null;
@@ -1826,10 +2055,12 @@
       if (_projectDirty && !saveLayersDebounceTimer) {
         const now = Date.now();
         if (now - _lastSaveTime > _AUTO_SAVE_INTERVAL) {
-          _origSave(true).then(() => {
-            _projectDirty = false;
-            _lastSaveTime = now;
-            clearEmergencySnapshot();
+          _origSave(true).then((savedOk) => {
+            if (savedOk !== false) {
+              _projectDirty = false;
+              _lastSaveTime = now;
+              clearEmergencySnapshot();
+            }
           }).catch(() => {});
         }
       }
@@ -1887,14 +2118,16 @@
 
           if (shouldRestore) {
             currentProjectState.layers = snapLayers;
-            console.info('[AutoSave] Restored emergency snapshot — unsaved changes recovered');
+            console.info('[AutoSave] Restored emergency snapshot: unsaved changes recovered');
             if (typeof renderTimelineLayers === 'function') renderTimelineLayers();
             if (typeof syncEffectsRackUI === 'function') syncEffectsRackUI();
             if (typeof redrawComposition === 'function') redrawComposition('emergency-restore');
             // Immediately persist the recovered state to DB
-            _origSave(true).then(() => {
-              clearEmergencySnapshot();
-            });
+            _origSave(true).then((savedOk) => {
+              if (savedOk !== false) {
+                clearEmergencySnapshot();
+              }
+            }).catch(() => {});
           } else {
             clearEmergencySnapshot();
           }
@@ -1993,7 +2226,7 @@
         fps: currentActivePrecomp.fps || currentProjectState.fps || 60,
         defaultDuration: currentActivePrecomp.durationSec || currentProjectState.defaultDuration || 5,
         bgColor: currentActivePrecomp.bgColor || 'transparent',
-        motionBlur: (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object') ? currentActivePrecomp.motionBlur : { enabled: false, shutterAngle: 180, shutterPhase: -90, samples: 16 },
+        motionBlur: (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object') ? currentActivePrecomp.motionBlur : { enabled: false, shutterAngle: 180, shutterPhase: 0, samples: 16 },
         threeDEngine: currentActivePrecomp.threeDEngine || 'classic',
         ambientOcclusion: currentActivePrecomp.ambientOcclusion || 'disabled',
         shadowQuality: currentActivePrecomp.shadowQuality || 'disabled',
@@ -2658,7 +2891,9 @@
       const selectedDur = parseFloat(document.getElementById('dropdown-duration')?.dataset.value || '5');
       const selectedBg = modal.querySelector('.modal-color-swatches .modal-color-swatch.is-selected')?.dataset.val || 'transparent';
       const selectedMbAngle = parseFloat(document.getElementById('dropdown-mb-shutter-angle')?.dataset.value || '180');
-      const selectedMbPhase = parseFloat(document.getElementById('dropdown-mb-shutter-phase')?.dataset.value || '-90');
+      const rawMbPhaseVal = document.getElementById('dropdown-mb-shutter-phase')?.dataset.value;
+      const parsedMbPhaseVal = parseFloat(rawMbPhaseVal !== undefined && rawMbPhaseVal !== '' ? rawMbPhaseVal : '0');
+      const selectedMbPhase = !isNaN(parsedMbPhaseVal) ? parsedMbPhaseVal : 0;
       const selectedMbSamples = parseInt(document.getElementById('dropdown-mb-samples')?.dataset.value || '16', 10);
       const selected3dEngine = document.getElementById('dropdown-3d-engine')?.dataset.value || 'classic';
       const selectedAO = document.getElementById('dropdown-ambient-occlusion')?.dataset.value || 'disabled';
@@ -2857,13 +3092,13 @@
               }
               return window.FishDatabase.saveProject(proj);
             } else {
-              const safeRootLayers = (compositionStack && compositionStack.length > 0) ? compositionStack[0].layers : (currentProjectState.layers || []);
+              const safeRootLayers = resolveRootProjectLayers();
               return window.FishDatabase.saveProject(Object.assign({}, currentProjectState, { layers: safeRootLayers }));
             }
           }).catch(() => {
             try {
-              const safeRootLayers = (compositionStack && compositionStack.length > 0) ? compositionStack[0].layers : (currentProjectState.layers || []);
-              window.FishDatabase.saveProject(Object.assign({}, currentProjectState, { layers: safeRootLayers }));
+              const safeRootLayers = resolveRootProjectLayers();
+              window.FishDatabase.saveProject(Object.assign({}, currentProjectState, { layers: safeRootLayers })).catch(() => {});
             } catch (_) {}
           });
         }
@@ -3256,8 +3491,12 @@
         }, 1000);
       }
 
+      let dbLoadError = null;
       const dbProjectPromise = (idParam && window.FishDatabase)
-        ? window.FishDatabase.getProject(idParam).catch(() => null)
+        ? window.FishDatabase.getProject(idParam).catch(err => {
+            dbLoadError = err || new Error('Database getProject error');
+            return null;
+          })
         : Promise.resolve(null);
 
       try {
@@ -3266,73 +3505,90 @@
           await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
         }
 
-        let currentProject = fastProject;
+        // Only treat fastProject as a full project if it actually carries a layers array (never use Stage-3 metadata stub!)
+        let currentProject = (fastProject && Array.isArray(fastProject.layers)) ? fastProject : null;
         if (idParam && window.FishDatabase) {
           const dbProj = await dbProjectPromise;
-          if (dbProj) currentProject = dbProj;
-        // Fallback 1: check active project backup in localStorage
-        if (!currentProject && idParam) {
-          try {
-            const backupRaw = localStorage.getItem('oft_active_project_backup_' + idParam);
-            if (backupRaw) {
-              currentProject = JSON.parse(backupRaw);
-            }
-          } catch (_) {}
-        }
-        // Fallback 2: check emergency layers snapshot
-        if (!currentProject && idParam) {
-          try {
-            const snapRaw = localStorage.getItem('fishtool_emergency_layers');
-            if (snapRaw) {
-              const snap = JSON.parse(snapRaw);
-              if (snap && snap.projectId === idParam && Array.isArray(snap.layers)) {
-                currentProject = {
-                  id: idParam,
-                  name: nameParam || 'Project',
-                  aspectRatio: aspectParam || '16:9',
-                  resolution: resParam || '1080p',
-                  fps: fpsParam || '60',
-                  bgColor: bgParam || 'transparent',
-                  layers: snap.layers
-                };
-              }
-            }
-          } catch (_) {}
-        }
-        // Local project ID in URL but not found in DB
-        if (!currentProject && idParam) {
-          if (nameParam || aspectParam || resParam) {
-            currentProject = {
-              id: idParam,
-              name: nameParam || 'New_Project',
-              aspectRatio: aspectParam || '16:9',
-              resolution: resParam || '1080p',
-              fps: fpsParam || '60',
-              bgColor: bgParam || 'transparent',
-              layers: []
-            };
-            if (window.FishDatabase && typeof window.FishDatabase.saveProject === 'function') {
-              window.FishDatabase.saveProject(currentProject).catch(() => {});
-            }
-          } else {
-            currentProject = {
-              id: idParam,
-              name: 'Project',
-              aspectRatio: '16:9',
-              resolution: '1080p',
-              fps: '60',
-              bgColor: 'transparent',
-              layers: []
-            };
-            if (window.FishDatabase && typeof window.FishDatabase.saveProject === 'function') {
-              window.FishDatabase.saveProject(currentProject).catch(() => {});
-            }
+          if (dbProj) {
+            currentProject = dbProj;
           }
-        } else if (currentProject && window.FishDatabase && typeof window.FishDatabase.saveProject === 'function') {
-          // Re-sync recovered project into database
-          window.FishDatabase.saveProject(currentProject).catch(() => {});
+          // Fallback 1: check active project backup in localStorage (must contain layers array)
+          if (!currentProject && idParam) {
+            try {
+              const backupRaw = localStorage.getItem('oft_active_project_backup_' + idParam);
+              if (backupRaw) {
+                const parsedBk = JSON.parse(backupRaw);
+                if (parsedBk && Array.isArray(parsedBk.layers)) {
+                  currentProject = parsedBk;
+                }
+              }
+            } catch (_) {}
+          }
+          // Fallback 2: check emergency layers snapshot
+          if (!currentProject && idParam) {
+            try {
+              const snapRaw = localStorage.getItem('fishtool_emergency_layers');
+              if (snapRaw) {
+                const snap = JSON.parse(snapRaw);
+                if (snap && snap.projectId === idParam && Array.isArray(snap.layers)) {
+                  currentProject = {
+                    id: idParam,
+                    name: (fastProject && fastProject.name) || nameParam || 'Project',
+                    aspectRatio: (fastProject && fastProject.aspectRatio) || aspectParam || '16:9',
+                    resolution: (fastProject && fastProject.resolution) || resParam || '1080p',
+                    fps: (fastProject && fastProject.fps) || fpsParam || '60',
+                    bgColor: (fastProject && fastProject.bgColor) || bgParam || 'transparent',
+                    threeDEngine: snap.threeDEngine || 'classic',
+                    ambientOcclusion: snap.ambientOcclusion || 'disabled',
+                    shadowQuality: snap.shadowQuality || 'disabled',
+                    enableReflection: Boolean(snap.enableReflection),
+                    environmentMediaId: snap.environmentMediaId || null,
+                    environmentName: snap.environmentName || '',
+                    motionBlur: snap.motionBlur,
+                    markerNames: snap.markerNames,
+                    previewCacheEnabled: snap.previewCacheEnabled,
+                    layers: snap.layers
+                  };
+                }
+              }
+            } catch (_) {}
+          }
+
+          if (dbLoadError && !currentProject) {
+            // getProject threw a DB error: toast error and NEVER overwrite the existing project ID with layers: []!
+            _projectLoadFailed = true;
+            console.error('[Editor] Database error while loading project:', dbLoadError);
+            if (typeof window.showToast === 'function') {
+              window.showToast('Gagal memuat proyek dari database: penyimpanan terkunci atau bermasalah.', 'error');
+            }
+            currentProject = {
+              id: idParam,
+              name: (fastProject && fastProject.name) || nameParam || 'Project',
+              aspectRatio: (fastProject && fastProject.aspectRatio) || aspectParam || '16:9',
+              resolution: (fastProject && fastProject.resolution) || resParam || '1080p',
+              fps: (fastProject && fastProject.fps) || fpsParam || '60',
+              bgColor: (fastProject && fastProject.bgColor) || bgParam || 'transparent',
+              layers: []
+            };
+          } else if (!currentProject && idParam) {
+            // Local project ID in URL genuinely not found in DB
+            currentProject = {
+              id: idParam,
+              name: (fastProject && fastProject.name) || nameParam || (aspectParam || resParam ? 'New_Project' : 'Project'),
+              aspectRatio: (fastProject && fastProject.aspectRatio) || aspectParam || '16:9',
+              resolution: (fastProject && fastProject.resolution) || resParam || '1080p',
+              fps: (fastProject && fastProject.fps) || fpsParam || '60',
+              bgColor: (fastProject && fastProject.bgColor) || bgParam || 'transparent',
+              layers: []
+            };
+            if (!fastProject && window.FishDatabase && typeof window.FishDatabase.saveProject === 'function') {
+              window.FishDatabase.saveProject(currentProject).catch(() => {});
+            }
+          } else if (currentProject && !dbProj && Array.isArray(currentProject.layers) && window.FishDatabase && typeof window.FishDatabase.saveProject === 'function') {
+            // Re-sync recovered local backup project into database
+            window.FishDatabase.saveProject(currentProject).catch(() => {});
+          }
         }
-      }
 
       currentProjectState.id = idParam || (currentProject && currentProject.id) || '';
       currentProjectState.source = (currentProject && currentProject.source) || 'local';
@@ -3442,15 +3698,19 @@
         if (typeof l.opacity === 'number' && l.opacity > 1.0) {
           l.opacity = Number((l.opacity / 100).toFixed(2));
         }
-        if (l.type === 'shape' || l.shapeType || l.shapeProps || (l.id && (l.id.startsWith('layer_shape_') || l.id.startsWith('layer_solid_')))) {
+        if (!l.type && (l.shapeType || l.shapeProps || (l.id && (l.id.startsWith('layer_shape_') || l.id.startsWith('layer_solid_'))))) {
           l.type = 'shape';
+        }
+        if (l.type === 'shape') {
           if (!l.fillType) l.fillType = 'color';
           if (!l.shapeType) l.shapeType = 'rectangle';
           if (!l.shapeProps) l.shapeProps = { sizeX: Number(l.scaleW) || 300, sizeY: Number(l.scaleH) || 300 };
           if (!l.fillColor) l.fillColor = '#98ce7b';
         }
-        if (l.type === 'light' || (l.id && l.id.startsWith('layer_light_'))) {
+        if (!l.type && l.id && l.id.startsWith('layer_light_')) {
           l.type = 'light';
+        }
+        if (l.type === 'light') {
           if (!l.lightType) l.lightType = 'point';
           if (l.intensity === undefined) l.intensity = 100;
           if (l.radius === undefined) l.radius = 600;
@@ -3575,31 +3835,55 @@
             currentProjectState.thumbnail = exitThumb;
           }
 
-          if (currentProjectState.id) {
+          if (currentProjectState.id && !(_projectLoadFailed && (!Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0))) {
             try {
-              const activeProj = {
-                id: currentProjectState.id,
-                name: currentProjectState.name || 'New_Project',
-                aspectRatio: currentProjectState.aspectRatio || '16:9',
-                resolution: currentProjectState.resolution || '1080p',
-                fps: String(currentProjectState.fps || 60),
-                defaultDuration: currentProjectState.defaultDuration || 5,
-                bgColor: currentProjectState.bgColor || 'transparent',
-                layers: currentProjectState.layers || [],
-                beatmarks: currentProjectState.beatmarks || [],
-                pixelsPerSecond: window.currentPixelsPerSecond || 80,
-                thumbnail: currentProjectState.thumbnail || exitThumb || '',
-                updatedAt: new Date().toISOString()
-              };
-              localStorage.setItem('oft_active_project_backup_' + currentProjectState.id, JSON.stringify(activeProj));
+              const rootLayersForExit = resolveRootProjectLayers();
+              const clonedExitLayers = (window.UndoRedoManager && window.UndoRedoManager._safeClone)
+                ? window.UndoRedoManager._safeClone(rootLayersForExit)
+                : rootLayersForExit;
+              if (!Array.isArray(rootLayersForExit) || rootLayersForExit.length === 0 || (Array.isArray(clonedExitLayers) && clonedExitLayers.length > 0)) {
+                const clonedExitMb = currentProjectState.motionBlur
+                  ? (window.UndoRedoManager && window.UndoRedoManager._safeClone
+                      ? window.UndoRedoManager._safeClone(currentProjectState.motionBlur)
+                      : Object.assign({}, currentProjectState.motionBlur))
+                  : undefined;
+                const previewCacheFlag = typeof currentProjectState.previewCacheEnabled === 'boolean'
+                  ? currentProjectState.previewCacheEnabled
+                  : (typeof window.isPreviewCacheEnabled === 'boolean' ? window.isPreviewCacheEnabled : undefined);
+                const activeProj = {
+                  id: currentProjectState.id,
+                  name: currentProjectState.name || 'New_Project',
+                  aspectRatio: currentProjectState.aspectRatio || '16:9',
+                  resolution: currentProjectState.resolution || '1080p',
+                  fps: String(currentProjectState.fps || 60),
+                  defaultDuration: currentProjectState.defaultDuration || 5,
+                  bgColor: currentProjectState.bgColor || 'transparent',
+                  threeDEngine: currentProjectState.threeDEngine || 'classic',
+                  ambientOcclusion: currentProjectState.ambientOcclusion || 'disabled',
+                  shadowQuality: currentProjectState.shadowQuality || 'disabled',
+                  enableReflection: Boolean(currentProjectState.enableReflection),
+                  environmentMediaId: currentProjectState.environmentMediaId || null,
+                  environmentName: currentProjectState.environmentName || '',
+                  motionBlur: clonedExitMb,
+                  markerNames: (currentProjectState.markerNames && typeof currentProjectState.markerNames === 'object') ? Object.assign({}, currentProjectState.markerNames) : {},
+                  previewCacheEnabled: previewCacheFlag,
+                  layers: Array.isArray(clonedExitLayers) ? clonedExitLayers : [],
+                  beatmarks: Array.isArray(currentProjectState.beatmarks) ? [...currentProjectState.beatmarks] : [],
+                  pixelsPerSecond: window.currentPixelsPerSecond || 80,
+                  thumbnail: currentProjectState.thumbnail || exitThumb || '',
+                  updatedAt: new Date().toISOString()
+                };
+                localStorage.setItem('oft_active_project_backup_' + currentProjectState.id, JSON.stringify(activeProj));
+              }
             } catch (_) {}
           }
 
           try {
-            if (typeof window.teardownEditor === 'function') {
-              window.teardownEditor({ flushSave: true, revokeAllObjectUrls: true });
-            } else if (typeof saveCurrentProjectLayers === 'function') {
+            if (typeof saveCurrentProjectLayers === 'function') {
               await saveCurrentProjectLayers(true);
+            }
+            if (typeof window.teardownEditor === 'function') {
+              window.teardownEditor({ flushSave: false, revokeAllObjectUrls: true });
             }
           } catch (err) {
             console.warn('[Editor] Error flushing project before back navigation:', err);
@@ -4418,9 +4702,8 @@
           const hydrateLayer = (l) => {
             if (!l) return;
             let m = l.mediaId ? mediaMap.get(l.mediaId) : null;
-            if (!m && (l.type === 'video' || l.type === 'image' || l.type === 'audio')) {
-              m = projectMedias.find(item => item.name === l.name && item.type === l.type) ||
-                  (projectMedias.filter(item => item.type === l.type).length === 1 ? projectMedias.find(item => item.type === l.type) : null);
+            if (!m && l.name && (l.type === 'video' || l.type === 'image' || l.type === 'audio')) {
+              m = projectMedias.find(item => item && item.name === l.name && item.type === l.type) || null;
               if (m) l.mediaId = m.id;
             }
             if (m) {

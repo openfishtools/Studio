@@ -10,6 +10,7 @@
 
   // 1. Registry for modular effects plugins
   const registry = new Map();
+  const _effectErrorToastTimes = new Map();
 
   const FishEffectsRegistry = {
     /**
@@ -28,6 +29,19 @@
             originalRender.call(this, ctx, el, layer, bounds, fx, sec, opt);
           } catch (e) {
             console.warn('[Effect Render Error]', def.id, e);
+            const now = Date.now();
+            const lastToast = _effectErrorToastTimes.get(def.id) || 0;
+            if (now - lastToast > 5000) {
+              _effectErrorToastTimes.set(def.id, now);
+              if (typeof window !== 'undefined' && typeof window.showEditorToast === 'function') {
+                window.showEditorToast('Efek "' + (def.name || def.id) + '" gagal dirender: ' + (e && e.message ? e.message : 'Error'), 3500, 'error');
+              }
+            }
+            try {
+              if (ctx && el && bounds) {
+                ctx.drawImage(el, bounds.x || 0, bounds.y || 0, bounds.w || (ctx.canvas ? ctx.canvas.width : 100), bounds.h || (ctx.canvas ? ctx.canvas.height : 100));
+              }
+            } catch (_) {}
           }
         };
       }
@@ -531,7 +545,7 @@
       const dh = Math.max(1, Math.round(h));
       const ox = (dx !== undefined && !isNaN(dx)) ? Math.round(dx) : 0;
       const oy = (dy !== undefined && !isNaN(dy)) ? Math.round(dy) : 0;
-      if (r <= 0.5) {
+      if (r <= 0.05) {
         try { targetCtx.drawImage(srcEl, ox, oy, dw, dh); } catch (_) {}
         return;
       }
@@ -539,7 +553,7 @@
       // 1. Native Canvas2D Filter (Cleanest, Fastest, 100% Zero-Artifact Gaussian/Box Blur)
       if (this.isCanvasFilterSupported()) {
         targetCtx.save();
-        targetCtx.filter = `blur(${r.toFixed(1)}px)`;
+        targetCtx.filter = `blur(${r.toFixed(2)}px)`;
         try { targetCtx.drawImage(srcEl, ox, oy, dw, dh); } catch (_) {}
         targetCtx.restore();
         return;
@@ -992,10 +1006,9 @@
     },
 
     _chainScale() {
-      const w = (typeof window !== 'undefined') ? window : {};
-      const mb = w.FishMotionBlurEngine;
-      const q = (mb && typeof mb.getQuality === 'function') ? mb.getQuality() : null;
-      return (q && q.isDraft && !q.isExport) ? 0.5 : 1;
+      // Preview canvas buffer is already scaled directly by fitPreviewCanvasBox in Draft Mode;
+      // keep GPU chain 1:1 with the target bounds to avoid double downscaling.
+      return 1;
     },
 
     /**
@@ -1452,14 +1465,43 @@
     },
 
     renderCardHTML(fx, layer, activeProperty, currentSec) {
-      const def = FishEffectsRegistry.get(fx.type) || {
-        name: fx.name || 'Effect',
-        params: [
-          { id: 'param', label: 'Parameter', min: -100, max: 100, default: 0, unit: '%' }
-        ]
-      };
+      const def = FishEffectsRegistry.get(fx.type);
       const isExpanded = fx.isExpanded !== false;
       const isDisabled = !!fx.disabled;
+      if (!def) {
+        const missingTitle = fx.name || fx.type || 'Effect';
+        return `
+        <div class="effects-card fx-${fx.id} ${isExpanded ? 'is-expanded' : ''} ${isDisabled ? 'is-disabled' : ''}" data-effect-id="${fx.id}" data-effect-type="${fx.type || ''}">
+          <div class="effects-card-swipe-bg" aria-hidden="true">
+            <i class="fticon fticon-delete-beatmark effects-swipe-trash-icon" aria-hidden="true"></i>
+            <span class="effects-swipe-label">Delete</span>
+          </div>
+          <div class="effects-card-header">
+            <div class="effects-card-header-left">
+              <button type="button" class="effects-card-caret-btn" title="Toggle Expand" aria-label="Toggle Expand">
+                <i class="fticon fticon-toggle-controls effects-card-caret" aria-hidden="true"></i>
+              </button>
+              <span class="effects-card-title" tabindex="0">${missingTitle}</span>
+              <input type="text" class="effects-card-title-input is-hidden" value="${missingTitle}" spellcheck="false" maxlength="50" aria-label="Rename effect">
+            </div>
+            <div class="effects-card-actions">
+              <button type="button" class="effects-card-eye-btn ${isDisabled ? '' : 'is-active'}" title="Enable/Disable Effect" aria-label="Toggle Effect">
+                <i class='fticon fticon-toggle-effect' aria-hidden='true'></i>
+              </button>
+              <button type="button" class="effects-card-delete-btn" title="Remove Effect" aria-label="Delete">
+                <i class='fticon fticon-delete-beatmark' aria-hidden='true'></i>
+              </button>
+              <span class="effects-card-drag-handle" title="Drag to reorder" aria-label="Drag to reorder">
+                <i class='fticon fticon-drag-to-reorder' aria-hidden='true'></i>
+              </span>
+            </div>
+          </div>
+          <div class="effects-card-controls">
+            <div class="effects-control-row"><div class="fx-mobile-lock">Plugin efek "${fx.type}" tidak ditemukan atau gagal dimuat.</div></div>
+          </div>
+        </div>
+        `;
+      }
       const selectedProp = activeProperty || (typeof window !== 'undefined' && window.activeKeyframeProperty) || '';
       const ticksMarkup = getRulerTicksSVG();
 
@@ -1503,7 +1545,7 @@
 
       let eff = null;
       if (typeof window !== 'undefined' && typeof window.getLayerEffectivePropsAtTime === 'function' && layer) {
-        const sec = (currentSec !== undefined && currentSec !== null) ? currentSec : ((Math.abs(window.timelinePanX || 0)) / (window.currentPixelsPerSecond || 80));
+        const sec = (currentSec !== undefined && currentSec !== null) ? currentSec : (Math.max(0, -Math.min(0, window.timelinePanX || 0)) / (window.currentPixelsPerSecond || 80));
         eff = window.getLayerEffectivePropsAtTime(layer, sec);
       }
 
@@ -2497,9 +2539,13 @@
               }
             }, false);
             canvas.addEventListener('webglcontextrestored', () => {
+              this._sharedGLFailed = false;
               if (this._sharedGLState) {
                 this._sharedGLState.gl = null;
                 this._sharedGLState.gen++;
+              }
+              if (typeof window !== 'undefined' && typeof window.redrawComposition === 'function') {
+                window.redrawComposition('sharedEffectGLRestored');
               }
             }, false);
           }
@@ -2519,8 +2565,14 @@
             isWebGL2 = false;
             gl = canvas.getContext('webgl', ctxOpts) || canvas.getContext('experimental-webgl', ctxOpts);
           }
-          if (!gl || gl.isContextLost()) {
+          if (!gl) {
             this._sharedGLFailed = true;
+            return null;
+          }
+          if (gl.isContextLost()) {
+            if (!this._sharedGLState) {
+              this._sharedGLState = { canvas: canvas, gl: null, isWebGL2: isWebGL2, maxTexSize: 4096, gen: 1 };
+            }
             return null;
           }
 

@@ -15,6 +15,55 @@
   }
 
 
+    function getActiveCompDims() {
+      if (typeof window.getActiveCompDimensions === 'function') {
+        return window.getActiveCompDimensions(true);
+      }
+      const activePc = window.currentActivePrecomp;
+      if (activePc && activePc.mediaWidth > 0 && activePc.mediaHeight > 0) {
+        return [Math.round(Math.abs(activePc.mediaWidth)), Math.round(Math.abs(activePc.mediaHeight))];
+      }
+      const ps = (typeof currentProjectState !== 'undefined' && currentProjectState) ? currentProjectState : (window.currentProjectState || {});
+      if (typeof window.getProjectDimensions === 'function') {
+        return window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+      }
+      return [1920, 1080];
+    }
+
+    const _toastedExpressionErrors = new Set();
+    const _validatedExpressionCache = new Map();
+
+    function recordExpressionError(layer, propKey, err) {
+      if (!layer || !propKey) return;
+      const msg = (err && err.message) ? err.message : String(err || 'Expression error');
+      if (!layer._expressionErrors) {
+        Object.defineProperty(layer, '_expressionErrors', {
+          value: {},
+          enumerable: false,
+          configurable: true,
+          writable: true
+        });
+      }
+      layer._expressionErrors[propKey] = msg;
+      const dedupeKey = (layer.id || 'layer') + ':' + propKey + ':' + msg;
+      if (!_toastedExpressionErrors.has(dedupeKey)) {
+        if (_toastedExpressionErrors.size > 256) _toastedExpressionErrors.clear();
+        _toastedExpressionErrors.add(dedupeKey);
+        if (typeof window.showEditorToast === 'function') {
+          window.showEditorToast('Expression error (' + (layer.name || 'Layer') + ' - ' + propKey + '): ' + msg, 3500, 'error');
+        }
+      }
+    }
+
+    function clearExpressionError(layer, propKey) {
+      if (!layer || !propKey || !layer._expressionErrors) return;
+      if (layer._expressionErrors[propKey] !== undefined) {
+        const prevMsg = layer._expressionErrors[propKey];
+        delete layer._expressionErrors[propKey];
+        _toastedExpressionErrors.delete((layer.id || 'layer') + ':' + propKey + ':' + prevMsg);
+      }
+    }
+
     window.activeKeyframeProperty = 'move'; // 'move', 'rotate', 'scale', 'skew', etc.
     window.selectedLayerId = window.selectedLayerId || null;
     let isGraphOvershootEnabled = false;
@@ -277,9 +326,10 @@
         : layer;
 
       if (prop === 'move') {
+        const [compW, compH] = getActiveCompDims();
         return {
-          posX: layer.posX !== undefined ? layer.posX : (eff.posX !== undefined ? eff.posX : 540),
-          posY: layer.posY !== undefined ? layer.posY : (eff.posY !== undefined ? eff.posY : 960),
+          posX: layer.posX !== undefined ? layer.posX : (eff.posX !== undefined ? eff.posX : compW / 2),
+          posY: layer.posY !== undefined ? layer.posY : (eff.posY !== undefined ? eff.posY : compH / 2),
           posZ: layer.posZ !== undefined ? layer.posZ : (eff.posZ !== undefined ? eff.posZ : 0),
           anchorX: layer.anchorX !== undefined ? layer.anchorX : (eff.anchorX !== undefined ? eff.anchorX : 0),
           anchorY: layer.anchorY !== undefined ? layer.anchorY : (eff.anchorY !== undefined ? eff.anchorY : 0),
@@ -478,21 +528,33 @@
       return obj;
     }
 
+    const FX_META_KEYS = new Set(['id', 'type', 'name', 'isExpanded', 'disabled', 'min', 'max', 'step', 'unit']);
+
     function createEffectProxy(fx) {
       if (!fx) {
-        return createExpressionDummy();
+        throw new Error('Effect not found');
       }
       const isPoint = (fx.type === 'point-control' || fx.id === 'point-control' || (fx.point_x !== undefined && fx.point_y !== undefined));
       const isDropdown = (fx.type === 'dropdown-control' || fx.id === 'dropdown-control' || fx.menu !== undefined);
+      const isSlider = (fx.type === 'slider' || fx.type === 'slider-control' || fx.slider !== undefined || fx.value !== undefined);
 
       const proxyFn = function(paramNameOrIdx) {
+        if (paramNameOrIdx === undefined) {
+          if (isPoint) return [Number(fx.point_x) || 0, Number(fx.point_y) || 0];
+          if (isDropdown) {
+            const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type || 'dropdown-control') : null;
+            const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === 'menu') : null;
+            return wrapSelectParamValue(fx.menu, pDef);
+          }
+          if (isSlider) return fx.slider !== undefined ? fx.slider : (fx.value !== undefined ? fx.value : 0);
+        }
         if (isPoint) {
-          if (paramNameOrIdx === undefined || paramNameOrIdx === 'point' || paramNameOrIdx === 'Point' || paramNameOrIdx === 'value') {
+          if (paramNameOrIdx === 'point' || paramNameOrIdx === 'Point' || paramNameOrIdx === 'value') {
             return [Number(fx.point_x) || 0, Number(fx.point_y) || 0];
           }
         }
         if (isDropdown) {
-          if (paramNameOrIdx === undefined || paramNameOrIdx === 'menu' || paramNameOrIdx === 'Menu' || paramNameOrIdx === 'value' || paramNameOrIdx === 1) {
+          if (paramNameOrIdx === 'menu' || paramNameOrIdx === 'Menu' || paramNameOrIdx === 'value' || paramNameOrIdx === 1) {
             const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type || 'dropdown-control') : null;
             const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === 'menu') : null;
             return wrapSelectParamValue(fx.menu, pDef);
@@ -500,42 +562,53 @@
         }
         if (typeof paramNameOrIdx === 'number') {
           const pIds = (typeof getEffectParamIds === 'function') ? getEffectParamIds(fx) : [];
-          const pId = pIds[paramNameOrIdx - 1] || pIds[paramNameOrIdx];
-          const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type) : null;
-          const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === pId) : null;
-          if (pDef && pDef.type === 'select') {
-            return wrapSelectParamValue(fx[pId], pDef);
+          const pId = pIds[paramNameOrIdx - 1] || (paramNameOrIdx === 0 ? pIds[0] : undefined);
+          if (pId && fx[pId] !== undefined) {
+            const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type) : null;
+            const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === pId) : null;
+            if (pDef && pDef.type === 'select') {
+              return wrapSelectParamValue(fx[pId], pDef);
+            }
+            return fx[pId];
           }
-          return (pId && fx[pId] !== undefined) ? fx[pId] : (fx.slider !== undefined ? fx.slider : (fx.value !== undefined ? fx.value : 0));
+          if (paramNameOrIdx === 1 && isSlider) {
+            return fx.slider !== undefined ? fx.slider : (fx.value !== undefined ? fx.value : 0);
+          }
+          throw new Error('Unknown effect parameter "' + paramNameOrIdx + '" on effect "' + (fx.name || fx.type) + '"');
         }
         if (typeof paramNameOrIdx === 'string') {
-          const cleanKey = paramNameOrIdx.toLowerCase().replace(/[\s_-]/g, '');
-          if (cleanKey.includes('slider') || cleanKey.includes('adbeslidercontrol')) {
+          const lowerTrim = paramNameOrIdx.trim().toLowerCase();
+          const cleanKey = lowerTrim.replace(/[\s_-]/g, '');
+          if (isSlider && (lowerTrim === 'slider' || lowerTrim === 'value' || lowerTrim.startsWith('adbe slider control') || cleanKey === 'slider' || cleanKey.startsWith('adbeslidercontrol'))) {
             return fx.slider !== undefined ? fx.slider : (fx.value !== undefined ? fx.value : 0);
+          }
+          if (isPoint && (lowerTrim === 'point' || lowerTrim === 'value' || lowerTrim.startsWith('adbe point control'))) {
+            return [Number(fx.point_x) || 0, Number(fx.point_y) || 0];
           }
           if (isDropdown && (cleanKey === 'menu' || cleanKey.includes('dropdown') || cleanKey === 'value')) {
             const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type || 'dropdown-control') : null;
             const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === 'menu') : null;
             return wrapSelectParamValue(fx.menu, pDef);
           }
-          for (const key of Object.keys(fx)) {
-            if (key.toLowerCase().replace(/[\s_-]/g, '') === cleanKey) {
-              const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type) : null;
-              const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === key) : null;
-              if (pDef && pDef.type === 'select') {
-                return wrapSelectParamValue(fx[key], pDef);
-              }
-              return fx[key];
-            }
-          }
           const def = window.FishEffectsRegistry ? window.FishEffectsRegistry.get(fx.type) : null;
           if (def && Array.isArray(def.params)) {
-            const pDef = def.params.find(p => (p.label && p.label.toLowerCase().replace(/[\s_-]/g, '') === cleanKey) || p.id.toLowerCase().replace(/[\s_-]/g, '') === cleanKey);
+            const exactDef = def.params.find(p => p.id.toLowerCase() === lowerTrim || (p.label && p.label.toLowerCase() === lowerTrim));
+            const pDef = exactDef || def.params.find(p => (p.label && p.label.toLowerCase().replace(/[\s_-]/g, '') === cleanKey) || p.id.toLowerCase().replace(/[\s_-]/g, '') === cleanKey);
             if (pDef && fx[pDef.id] !== undefined) {
               if (pDef.type === 'select') {
                 return wrapSelectParamValue(fx[pDef.id], pDef);
               }
               return fx[pDef.id];
+            }
+          }
+          for (const key of Object.keys(fx)) {
+            if (FX_META_KEYS.has(key)) continue;
+            if (key.toLowerCase() === lowerTrim || key.toLowerCase().replace(/[\s_-]/g, '') === cleanKey) {
+              const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === key) : null;
+              if (pDef && pDef.type === 'select') {
+                return wrapSelectParamValue(fx[key], pDef);
+              }
+              return fx[key];
             }
           }
           // Check for coordinate pair (e.g. "Offset" -> [offset_x, offset_y], "Position" -> [posX, posY])
@@ -545,8 +618,8 @@
             [cleanKey + 'x', cleanKey + 'y']
           ];
           for (const [kX, kY] of pairKeys) {
-            const foundX = Object.keys(fx).find(k => k.toLowerCase().replace(/[\s_-]/g, '') === kX);
-            const foundY = Object.keys(fx).find(k => k.toLowerCase().replace(/[\s_-]/g, '') === kY);
+            const foundX = Object.keys(fx).find(k => !FX_META_KEYS.has(k) && k.toLowerCase().replace(/[\s_-]/g, '') === kX);
+            const foundY = Object.keys(fx).find(k => !FX_META_KEYS.has(k) && k.toLowerCase().replace(/[\s_-]/g, '') === kY);
             if (foundX && foundY && fx[foundX] !== undefined && fx[foundY] !== undefined) {
               return [Number(fx[foundX]) || 0, Number(fx[foundY]) || 0];
             }
@@ -561,9 +634,9 @@
             }
           }
         }
-        const pIds = (typeof getEffectParamIds === 'function') ? getEffectParamIds(fx) : [];
-        return (pIds[0] && fx[pIds[0]] !== undefined) ? fx[pIds[0]] : (fx.slider !== undefined ? fx.slider : (fx.value !== undefined ? fx.value : 0));
+        throw new Error('Unknown effect parameter "' + paramNameOrIdx + '" on effect "' + (fx.name || fx.type) + '"');
       };
+      proxyFn.param = proxyFn;
 
       Object.keys(fx).forEach(k => {
         proxyFn[k] = fx[k];
@@ -715,7 +788,7 @@
           }
         }
         if (!targetFx) {
-          return createExpressionDummy();
+          throw new Error('Effect "' + String(nameOrIndex) + '" not found on layer "' + ((lyr && lyr.name) || 'Layer') + '"');
         }
         return createEffectProxy(targetFx);
       };
@@ -740,14 +813,7 @@
           }
         }
         if (!otherLayer) {
-          if (!_cachedEmptyMarkerObj) _cachedEmptyMarkerObj = createMarkerObject([]);
-          const emptyProxy = Object.create(null);
-          emptyProxy.marker = _cachedEmptyMarkerObj;
-          emptyProxy.inPoint = 0;
-          emptyProxy.outPoint = 100;
-          emptyProxy.effect = () => createEffectProxy(null);
-          emptyProxy.transform = { position: [0, 0, 0], rotation: 0, scale: [100, 100], opacity: 100 };
-          return emptyProxy;
+          throw new Error('Layer "' + String(nameOrIndex) + '" not found in composition');
         }
         const otherInPoint = otherLayer.startSec !== undefined ? otherLayer.startSec : ((otherLayer.startPx || 0) / pps);
         const otherDur = otherLayer.durationSec !== undefined ? otherLayer.durationSec : ((otherLayer.widthPx || 320) / pps);
@@ -784,6 +850,9 @@
               return n === q || n.replace(/[\s_-]/g, '') === qClean || n.includes(q);
             });
           }
+          if (!target) {
+            throw new Error('Effect "' + String(fxName) + '" not found on layer "' + (otherLayer.name || 'Layer') + '"');
+          }
           return createEffectProxy(target);
         };
         Object.defineProperty(otherProxy, 'transform', {
@@ -810,6 +879,17 @@
     function runExpressionInSandbox(trimmed, val, isColor, baseProps, layer, currentSec, visited, layerPool) {
       const sandbox = window.FishExpressionSandbox;
       if (!sandbox || typeof sandbox.compile !== 'function' || _exprHostDepth >= 16) return undefined;
+      if (typeof sandbox.validate === 'function') {
+        let vRes = _validatedExpressionCache.get(trimmed);
+        if (!vRes) {
+          vRes = sandbox.validate(trimmed);
+          if (_validatedExpressionCache.size >= 512) _validatedExpressionCache.clear();
+          _validatedExpressionCache.set(trimmed, vRes);
+        }
+        if (!vRes.ok) {
+          throw new Error(vRes.error || vRes.reason || 'Syntax error in expression');
+        }
+      }
       const compiledFn = sandbox.compile(trimmed);
       if (!compiledFn) return undefined;
 
@@ -837,9 +917,22 @@
       slot.pool = pool;
       slot.pps = pps;
 
+      const compDims = getActiveCompDims();
+      const compState = (typeof window.getActiveCompState === 'function' ? window.getActiveCompState() : (window.currentActivePrecomp || currentProjectState)) || {};
+      const compFps = (typeof getProjectFps === 'function') ? Number(getProjectFps()) : (Number(compState.fps) || 60);
+      let maxLayerEnd = 0;
+      for (let i = 0; i < pool.length; i++) {
+        const pl = pool[i];
+        if (!pl) continue;
+        const ls = pl.startSec !== undefined ? pl.startSec : ((pl.startPx || 0) / pps);
+        const ld = pl.durationSec !== undefined ? pl.durationSec : ((pl.widthPx || 320) / pps);
+        if (ls + ld > maxLayerEnd) maxLayerEnd = ls + ld;
+      }
+      const compDuration = Math.max(maxLayerEnd, Number(compState.durationSec) || 0) || Number(compState.defaultDuration) || 5;
+
       const tl = slot.thisLayer;
-      tl.width = layer.mediaWidth || layer.widthPx || 1920;
-      tl.height = layer.mediaHeight || layer.heightPx || 1080;
+      tl.width = Math.abs(layer.mediaWidth || layer.scaleW || compDims[0]);
+      tl.height = Math.abs(layer.mediaHeight || layer.scaleH || compDims[1]);
       tl.index = index;
       tl.name = layer.name || 'Layer';
       tl.inPoint = inPoint;
@@ -848,15 +941,14 @@
       tl.time = currentSec;
 
       const tc = slot.thisComp;
-      const compDims = (typeof window.getProjectDimensions === 'function' && currentProjectState)
-        ? window.getProjectDimensions(currentProjectState.resolution || '1080p', currentProjectState.aspectRatio || '16:9')
-        : [1920, 1080];
       tc.numLayers = pool.length;
       tc.marker = getCompMarkerObject();
       tc.width = compDims[0] || 1920;
       tc.height = compDims[1] || 1080;
-      tc.frameRate = (currentProjectState && currentProjectState.fps) || 60;
-      tc.duration = (currentProjectState && currentProjectState.durationSec) || 5;
+      tc.frameRate = compFps || 60;
+      tc.fps = compFps || 60;
+      tc.frameDuration = 1 / (compFps || 60);
+      tc.duration = compDuration;
 
       const env = slot.env;
       env.time = currentSec;
@@ -869,8 +961,6 @@
       _exprHostDepth++;
       try {
         return sandbox.execute(compiledFn, env);
-      } catch (_) {
-        return undefined;
       } finally {
         slot.baseProps = null;
         slot.layer = null;
@@ -888,7 +978,8 @@
 
       let val;
       if (prop === 'move') {
-        val = [baseProps.posX !== undefined ? baseProps.posX : 540, baseProps.posY !== undefined ? baseProps.posY : 960, baseProps.posZ || 0];
+        const [compW, compH] = getActiveCompDims();
+        val = [baseProps.posX !== undefined ? baseProps.posX : compW / 2, baseProps.posY !== undefined ? baseProps.posY : compH / 2, baseProps.posZ || 0];
       } else if (prop === 'rotate') {
         val = baseProps.rotZ !== undefined ? baseProps.rotZ : (baseProps.rotation || 0);
       } else if (prop === 'scale') {
@@ -908,57 +999,57 @@
       }
 
       const result = runExpressionInSandbox(trimmed, val, false, baseProps, layer, currentSec, visited, layerPool);
-      if (result === undefined || result === null || (typeof result === 'number' && isNaN(result))) return;
+      if (result === undefined || result === null || (typeof result === 'number' && !Number.isFinite(result))) return;
 
       if (prop === 'move') {
         if (Array.isArray(result)) {
-          if (result[0] !== undefined && !isNaN(result[0])) baseProps.posX = Number(result[0]);
-          if (result[1] !== undefined && !isNaN(result[1])) baseProps.posY = Number(result[1]);
-          if (result[2] !== undefined && !isNaN(result[2])) baseProps.posZ = Number(result[2]);
+          if (result[0] !== undefined && Number.isFinite(Number(result[0]))) baseProps.posX = Number(result[0]);
+          if (result[1] !== undefined && Number.isFinite(Number(result[1]))) baseProps.posY = Number(result[1]);
+          if (result[2] !== undefined && Number.isFinite(Number(result[2]))) baseProps.posZ = Number(result[2]);
         } else if (typeof result === 'object' && result !== null) {
-          if (result.x !== undefined && !isNaN(result.x)) baseProps.posX = Number(result.x);
-          if (result.y !== undefined && !isNaN(result.y)) baseProps.posY = Number(result.y);
-          if (result.z !== undefined && !isNaN(result.z)) baseProps.posZ = Number(result.z);
-        } else if (typeof result === 'number' && !isNaN(result)) {
+          if (result.x !== undefined && Number.isFinite(Number(result.x))) baseProps.posX = Number(result.x);
+          if (result.y !== undefined && Number.isFinite(Number(result.y))) baseProps.posY = Number(result.y);
+          if (result.z !== undefined && Number.isFinite(Number(result.z))) baseProps.posZ = Number(result.z);
+        } else if (typeof result === 'number' && Number.isFinite(result)) {
           baseProps.posX = result;
         }
       } else if (prop === 'rotate') {
         const r = Number(Array.isArray(result) ? result[0] : result);
-        if (!isNaN(r)) {
+        if (Number.isFinite(r)) {
           baseProps.rotZ = r;
           baseProps.rotation = r;
         }
       } else if (prop === 'scale') {
         if (Array.isArray(result)) {
-          if (result[0] !== undefined && !isNaN(result[0])) baseProps.scaleW = Number(result[0]);
-          if (result[1] !== undefined && !isNaN(result[1])) baseProps.scaleH = Number(result[1]);
-        } else if (typeof result === 'number' && !isNaN(result)) {
+          if (result[0] !== undefined && Number.isFinite(Number(result[0]))) baseProps.scaleW = Number(result[0]);
+          if (result[1] !== undefined && Number.isFinite(Number(result[1]))) baseProps.scaleH = Number(result[1]);
+        } else if (typeof result === 'number' && Number.isFinite(result)) {
           baseProps.scaleW = result;
           baseProps.scaleH = result;
         }
       } else if (prop === 'skew') {
         if (Array.isArray(result)) {
-          if (result[0] !== undefined && !isNaN(result[0])) baseProps.skewX = Number(result[0]);
-          if (result[1] !== undefined && !isNaN(result[1])) baseProps.skewY = Number(result[1]);
+          if (result[0] !== undefined && Number.isFinite(Number(result[0]))) baseProps.skewX = Number(result[0]);
+          if (result[1] !== undefined && Number.isFinite(Number(result[1]))) baseProps.skewY = Number(result[1]);
         }
       } else if (prop === 'opacity') {
         const op = Number(result);
-        if (!isNaN(op)) {
+        if (Number.isFinite(op)) {
           baseProps.opacity = (op > 1.0) ? (op / 100) : Math.max(0, Math.min(1, op));
         }
       } else if (prop === 'volume') {
         const v = Number(Array.isArray(result) ? result[0] : result);
-        if (!isNaN(v)) {
+        if (Number.isFinite(v)) {
           baseProps.volume = Math.max(0, Math.min(2, v));
         }
       } else if (prop === 'speed') {
         const sp = Number(Array.isArray(result) ? result[0] : result);
-        if (!isNaN(sp)) {
+        if (Number.isFinite(sp)) {
           baseProps.speed = sp;
         }
       } else if (prop === 'timeRemap') {
         const tr = Number(Array.isArray(result) ? result[0] : result);
-        if (!isNaN(tr)) {
+        if (Number.isFinite(tr)) {
           baseProps.timeRemap = Math.max(0, tr);
         }
       }
@@ -1014,7 +1105,7 @@
       }
 
       const result = runExpressionInSandbox(trimmed, val, type === 'color', baseProps, layer, currentSec, visited, layerPool);
-      if (result === undefined || result === null || (typeof result === 'number' && isNaN(result))) return;
+      if (result === undefined || result === null || (typeof result === 'number' && !Number.isFinite(result))) return;
 
       // Coerce result according to parameter type
       if (type === 'color') {
@@ -1085,19 +1176,19 @@
         if (Array.isArray(result)) {
           const xVal = Number(result[0]);
           const yVal = Number(result[1]);
-          if (!isNaN(xVal)) fxEff[isYComponent ? partnerId : paramId] = xVal;
-          if (!isNaN(yVal)) fxEff[isYComponent ? paramId : partnerId] = yVal;
+          if (Number.isFinite(xVal)) fxEff[isYComponent ? partnerId : paramId] = xVal;
+          if (Number.isFinite(yVal)) fxEff[isYComponent ? paramId : partnerId] = yVal;
         } else if (typeof result === 'object' && result !== null) {
           const xVal = result.x !== undefined ? Number(result.x) : (result[0] !== undefined ? Number(result[0]) : NaN);
           const yVal = result.y !== undefined ? Number(result.y) : (result[1] !== undefined ? Number(result[1]) : NaN);
-          if (!isNaN(xVal)) fxEff[isYComponent ? partnerId : paramId] = xVal;
-          if (!isNaN(yVal)) fxEff[isYComponent ? paramId : partnerId] = yVal;
-        } else if (typeof result === 'number' && !isNaN(result)) {
+          if (Number.isFinite(xVal)) fxEff[isYComponent ? partnerId : paramId] = xVal;
+          if (Number.isFinite(yVal)) fxEff[isYComponent ? paramId : partnerId] = yVal;
+        } else if (typeof result === 'number' && Number.isFinite(result)) {
           fxEff[paramId] = result;
         }
       } else {
         let num = Number(Array.isArray(result) ? result[0] : result);
-        if (!isNaN(num)) {
+        if (Number.isFinite(num)) {
           if (paramDef && paramDef.min !== undefined && paramDef.max !== undefined) {
             num = Math.max(paramDef.min, Math.min(paramDef.max, num));
           }
@@ -1132,16 +1223,10 @@
     const _fxCamZoomScratch = {};
     function _maybeApplyFxCamScale(layer, props) {
       if (!window._fishFxApplyCamScaleToZoom || !layer || layer.type !== 'camera' || !props) return props;
-      const ps = window.currentProjectState;
-      let baseW = (ps && (ps._baseW || ps.baseW)) || 0;
-      let baseH = (ps && (ps._baseH || ps.baseH)) || 0;
-      if ((!baseW || !baseH) && ps && typeof window.getProjectDimensions === 'function' && ps.resolution && ps.aspectRatio) {
-        const dims = window.getProjectDimensions(ps.resolution, ps.aspectRatio);
-        if (dims && dims[0] && dims[1]) { baseW = dims[0]; baseH = dims[1]; }
-      }
+      const [baseW, baseH] = getActiveCompDims();
       if (!(baseW > 0 && baseH > 0)) return props;
-      const sw = (typeof props.scaleW === 'number' && !isNaN(props.scaleW)) ? props.scaleW : baseW;
-      const sh = (typeof props.scaleH === 'number' && !isNaN(props.scaleH)) ? props.scaleH : baseH;
+      const sw = (typeof props.scaleW === 'number' && Number.isFinite(props.scaleW)) ? props.scaleW : baseW;
+      const sh = (typeof props.scaleH === 'number' && Number.isFinite(props.scaleH)) ? props.scaleH : baseH;
       const invX = 1 / Math.max(0.01, Math.abs(sw) / baseW);
       const invY = 1 / Math.max(0.01, Math.abs(sh) / baseH);
       const invAvg = (invX + invY) * 0.5;
@@ -1164,12 +1249,14 @@
       if (!visited) visited = new Set();
       visited.add(layer.id);
 
+      const [compW, compH] = getActiveCompDims();
+
       const baseProps = {
         _currentSec: currentSec,
         _timeInClip: Math.max(0, currentSec - (layer.startSec !== undefined ? layer.startSec : 0)),
         is3D: !!layer.is3D,
-        posX: layer.posX !== undefined ? layer.posX : 540,
-        posY: layer.posY !== undefined ? layer.posY : 960,
+        posX: layer.posX !== undefined ? layer.posX : compW / 2,
+        posY: layer.posY !== undefined ? layer.posY : compH / 2,
         posZ: layer.posZ !== undefined ? layer.posZ : 0,
         anchorX: layer.anchorX || 0,
         anchorY: layer.anchorY || 0,
@@ -1437,12 +1524,17 @@
           pIds.forEach(pId => {
             const scopedKey = `${fxEff.id}:${pId}`;
             const builtInProps = ['move', 'scale', 'rotate', 'rotation', 'opacity', 'volume', 'origin', 'skew', 'speed', 'timeRemap', 'cameraZoom', 'cameraFocusDistance', 'cameraBlurAmount'];
-            const code = layer.expressions[scopedKey] || (idx === 0 && !builtInProps.includes(pId) && layer.expressions[pId] ? layer.expressions[pId] : null);
+            const hasScoped = Boolean(layer.expressions[scopedKey]);
+            const code = hasScoped ? layer.expressions[scopedKey] : (idx === 0 && !builtInProps.includes(pId) && layer.expressions[pId] ? layer.expressions[pId] : null);
+            const propKey = hasScoped ? scopedKey : pId;
             if (code && typeof code === 'string' && code.trim().length > 0) {
               try {
                 const pDef = def && Array.isArray(def.params) ? def.params.find(p => p.id === pId) : null;
                 evaluateEffectParamExpression(code, pId, fxEff, pDef, baseProps, layer, currentSec, visited, poolRef);
-              } catch (_) {}
+                clearExpressionError(layer, propKey);
+              } catch (err) {
+                recordExpressionError(layer, propKey, err);
+              }
             }
           });
         });
@@ -1469,18 +1561,22 @@
         ];
         for (const mapping of propMappings) {
           let code = null;
+          let matchedKey = mapping.target;
           for (const k of mapping.keys) {
             const raw = layer.expressions[k];
             if (raw && typeof raw === 'string' && raw.trim().length > 0) {
               code = raw;
+              matchedKey = k;
               break;
             }
           }
           if (code) {
             try {
               evaluateLayerExpression(code, mapping.target, baseProps, layer, currentSec, visited, pool);
+              clearExpressionError(layer, mapping.target);
+              if (matchedKey !== mapping.target) clearExpressionError(layer, matchedKey);
             } catch (err) {
-              // Silently catch frame evaluation errors
+              recordExpressionError(layer, mapping.target, err);
             }
           }
         }
@@ -1491,11 +1587,7 @@
         const parent = pool.find(l => l.id === layer.parentId);
         if (parent && !visited.has(parent.id)) {
           const parentEff = getLayerEffectivePropsAtTime(parent, currentSec, visited, pool);
-          const aspect = currentProjectState.aspectRatio || '16:9';
-          const res = currentProjectState.resolution || '1080p';
-          const baseDims = window.getProjectDimensions(res, aspect);
-          const baseW = (currentProjectState.width && currentProjectState.width > 0) ? currentProjectState.width : baseDims[0];
-          const baseH = (currentProjectState.height && currentProjectState.height > 0) ? currentProjectState.height : baseDims[1];
+          const [baseW, baseH] = getActiveCompDims();
 
           let bind = layer.parentBind;
           if (!bind) {
@@ -1634,8 +1726,8 @@
 
         baseProps.scaleW = baseW * animTf.scaleX;
         baseProps.scaleH = baseH * animTf.scaleY;
-        baseProps.posX = (baseProps.posX !== undefined ? baseProps.posX : 540) + animTf.offX;
-        baseProps.posY = (baseProps.posY !== undefined ? baseProps.posY : 960) + animTf.offY;
+        baseProps.posX = (baseProps.posX !== undefined ? baseProps.posX : compW / 2) + animTf.offX;
+        baseProps.posY = (baseProps.posY !== undefined ? baseProps.posY : compH / 2) + animTf.offY;
         if (animTf.alpha !== undefined && animTf.alpha < 1.0) {
           baseProps.opacity = (baseProps.opacity !== undefined ? baseProps.opacity : 1.0) * animTf.alpha;
         }
@@ -2382,8 +2474,13 @@
 
       function applyEasingAndConfigToKeyframes(newEasing, newConfig) {
         const targetId = window.selectedLayerId || (window.selectedLayerIds && window.selectedLayerIds.size > 0 ? [...window.selectedLayerIds][0] : null);
-        const layer = (currentProjectState.layers || []).find(l => l.id === targetId) || (currentProjectState.layers && currentProjectState.layers[0]);
-        if (!layer) return;
+        const layer = targetId ? (currentProjectState.layers || []).find(l => l.id === targetId) : null;
+        if (!layer) {
+          if (typeof window.showEditorToast === 'function') {
+            window.showEditorToast('Pilih layer terlebih dahulu untuk mengubah kurva Graph Editor.', 2500, 'error');
+          }
+          return;
+        }
         const prop = window.activeKeyframeProperty || 'move';
         const pps = window.currentPixelsPerSecond || 80;
         const currentSec = Math.abs(window.timelinePanX || 0) / pps;

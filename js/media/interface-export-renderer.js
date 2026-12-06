@@ -14,16 +14,20 @@
 
   var OUTPUT_RES_MAP = {
     mobile: {
+      '4K':    [2160, 3840],
       '2K':    [1440, 2560],
       '1080p': [1080, 1920],
       '720p':  [720, 1280],
-      '480p':  [480, 854]
+      '480p':  [480, 854],
+      '360p':  [360, 640]
     },
     desktop: {
+      '4K':    [3840, 2160],
       '2K':    [2560, 1440],
       '1080p': [1920, 1080],
       '720p':  [1280, 720],
-      '480p':  [854, 480]
+      '480p':  [854, 480],
+      '360p':  [640, 360]
     }
   };
 
@@ -64,8 +68,12 @@
 
   function getOutputDims(layout, resolution) {
     var mode = (layout === 'desktop') ? 'desktop' : 'mobile';
-    var resKey = (resolution && OUTPUT_RES_MAP[mode][resolution]) ? resolution : '1080p';
-    var pair = OUTPUT_RES_MAP[mode][resKey];
+    var pair = (resolution && OUTPUT_RES_MAP[mode][resolution]) ? OUTPUT_RES_MAP[mode][resolution] : null;
+    if (!pair && resolution && typeof window !== 'undefined' && window.RES_MAP && window.RES_MAP[resolution]) {
+      var ar = (mode === 'desktop') ? '16:9' : '9:16';
+      pair = window.RES_MAP[resolution][ar] || null;
+    }
+    if (!pair) pair = OUTPUT_RES_MAP[mode]['1080p'];
     var w = pair[0] - (pair[0] % 2);
     var h = pair[1] - (pair[1] % 2);
     return { w: w, h: h };

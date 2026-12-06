@@ -109,10 +109,14 @@
   let _imgTex = null;
   let _lutTex = null;
   let _glFailed = false;
+  let _warnedGLFail = false;
   let _scratchCanvas = null;
   let _scratchCtx = null;
 
   function initCurveGL() {
+    if (_gl && typeof _gl.isContextLost === 'function' && _gl.isContextLost()) {
+      _gl = null; _glProg = null; _posBuf = null; _uvBuf = null; _imgTex = null; _lutTex = null;
+    }
     if (_gl && _glProg) return true;
     if (_glFailed) return false;
     if (typeof document === 'undefined') return false;
@@ -120,6 +124,18 @@
     try {
       if (!_glCanvas) {
         _glCanvas = document.createElement('canvas');
+        _glCanvas.addEventListener('webglcontextlost', function(e) {
+          if (e && e.preventDefault) e.preventDefault();
+          _gl = null; _glProg = null; _posBuf = null; _uvBuf = null; _imgTex = null; _lutTex = null;
+        }, false);
+        _glCanvas.addEventListener('webglcontextrestored', function() {
+          _glFailed = false;
+          _warnedGLFail = false;
+          _gl = null; _glProg = null; _posBuf = null; _uvBuf = null; _imgTex = null; _lutTex = null;
+          if (typeof window !== 'undefined' && typeof window.redrawComposition === 'function') {
+            window.redrawComposition('curveGLRestored');
+          }
+        }, false);
       }
 
       const opts = {
@@ -346,8 +362,12 @@
               _scratchCanvas = document.createElement('canvas');
               _scratchCtx = _scratchCanvas.getContext('2d');
             }
-            const sw = Math.min(1920, el.videoWidth || el.naturalWidth || el.width || w);
-            const sh = Math.min(1080, el.videoHeight || el.naturalHeight || el.height || h);
+            const maxTex = (_gl && _gl.getParameter(_gl.MAX_TEXTURE_SIZE)) || 4096;
+            const rawW = el.videoWidth || el.naturalWidth || el.width || w;
+            const rawH = el.videoHeight || el.naturalHeight || el.height || h;
+            const sScale = Math.min(1, maxTex / Math.max(1, rawW, rawH));
+            const sw = Math.max(1, Math.round(rawW * sScale));
+            const sh = Math.max(1, Math.round(rawH * sScale));
             if (_scratchCanvas.width !== sw || _scratchCanvas.height !== sh) {
               _scratchCanvas.width = sw;
               _scratchCanvas.height = sh;
@@ -389,6 +409,10 @@
       }
 
       // Fallback direct draw
+      if (!_warnedGLFail && typeof window !== 'undefined' && typeof window.showEditorToast === 'function') {
+        _warnedGLFail = true;
+        window.showEditorToast('WebGL penuh/gagal pada efek Curve.', 3500, 'error');
+      }
       try { ctx.drawImage(el, x, y, w, h); } catch (_) {}
     }
   });

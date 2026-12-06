@@ -78,6 +78,7 @@
       this._taskQueue = [];
       this._isQueueRunning = false;
       this._progressListeners = new Set();
+      this._failedSources = new Map(); // `${sourceKey}|${modelId}` -> errMsg
 
       // RAM/VRAM Caches:
       // Photo: sourceKey -> ImageBitmap
@@ -128,6 +129,7 @@
           let idx = 0;
           const tryNext = () => {
             if (idx >= ORT_SOURCES.length) {
+              this._ortPromise = null;
               reject(new Error('ONNX Runtime Web failed to load from CDN.'));
               return;
             }
@@ -823,21 +825,71 @@
       try {
         const db = await this._dbPromise;
         if (!db) return;
-        const tx = db.transaction(STORE_FRAMES, 'readwrite');
-        const store = tx.objectStore(STORE_FRAMES);
-        store.delete(`photo_${sourceKey}`);
-        if (store.indexNames.contains('sourceKey')) {
-          const idx = store.index('sourceKey');
-          const req = idx.openKeyCursor(IDBKeyRange.only(sourceKey));
-          req.onsuccess = (e) => {
-            const cursor = e.target.result;
-            if (cursor) {
-              store.delete(cursor.primaryKey);
-              cursor.continue();
+        await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(STORE_FRAMES, 'readwrite');
+            const store = tx.objectStore(STORE_FRAMES);
+            store.delete(`photo_${sourceKey}`);
+            if (store.indexNames.contains('sourceKey')) {
+              const idx = store.index('sourceKey');
+              const req = idx.openKeyCursor(IDBKeyRange.only(sourceKey));
+              req.onsuccess = (e) => {
+                const cursor = e.target.result;
+                if (cursor) {
+                  store.delete(cursor.primaryKey);
+                  cursor.continue();
+                }
+              };
             }
-          };
-        }
+            tx.oncomplete = () => resolve();
+            tx.onerror = () => resolve();
+            tx.onabort = () => resolve();
+          } catch (_) {
+            resolve();
+          }
+        });
       } catch (_) {}
+    }
+
+    async _cleanupFailedTask(layer, sourceKey) {
+      const keysToClean = new Set();
+      if (sourceKey) keysToClean.add(sourceKey);
+      if (layer) {
+        delete layer._bgVideoDoneSig;
+        delete layer._bgCutoutBitmap;
+        delete layer._bgMaskCanvas;
+        delete layer._bgSrcElement;
+        layer._extractComplete = false;
+        layer._extractProgress = 0;
+        if (layer.mediaId) keysToClean.add(layer.mediaId);
+        if (layer.fillMediaId) keysToClean.add(layer.fillMediaId);
+        if (layer.dataUrl) keysToClean.add(layer.dataUrl);
+        if (layer.id) keysToClean.add(layer.id);
+      }
+      if (this._dbLoadingKeys) {
+        for (const k of keysToClean) this._dbLoadingKeys.delete(k);
+      }
+      for (const k of keysToClean) {
+        const pBmp = this._photoCutoutCache.get(k);
+        if (pBmp && typeof pBmp.close === 'function') {
+          try { pBmp.close(); } catch (_) {}
+        }
+        this._photoCutoutCache.delete(k);
+
+        const vMap = this._videoFrameCache.get(k);
+        if (vMap) {
+          for (const bmp of vMap.values()) {
+            if (bmp && typeof bmp.close === 'function') {
+              try { bmp.close(); } catch (_) {}
+            }
+            this._totalHotVideoBitmaps = Math.max(0, this._totalHotVideoBitmaps - 1);
+          }
+          vMap.clear();
+          this._videoFrameCache.delete(k);
+        }
+        this._persistedVideoFrames.delete(k);
+        await this._deleteSourceFramesFromDB(k);
+      }
     }
 
     /**
@@ -864,7 +916,9 @@
      * Signature of the range/model a video matting pass covers (invalidates when trimmed / retimed / model swapped).
      */
     _videoDoneSig(layer, modelId) {
-      return `${modelId}|${layer.sourceOffsetSec || 0}|${layer.durationSec !== undefined ? layer.durationSec : layer.widthPx}|${layer.speed || 1}`;
+      const trCount = (layer.keyframes && Array.isArray(layer.keyframes.timeRemap)) ? layer.keyframes.timeRemap.length : 0;
+      const spdCount = (layer.keyframes && Array.isArray(layer.keyframes.speed)) ? layer.keyframes.speed.length : 0;
+      return `${modelId}|${layer.sourceOffsetSec || 0}|${layer.durationSec !== undefined ? layer.durationSec : layer.widthPx}|${layer.speed || 1}|${layer.speedMode || 'standard'}|${trCount}|${spdCount}`;
     }
 
     /**
@@ -876,7 +930,20 @@
       delete layer._bgCutoutBitmap;
       delete layer._bgMaskCanvas;
       delete layer._bgSrcElement;
+      layer._bgRemovalError = null;
+      layer._bgRemovalErrorSig = null;
+      layer._extractComplete = false;
+      layer._extractProgress = 0;
       const sourceKey = (layer.mediaId || layer.dataUrl || layer.id);
+      for (const fKey of Array.from(this._failedSources.keys())) {
+        if (
+          (sourceKey && fKey.startsWith(sourceKey + '|')) ||
+          (layer.mediaId && fKey.startsWith(layer.mediaId + '|')) ||
+          (layer.id && fKey.startsWith(layer.id + '|'))
+        ) {
+          this._failedSources.delete(fKey);
+        }
+      }
       const releasePhotoKey = (k) => {
         if (!k) return;
         const bmp = this._photoCutoutCache.get(k);
@@ -884,6 +951,7 @@
           try { bmp.close(); } catch (_) {}
         }
         this._photoCutoutCache.delete(k);
+        if (this._dbLoadingKeys) this._dbLoadingKeys.delete(k);
         this._deleteSourceFramesFromDB(k);
       };
       const releaseVideoKey = (k) => {
@@ -954,6 +1022,9 @@
         task.cancelled = true;
         task.status = 'cancelled';
         this._activeTasks.delete(taskId);
+        if (task._layerRef || task.sourceKey) {
+          this._cleanupFailedTask(task._layerRef || null, task.sourceKey || null).catch(() => {});
+        }
         this._notifyProgress();
       }
     }
@@ -963,10 +1034,33 @@
      */
     async processLayer(layer, force = false) {
       if (!layer) return;
-      if (!this.isLayerMattingActive(layer) && !force) return;
+      if (!this.isLayerMattingActive(layer) && !force) {
+        layer._bgRemovalError = null;
+        layer._bgRemovalErrorSig = null;
+        return;
+      }
 
       const isVideo = (layer.type === 'video');
       const sourceKey = (layer.mediaId || layer.dataUrl || layer.id);
+      const eff = this.getLayerMattingEffect(layer);
+      const modelId = (eff && (eff.model || (eff.params && eff.params.model))) || 'rvm_mobilenetv3';
+      const errorSig = `${sourceKey}|${modelId}`;
+
+      // Reset error state when explicitly forced (user toggled BG removal / switched model / retried)
+      // or when model/source signature changed since the previous failure.
+      if (force || (layer._bgRemovalErrorSig && layer._bgRemovalErrorSig !== errorSig)) {
+        layer._bgRemovalError = null;
+        layer._bgRemovalErrorSig = null;
+        this._failedSources.delete(errorSig);
+      }
+
+      // Never re-queue endlessly every render frame if this (sourceKey, modelId) already failed
+      if (!force && ((layer._bgRemovalError && (!layer._bgRemovalErrorSig || layer._bgRemovalErrorSig === errorSig)) || this._failedSources.has(errorSig))) {
+        const prevErr = layer._bgRemovalError || this._failedSources.get(errorSig) || 'Processing failed';
+        layer._bgRemovalError = prevErr;
+        layer._bgRemovalErrorSig = errorSig;
+        return;
+      }
 
       // Check if already cached (bypass when forced)
       if (!force && !isVideo && this.getPhotoCutout(layer)) {
@@ -992,12 +1086,10 @@
       });
 
       const taskId = `task_${layer.id}_${Date.now()}`;
-      const eff = this.getLayerMattingEffect(layer);
-      const modelId = (eff && (eff.model || (eff.params && eff.params.model))) || 'rvm_mobilenetv3';
 
       // Video already fully matted for this exact range/model: the render loop calls processLayer()
       // every frame while a cutout is missing, so never re-queue a finished task.
-      if (!force && isVideo && layer._bgVideoDoneSig === this._videoDoneSig(layer, modelId)) return;
+      if (!force && isVideo && layer._extractComplete && layer._bgVideoDoneSig === this._videoDoneSig(layer, modelId)) return;
 
       let initialTotalFrames = 1;
       if (isVideo) {
@@ -1010,6 +1102,7 @@
       const task = {
         id: taskId,
         layerId: layer.id,
+        _layerRef: layer,
         sourceKey: sourceKey,
         layerName: layer.name || (isVideo ? 'Video Clip' : 'Photo Layer'),
         type: isVideo ? 'video' : 'photo',
@@ -1052,12 +1145,30 @@
           } else {
             await this._processPhotoTask(item);
           }
-          item.task.status = 'done';
-          item.task.percent = 100;
+          if (!item.task.cancelled) {
+            const okSig = `${item.sourceKey}|${item.modelId}`;
+            this._failedSources.delete(okSig);
+            item.layer._bgRemovalError = null;
+            item.layer._bgRemovalErrorSig = null;
+            item.task.status = 'done';
+            item.task.percent = 100;
+          }
         } catch (err) {
+          const errMsg = (err && err.message) ? err.message : String(err || 'Processing error');
+          const failSig = `${item.sourceKey}|${item.modelId}`;
           console.warn('[FishBgRemovalEngine] Task error:', err);
           item.task.status = 'error';
-          item.task.error = err.message || 'Processing error';
+          item.task.error = errMsg;
+          item.task.percent = 0;
+          item.layer._extractComplete = false;
+          item.layer._extractProgress = 0;
+          item.layer._bgRemovalError = errMsg;
+          item.layer._bgRemovalErrorSig = failSig;
+          this._failedSources.set(failSig, errMsg);
+          await this._cleanupFailedTask(item.layer, item.sourceKey);
+          if (typeof window !== 'undefined' && typeof window.showEditorToast === 'function') {
+            window.showEditorToast('AI Background Removal gagal: ' + errMsg, 4000, 'error');
+          }
         }
 
         this._notifyProgress();
@@ -1134,10 +1245,14 @@
       }
 
       if (!srcEl && (layer.mediaId || layer.fillMediaId) && window.FishDatabase && typeof window.FishDatabase.getMedia === 'function') {
+        let tempPhotoUrl = null;
         try {
           const m = await window.FishDatabase.getMedia(layer.mediaId || layer.fillMediaId);
           if (m && (m.dataUrl || m.blob || m.thumbUrl)) {
-            const url = m.dataUrl || (m.blob ? URL.createObjectURL(m.blob) : m.thumbUrl);
+            if (!m.dataUrl && m.blob) {
+              tempPhotoUrl = URL.createObjectURL(m.blob);
+            }
+            const url = m.dataUrl || tempPhotoUrl || m.thumbUrl;
             srcEl = await new Promise((resolve) => {
               const img = new Image();
               if (!url.startsWith('blob:') && !url.startsWith('data:')) img.crossOrigin = 'anonymous';
@@ -1146,13 +1261,27 @@
               img.src = url;
             });
           }
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          if (tempPhotoUrl) {
+            try { URL.revokeObjectURL(tempPhotoUrl); } catch (_) {}
+          }
+        }
       }
 
       if (!srcEl) throw new Error('Could not resolve photo source image.');
 
       const maskCanvas = await this.segmentSource(srcEl, modelId, sessionObj);
-      const cutout = await this.compositeCutout(srcEl, maskCanvas);
+      let cutout = null;
+      try {
+        cutout = await this.compositeCutout(srcEl, maskCanvas);
+      } finally {
+        if (maskCanvas) {
+          maskCanvas.width = 1;
+          maskCanvas.height = 1;
+        }
+      }
+      if (!cutout) throw new Error('Failed to composite photo cutout.');
 
       layer._bgCutoutBitmap = cutout;
       this._photoCutoutCache.set(sourceKey, cutout);
@@ -1213,6 +1342,7 @@
 
       // Resolve video URL for dedicated decoding element (or WebCodecs stream)
       let videoUrl = layer.dataUrl;
+      let tempVideoUrl = null;
       if (!videoUrl && window.FishDatabase && window.currentProjectState && window.currentProjectState.id) {
         try {
           const medias = await window.FishDatabase.getProjectMedia(window.currentProjectState.id);
@@ -1220,15 +1350,21 @@
           if (!m && layer.name) m = (medias || []).find(item => item.name === layer.name);
           if (m) {
             if (m.dataUrl) videoUrl = m.dataUrl;
-            else if (m.blob) videoUrl = URL.createObjectURL(m.blob);
+            else if (m.blob) {
+              tempVideoUrl = URL.createObjectURL(m.blob);
+              videoUrl = tempVideoUrl;
+            }
           }
         } catch (_) {}
       }
 
       const vsm = (typeof window !== 'undefined') ? window.VideoStreamManager : null;
       const vsmKey = (vsm && vsm.isSupported) ? vsm.getSourceKey(layer) : '';
+      const isNonMp4 = (typeof window !== 'undefined' && typeof window.isNonMp4FallbackContainer === 'function')
+        ? window.isNonMp4FallbackContainer(layer)
+        : false;
       let useVsm = false;
-      if (vsm && vsm.isSupported && vsmKey && videoUrl && !vsm.isFailed(vsmKey)) {
+      if (vsm && vsm.isSupported && !isNonMp4 && vsmKey && videoUrl && !vsm.isFailed(vsmKey)) {
         useVsm = await vsm.ensureLoaded(vsmKey, videoUrl);
       }
 
@@ -1236,51 +1372,64 @@
       let offCanvas = null;
       let offCtx = null;
 
-      if (!useVsm && videoUrl) {
-        decoderVideo = document.createElement('video');
-        decoderVideo.muted = true;
-        decoderVideo.playsInline = true;
-        decoderVideo.preload = 'auto';
-        decoderVideo.style.cssText = 'position:fixed;bottom:0;right:0;width:32px;height:32px;opacity:0.01;pointer-events:none;z-index:-9999;';
-        const mountPool = document.getElementById('editor-video-mount-pool') || document.body;
-        mountPool.appendChild(decoderVideo);
-        decoderVideo.src = videoUrl;
-
-        await new Promise(resolve => {
-          let ready = false;
-          const onReady = () => { if (!ready) { ready = true; cleanup(); resolve(); } };
-          const timer = setTimeout(() => { if (!ready) { ready = true; cleanup(); resolve(); } }, 2500);
-          const cleanup = () => {
-            clearTimeout(timer);
-            decoderVideo.removeEventListener('loadedmetadata', onReady);
-            decoderVideo.removeEventListener('loadeddata', onReady);
-            decoderVideo.removeEventListener('canplay', onReady);
-            decoderVideo.removeEventListener('error', onReady);
-          };
-          decoderVideo.addEventListener('loadedmetadata', onReady, { once: true });
-          decoderVideo.addEventListener('loadeddata', onReady, { once: true });
-          decoderVideo.addEventListener('canplay', onReady, { once: true });
-          decoderVideo.addEventListener('error', onReady, { once: true });
-        });
-
-        const vw = decoderVideo.videoWidth || layer.mediaWidth || 640;
-        const vh = decoderVideo.videoHeight || layer.mediaHeight || 360;
-        const maxDim = 960;
-        const scale = Math.min(1, maxDim / Math.max(vw, vh));
-        const targetW = Math.max(160, Math.round(vw * scale));
-        const targetH = Math.max(90, Math.round(vh * scale));
-
-        if (typeof OffscreenCanvas !== 'undefined') {
-          offCanvas = new OffscreenCanvas(targetW, targetH);
-        } else {
-          offCanvas = document.createElement('canvas');
-          offCanvas.width = targetW;
-          offCanvas.height = targetH;
-        }
-        offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
-      }
-
       try {
+        if (!useVsm && !videoUrl) {
+          throw new Error('Sumber video tidak ditemukan.');
+        }
+
+        if (!useVsm && videoUrl) {
+          decoderVideo = document.createElement('video');
+          decoderVideo.muted = true;
+          decoderVideo.playsInline = true;
+          decoderVideo.preload = 'auto';
+          decoderVideo.style.cssText = 'position:fixed;bottom:0;right:0;width:32px;height:32px;opacity:0.01;pointer-events:none;z-index:-9999;';
+          const mountPool = document.getElementById('editor-video-mount-pool') || document.body;
+          mountPool.appendChild(decoderVideo);
+          decoderVideo.src = videoUrl;
+
+          await new Promise(resolve => {
+            let ready = false;
+            const onReady = () => { if (!ready) { ready = true; cleanup(); resolve(); } };
+            const timer = setTimeout(() => { if (!ready) { ready = true; cleanup(); resolve(); } }, 2500);
+            const cleanup = () => {
+              clearTimeout(timer);
+              decoderVideo.removeEventListener('loadedmetadata', onReady);
+              decoderVideo.removeEventListener('loadeddata', onReady);
+              decoderVideo.removeEventListener('canplay', onReady);
+              decoderVideo.removeEventListener('error', onReady);
+            };
+            decoderVideo.addEventListener('loadedmetadata', onReady, { once: true });
+            decoderVideo.addEventListener('loadeddata', onReady, { once: true });
+            decoderVideo.addEventListener('canplay', onReady, { once: true });
+            decoderVideo.addEventListener('error', onReady, { once: true });
+          });
+
+          if (decoderVideo.error || decoderVideo.readyState < 1) {
+            throw new Error('Codec atau format video tidak dapat didekode.');
+          }
+
+          const vw = decoderVideo.videoWidth || layer.mediaWidth || 640;
+          const vh = decoderVideo.videoHeight || layer.mediaHeight || 360;
+          const maxDim = 960;
+          const scale = Math.min(1, maxDim / Math.max(vw, vh));
+          const targetW = Math.max(160, Math.round(vw * scale));
+          const targetH = Math.max(90, Math.round(vh * scale));
+
+          if (typeof OffscreenCanvas !== 'undefined') {
+            offCanvas = new OffscreenCanvas(targetW, targetH);
+          } else {
+            offCanvas = document.createElement('canvas');
+            offCanvas.width = targetW;
+            offCanvas.height = targetH;
+          }
+          offCtx = offCanvas.getContext('2d', { willReadFrequently: true });
+        }
+
+        let segmentedCount = 0;
+        let cachedCount = 0;
+        let consecutiveErrors = 0;
+        let lastSegError = null;
+
         // Process sequentially for temporal recurrent state stability
         for (let i = 0; i < totalFramesToProcess; i++) {
           if (task.cancelled) break;
@@ -1289,13 +1438,23 @@
           while (typeof window !== 'undefined' && (window.isTimelinePlaying || window._isScrubbingTimeline) && !task.cancelled) {
             await new Promise(r => setTimeout(r, 80));
           }
+          if (task.cancelled) break;
 
-          const timeInClip = (layer.sourceOffsetSec || 0) + (i / fps) * effSpeed;
+          const timelineSec = startSec + (i / fps);
+          let timeInClip = 0;
+          if (typeof window !== 'undefined' && window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function') {
+            timeInClip = window.VideoCompEngine.computeLayerClipTime(layer, timelineSec, pps);
+          } else if (effSpeed < 0) {
+            timeInClip = Math.max(0, (layer.sourceOffsetSec || 0) + Math.max(0, (durSec - (i / fps)) * Math.abs(effSpeed)));
+          } else {
+            timeInClip = Math.max(0, (layer.sourceOffsetSec || 0) + (i / fps) * effSpeed);
+          }
           const fIdx = Math.round(timeInClip * fps);
 
           // Skip if already extracted (either hot in VRAM or spilled to IndexedDB)
           const pSet = this._persistedVideoFrames.get(sourceKey);
           if (frameCache.has(fIdx) || (pSet && pSet.has(fIdx))) {
+            cachedCount++;
             task.currentFrame = i + 1;
             task.percent = Math.round(((i + 1) / totalFramesToProcess) * 100);
             layer._extractProgress = (i + 1) / totalFramesToProcess;
@@ -1345,36 +1504,60 @@
               try { decoderVideo.currentTime = targetTime; } catch (_) { onError(); }
             });
 
-            if (offCtx && offCanvas) {
-              offCtx.clearRect(0, 0, offCanvas.width, offCanvas.height);
-              offCtx.drawImage(decoderVideo, 0, 0, offCanvas.width, offCanvas.height);
-              rawFrame = offCanvas;
-            } else {
-              rawFrame = decoderVideo;
-            }
-          }
-
-          if (rawFrame) {
-            try {
-              const maskCanvas = await this.segmentSource(rawFrame, modelId, sessionObj);
-              const cutout = await this.compositeCutout(rawFrame, maskCanvas);
-              this._storeHotVideoBitmap(sourceKey, fIdx, cutout, true);
-            } catch (segErr) {
-              console.warn('[FishBgRemovalEngine] Frame segment error at', fIdx, segErr);
-            } finally {
-              if (rawFrameOwned && typeof rawFrame.close === 'function') {
-                try { rawFrame.close(); } catch (_) {}
+            if (!decoderVideo.error && decoderVideo.videoWidth > 0) {
+              if (offCtx && offCanvas) {
+                offCtx.clearRect(0, 0, offCanvas.width, offCanvas.height);
+                offCtx.drawImage(decoderVideo, 0, 0, offCanvas.width, offCanvas.height);
+                rawFrame = offCanvas;
+              } else {
+                rawFrame = decoderVideo;
               }
             }
           }
 
-          task.currentFrame = i + 1;
-          task.percent = Math.round(((i + 1) / totalFramesToProcess) * 100);
-          task.status = `Frame ${task.currentFrame}/${task.totalFrames} (${task.percent}%)`;
-          layer._extractProgress = (i + 1) / totalFramesToProcess;
-          if (i + 1 >= totalFramesToProcess) {
-            layer._extractComplete = true;
+          if (rawFrame) {
+            let maskCanvas = null;
+            try {
+              maskCanvas = await this.segmentSource(rawFrame, modelId, sessionObj);
+              const cutout = await this.compositeCutout(rawFrame, maskCanvas);
+              if (!cutout) throw new Error('Cutout frame kosong');
+              this._storeHotVideoBitmap(sourceKey, fIdx, cutout, true);
+              segmentedCount++;
+              consecutiveErrors = 0;
+            } catch (segErr) {
+              lastSegError = segErr;
+              consecutiveErrors++;
+              console.warn('[FishBgRemovalEngine] Frame segment error at', fIdx, segErr);
+              const errLower = String(segErr || '').toLowerCase();
+              if (
+                consecutiveErrors >= 3 ||
+                errLower.includes('memory') ||
+                errLower.includes('abort') ||
+                errLower.includes('out of bounds') ||
+                errLower.includes('session')
+              ) {
+                throw segErr;
+              }
+            } finally {
+              if (maskCanvas) {
+                maskCanvas.width = 1;
+                maskCanvas.height = 1;
+              }
+              if (rawFrameOwned && typeof rawFrame.close === 'function') {
+                try { rawFrame.close(); } catch (_) {}
+              }
+            }
+          } else {
+            consecutiveErrors++;
+            if (consecutiveErrors >= 5 && segmentedCount === 0 && cachedCount === 0) {
+              throw new Error('Gagal mengekstrak frame video untuk AI Background Removal.');
+            }
           }
+
+          task.currentFrame = i + 1;
+          task.percent = Math.min(99, Math.round(((i + 1) / totalFramesToProcess) * 100));
+          task.status = `Frame ${task.currentFrame}/${task.totalFrames} (${task.percent}%)`;
+          layer._extractProgress = Math.min(0.99, (i + 1) / totalFramesToProcess);
 
           // Notify progress every 2 frames or at completion
           if (i % 2 === 0 || i === totalFramesToProcess - 1) {
@@ -1389,25 +1572,46 @@
           // Yield to browser UI loop so scrubbing & playback remain 60 FPS smooth
           await yieldToUI(25);
         }
+
+        if (task.cancelled) {
+          await this._cleanupFailedTask(layer, sourceKey);
+          return;
+        }
+
+        if ((segmentedCount + cachedCount) === 0 || (lastSegError && segmentedCount === 0)) {
+          throw lastSegError || new Error('Tidak ada frame video yang berhasil diproses.');
+        }
+
+        layer._extractComplete = true;
+        layer._extractProgress = 1;
+        layer._bgVideoDoneSig = this._videoDoneSig(layer, modelId);
+        task.percent = 100;
+        task.status = 'done';
+        this._notifyProgress();
+        if (typeof window.redrawComposition === 'function') {
+          window.redrawComposition('bgRemovalDone');
+        }
       } finally {
         if (decoderVideo) {
           try {
+            decoderVideo.pause();
             decoderVideo.removeAttribute('src');
             decoderVideo.load();
             if (decoderVideo.parentNode) decoderVideo.parentNode.removeChild(decoderVideo);
           } catch (_) {}
           decoderVideo = null;
         }
-        if (!task.cancelled) {
-          layer._extractComplete = true;
-          layer._extractProgress = 1;
-          layer._bgVideoDoneSig = this._videoDoneSig(layer, modelId);
-          task.percent = 100;
-          task.status = 'done';
-          this._notifyProgress();
-          if (typeof window.redrawComposition === 'function') {
-            window.redrawComposition('bgRemovalDone');
-          }
+        if (offCanvas) {
+          try {
+            offCanvas.width = 1;
+            offCanvas.height = 1;
+          } catch (_) {}
+          offCanvas = null;
+          offCtx = null;
+        }
+        if (tempVideoUrl) {
+          try { URL.revokeObjectURL(tempVideoUrl); } catch (_) {}
+          tempVideoUrl = null;
         }
       }
     }

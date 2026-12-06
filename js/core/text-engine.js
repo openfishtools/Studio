@@ -49,15 +49,18 @@
     animStagger: 0.5,
     animTarget: 'character',    // 'character' | 'word' | 'line'
     animDuration: 0.8,          // legacy alias for animInDuration
-    animIn: 'none',             // 'none' | 'transform' | 'bounce' | 'overshoot' | 'fade' | 'typewriter' | 'glitch'
+    animIn: 'none',             // 'none' | 'linear' | 'ease_out' | 'ease_in_out' | 'overshoot' | 'bounce' | 'elastic' | 'glitch'
     animInDuration: 0.8,        // in seconds
     animMid: 'none',            // 'none' | 'linear' | 'smooth' | 'ping_pong' | 'loop' | 'random' | 'glitch'
     animMidDuration: 1.5,       // in seconds (cycle or sweep pacing)
     animMidStagger: 0.5,
     animMidOrder: 'ltr',        // 'rtl' | 'all' | 'ltr'
     animMidEase: 'ease_in_out',
-    animOut: 'none',            // 'none' | 'transform' | 'bounce' | 'overshoot' | 'fade' | 'typewriter' | 'glitch'
+    animOut: 'none',            // 'none' | 'linear' | 'ease_out' | 'ease_in_out' | 'overshoot' | 'bounce' | 'elastic' | 'glitch'
     animOutDuration: 0.6,       // in seconds
+    animOutDecay: 7.0,
+    animOutFreq: 3,
+    animOutAmplitude: 0.6,
     // Text Animator IN ("Animate From", active when animIn !== 'none')
     animPosX: 0,                // px offset at start of IN
     animPosY: 0,                // px
@@ -125,12 +128,31 @@
     custom: 1
   };
 
-  function normalizeAnimIn(anim) {
+  const VALID_IN_OUT_MODES = {
+    linear: 1,
+    ease_out: 1,
+    ease_in_out: 1,
+    overshoot: 1,
+    bounce: 1,
+    elastic: 1,
+    glitch: 1
+  };
+
+  function normalizeAnimIn(anim, legacyEase) {
     if (!anim || anim === 'none') return 'none';
-    if (anim === 'transform') return 'transform';
-    if (anim === 'bounce' || LEGACY_BOUNCE_IDS[anim]) return 'bounce';
-    if (anim === 'overshoot' || anim === 'typewriter' || anim === 'glitch' || anim === 'fade') return anim;
-    if (anim === 'fade_up' || anim === 'fade_down' || anim === 'wave' || anim === 'slide_out') return 'fade';
+    if (VALID_IN_OUT_MODES[anim]) return anim;
+    if (anim === 'back') return 'overshoot';
+    if (LEGACY_BOUNCE_IDS[anim]) return 'bounce';
+    if (anim === 'transform') {
+      if (legacyEase === 'linear') return 'linear';
+      if (legacyEase === 'ease_in_out') return 'ease_in_out';
+      if (legacyEase === 'back') return 'overshoot';
+      if (legacyEase === 'elastic') return 'elastic';
+      return 'ease_out';
+    }
+    if (anim === 'fade' || anim === 'fade_up' || anim === 'fade_down' || anim === 'wave' || anim === 'slide_out' || anim === 'typewriter') {
+      return 'ease_out';
+    }
     return 'none';
   }
 
@@ -146,18 +168,19 @@
     return 'none';
   }
 
-  function normalizeAnimOut(anim) {
-    return normalizeAnimIn(anim);
+  function normalizeAnimOut(anim, legacyEase) {
+    return normalizeAnimIn(anim, legacyEase);
   }
 
   const ANIMATION_IN_TYPES = [
-    { id: 'none',       label: 'None',       desc: 'Static crisp typography' },
-    { id: 'transform',  label: 'Transform',  desc: 'Smooth ease driven by From values' },
-    { id: 'bounce',     label: 'Bounce',     desc: 'Spring settle driven by the Animator values' },
-    { id: 'overshoot',  label: 'Overshoot',  desc: 'Ease with overshoot, driven by the Animator values' },
-    { id: 'fade',       label: 'Fade',       desc: 'Pure opacity fade-in' },
-    { id: 'typewriter', label: 'Typewriter', desc: 'Sequential character typing with cursor' },
-    { id: 'glitch',     label: 'Glitch',     desc: 'Digital displacement that settles' }
+    { id: 'none',        label: 'None',       desc: 'Static crisp typography' },
+    { id: 'linear',      label: 'Linear',     desc: 'Constant speed interpolation from From values' },
+    { id: 'ease_out',    label: 'Ease Out',   desc: 'Smooth exponential deceleration from From values' },
+    { id: 'ease_in_out', label: 'Easy Ease',  desc: 'Smooth acceleration and deceleration from From values' },
+    { id: 'overshoot',   label: 'Overshoot',  desc: 'Settles past rest and eases back, driven by From values' },
+    { id: 'bounce',      label: 'Bounce',     desc: 'Spring physics settle driven by From and Spring values' },
+    { id: 'elastic',     label: 'Elastic',    desc: 'Elastic oscillation settle driven by From values' },
+    { id: 'glitch',      label: 'Glitch',     desc: 'Stepped digital glitch interpolation from From values' }
   ];
 
   const ANIMATION_MID_TYPES = [
@@ -171,20 +194,17 @@
   ];
 
   const ANIMATION_OUT_TYPES = [
-    { id: 'none',       label: 'None',       desc: 'Static until end of clip' },
-    { id: 'transform',  label: 'Transform',  desc: 'Smooth exit driven by To values' },
-    { id: 'bounce',     label: 'Bounce',     desc: 'Spring exit driven by the Animator values' },
-    { id: 'overshoot',  label: 'Overshoot',  desc: 'Windup then exit, driven by the Animator values' },
-    { id: 'fade',       label: 'Fade',       desc: 'Pure opacity fade-out' },
-    { id: 'typewriter', label: 'Typewriter', desc: 'Sequential character vanish' },
-    { id: 'glitch',     label: 'Glitch',     desc: 'Digital displacement vanish' }
+    { id: 'none',        label: 'None',       desc: 'Static until end of clip' },
+    { id: 'linear',      label: 'Linear',     desc: 'Constant speed exit driven by To values' },
+    { id: 'ease_out',    label: 'Ease Out',   desc: 'Smooth exponential exit driven by To values' },
+    { id: 'ease_in_out', label: 'Easy Ease',  desc: 'Smooth acceleration and deceleration driven by To values' },
+    { id: 'overshoot',   label: 'Overshoot',  desc: 'Anticipation windup then exit, driven by To values' },
+    { id: 'bounce',      label: 'Bounce',     desc: 'Spring physics exit driven by To and Spring values' },
+    { id: 'elastic',     label: 'Elastic',    desc: 'Elastic windup exit driven by To values' },
+    { id: 'glitch',      label: 'Glitch',     desc: 'Stepped digital glitch interpolation to To values' }
   ];
 
   const ANIMATION_TYPES = ANIMATION_IN_TYPES;
-
-  // Range-based types: per-glyph IN/OUT window where the Text Animator applies
-  const UNIT_IN_TYPES  = { transform: 1, bounce: 1, overshoot: 1, fade: 1 };
-  const UNIT_OUT_TYPES = { transform: 1, bounce: 1, overshoot: 1, fade: 1 };
 
   // ─── Easing helpers (AE-style ease curves) ───────────────────────────────
   const clamp01 = (v) => (v < 0 ? 0 : (v > 1 ? 1 : v));
@@ -202,6 +222,23 @@
     back:        (x) => { const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); },
     elastic:     (x) => (x <= 0 ? 0 : (x >= 1 ? 1 : Math.pow(2, -10 * x) * Math.sin((x * 10 - 0.75) * (2 * Math.PI) / 3) + 1))
   };
+
+  function evalGlitchEase(u, seed) {
+    if (u <= 0) return 0;
+    if (u >= 1) return 1;
+    const steps = 14;
+    const q = Math.floor(u * steps);
+    const base = (q + 0.5) / steps;
+    const h1 = Math.sin((q + 1) * 9187.13 + seed * 1597.37);
+    const h2 = Math.cos((q + 1) * 4721.79 + seed * 883.19);
+    const env = Math.sin(u * Math.PI);
+    if (Math.abs(h1) > 0.58) {
+      return h1 > 0
+        ? clamp01(u + (1 - u) * (0.55 + 0.45 * Math.abs(h2)))
+        : clamp01(u * 0.15 * Math.abs(h2));
+    }
+    return clamp01(Math.round(clamp01(base + h2 * 0.38 * env) * 6) / 6);
+  }
 
   /**
    * Extra padding (unscaled px) so stroke / shadow / glow / long shadow never clip at buffer edge.
@@ -250,6 +287,14 @@
    * AE Range Selector model: total IN duration = spread (offset sweep) + per-unit duration.
    * Large per-unit duration vs small step => many glyphs animate simultaneously (smooth overlap).
    */
+  function resolveModeEaseKey(mode) {
+    if (mode === 'linear') return 'linear';
+    if (mode === 'ease_in_out') return 'ease_in_out';
+    if (mode === 'overshoot') return 'back';
+    if (mode === 'elastic') return 'elastic';
+    return 'ease_out';
+  }
+
   function buildAnimConfig(p, normIn, normOut, inDur, outDur, outStartSec, totalUnits, fontSize, resScale = 1, is3D = false, clipDur = 5, outCfg = null) {
     const inAll  = p.animInOrder === 'all';
     const midAll = p.animMidOrder === 'all';
@@ -275,41 +320,12 @@
     const safeClipDur = Math.max(0.2, Number(clipDur) || 5);
 
     const cfg = outCfg || {};
-    const aIn = fillAnimTarget(cfg.aIn, p.animPosX, p.animPosY, p.animPosZ, p.animRotX, p.animRotY, p.animRotation, p.animScale, p.animOpacity, p.animEase, resScale, is3D);
-    const aOut = fillAnimTarget(cfg.aOut, p.animOutPosX, p.animOutPosY, p.animOutPosZ, p.animOutRotX, p.animOutRotY, p.animOutRotation, p.animOutScale, p.animOutOpacity, p.animOutEase, resScale, is3D);
+    const inEaseKey = resolveModeEaseKey(normIn);
+    const outEaseKey = resolveModeEaseKey(normOut);
+    const aIn = fillAnimTarget(cfg.aIn, p.animPosX, p.animPosY, p.animPosZ, p.animRotX, p.animRotY, p.animRotation, p.animScale, p.animOpacity, inEaseKey, resScale, is3D);
+    const aOut = fillAnimTarget(cfg.aOut, p.animOutPosX, p.animOutPosY, p.animOutPosZ, p.animOutRotX, p.animOutRotY, p.animOutRotation, p.animOutScale, p.animOutOpacity, outEaseKey, resScale, is3D);
     const aMidIn = fillAnimTarget(cfg.aMidIn, p.animMidInPosX, p.animMidInPosY, p.animMidInPosZ, p.animMidInRotX, p.animMidInRotY, p.animMidInRotation, p.animMidInScale, p.animMidInOpacity, p.animMidEase, resScale, is3D);
     const aMidOut = fillAnimTarget(cfg.aMidOut, p.animMidOutPosX, p.animMidOutPosY, p.animMidOutPosZ, p.animMidOutRotX, p.animMidOutRotY, p.animMidOutRotation, p.animMidOutScale, p.animMidOutOpacity, p.animMidEase, resScale, is3D);
-
-    // Sensible preset defaults ONLY when all From/To sliders are untouched at neutral (0 / 100%).
-    // Opacity behaves 100% identically to Scale, Position, and Rotation: never forced unless
-    // the user sets Opacity < 100% (or explicitly selects the Fade preset).
-    if (normIn === 'bounce' && !aIn.active) {
-      aIn.active = true;
-      aIn.hasSpatial = true;
-      aIn.scl = 0.85;
-    } else if (normIn === 'overshoot' && !aIn.active) {
-      aIn.active = true;
-      aIn.hasSpatial = true;
-      aIn.scl = 0.80;
-    } else if (normIn === 'fade' && !aIn.hasOpacity) {
-      aIn.active = true;
-      aIn.op = 0.0;
-      aIn.hasOpacity = true;
-    }
-
-    if (normOut === 'bounce' && !aOut.active) {
-      aOut.active = true;
-      aOut.hasSpatial = true;
-      aOut.scl = 0.85;
-    } else if (normOut === 'overshoot' && !aOut.active) {
-      aOut.active = true;
-      aOut.hasSpatial = true;
-      aOut.scl = 0.80;
-    } else if (normOut === 'fade' && !aOut.hasOpacity) {
-      aOut.active = true;
-      aOut.op = 0.0;
-      aOut.hasOpacity = true;
-    }
 
     cfg.normIn = normIn;
     cfg.normMid = normMid;
@@ -338,6 +354,9 @@
     cfg.decay = Number(p.animDecay) > 0 ? Number(p.animDecay) : 7.0;
     cfg.freq = Number(p.animFreq) > 0 ? Number(p.animFreq) : 3;
     cfg.amp = Number(p.animAmplitude) > 0 ? Number(p.animAmplitude) : 0.6;
+    cfg.outDecay = Number(p.animOutDecay) > 0 ? Number(p.animOutDecay) : cfg.decay;
+    cfg.outFreq = Number(p.animOutFreq) > 0 ? Number(p.animOutFreq) : cfg.freq;
+    cfg.outAmp = Number(p.animOutAmplitude) > 0 ? Number(p.animOutAmplitude) : cfg.amp;
     cfg.speed = Number(p.animSpeed) || 1.0;
     cfg.aIn = aIn;
     cfg.aMidIn = aMidIn;
@@ -357,48 +376,34 @@
       st.scaleX = 1; st.scaleY = 1; st.alpha = 1;
       st.rotX = 0; st.rotY = 0; st.rot = 0;
     }
-    const { normIn, normMid, normOut, fontSize } = cfg;
-    let amtIn = 0;      // Unified IN factor: 1 = full "From" state, 0 = rest (drives Pos, Rot, Scale, AND Opacity!)
-    let amtOut = 0;     // Unified OUT factor: 0 = rest, 1 = full "To" state (drives Pos, Rot, Scale, AND Opacity!)
+    const { normIn, normMid, normOut } = cfg;
+    let amtIn = 0;      // Unified IN factor: 1 = full "From" state, 0 = rest (drives Pos, Rot, Scale, and Opacity)
+    let amtOut = 0;     // Unified OUT factor: 0 = rest, 1 = full "To" state (drives Pos, Rot, Scale, and Opacity)
     const idxIn  = cfg.inAll  ? 0 : (cfg.inRtl  ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex);
     const idxMid = cfg.midAll ? 0 : (cfg.midRtl ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex);
     const idxOut = cfg.outAll ? 0 : (cfg.outRtl ? Math.max(0, cfg.totalUnits - 1 - animIndex) : animIndex);
 
-    // 1. IN (strictly active ONLY when normIn !== 'none')
-    if (normIn !== 'none') {
+    // 1. IN (strictly active ONLY when normIn !== 'none' and user From parameters are non-neutral)
+    if (normIn !== 'none' && cfg.aIn.active) {
       const t = sec - cfg.inStep * idxIn;
       const d = cfg.inUnitDur;
-      const u = clamp01(t / d);
-
-      if (normIn === 'glitch') {
-        if (sec < cfg.inDur) {
-          const k = 1 - smoothstep(0.4, 1, sec / cfg.inDur);
-          const quant = Math.floor(sec * 18);
-          const hash  = Math.sin(quant * 9999 + charIndex * 1337);
-          const hash2 = Math.cos(quant * 4321 + charIndex * 777);
-          if (Math.abs(hash) > 0.45) {
-            st.offX += hash * fontSize * 0.15 * k;
-            st.offY += hash2 * fontSize * 0.08 * k;
-            st.alpha *= 1 - (1 - (0.55 + Math.abs(hash) * 0.45)) * k;
-            st.scaleX *= 1.0 + hash * 0.08 * k;
-          }
-          if (!cfg.aIn.active) {
-            st.alpha *= smoothstep(0, 0.15, sec / cfg.inDur);
-          }
+      if (t <= 0) {
+        amtIn = 1.0;
+      } else if (t >= d - 1e-6) {
+        amtIn = 0.0;
+      } else {
+        const u = clamp01(t / d);
+        if (normIn === 'bounce') {
+          const tail = 1 - smoothstep(0.5, 1, u);
+          const spring = Math.cos(cfg.freq * t * 2 * Math.PI) / Math.exp(cfg.decay * t);
+          const k = spring >= 0 ? 1 : Math.min(2, cfg.amp / 0.6);
+          amtIn = spring * k * tail;
+        } else if (normIn === 'glitch') {
+          const seedIn = cfg.inAll ? 0 : charIndex;
+          amtIn = 1.0 - evalGlitchEase(u, seedIn);
+        } else {
+          amtIn = 1.0 - cfg.aIn.ease(u);
         }
-        if (cfg.aIn.active) {
-          amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : (1.0 - cfg.aIn.ease(u)));
-        }
-      } else if (normIn === 'bounce') {
-        const tail = 1 - smoothstep(0.5, 1, u);
-        const spring = Math.cos(cfg.freq * Math.max(0, t) * 2 * Math.PI) / Math.exp(cfg.decay * Math.max(0, t));
-        const k = spring >= 0 ? 1 : Math.min(2, cfg.amp / 0.6);
-        amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : spring * k * tail);
-      } else if (normIn === 'overshoot') {
-        const ez = TEXT_EASES.back;
-        amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : (1.0 - ez(u)));
-      } else if (cfg.aIn.active) {
-        amtIn = (t <= 0) ? 1.0 : (t >= d ? 0.0 : (1.0 - cfg.aIn.ease(u)));
       }
     }
 
@@ -461,48 +466,35 @@
       }
     }
 
-    // 3. OUT (strictly active ONLY when normOut !== 'none', additive on top of IN + MIDDLE)
-    if (normOut !== 'none' && normOut !== 'typewriter' && sec >= cfg.outStartSec) {
+    // 3. OUT (strictly active ONLY when normOut !== 'none' and user To parameters are non-neutral, additive on top of IN + MIDDLE)
+    if (normOut !== 'none' && cfg.aOut.active && sec >= cfg.outStartSec) {
       const tOut = (sec - cfg.outStartSec) - idxOut * cfg.outStep;
       const d = cfg.outUnitDur;
       if (tOut > 0) {
-        const uOut = clamp01(tOut / d);
-        if (normOut === 'glitch') {
-          if (tOut < d) {
-            const quant = Math.floor(tOut * 20);
-            const hash = Math.sin(quant * 9999 + charIndex * 1337);
-            const hash2 = Math.cos(quant * 4321 + charIndex * 777);
-            if (Math.abs(hash) > 0.35) {
-              st.offX += hash * fontSize * 0.2;
-              st.offY += hash2 * fontSize * 0.12;
-              st.scaleX *= 1.0 + hash * 0.1;
-            }
-          }
-          if (!cfg.aOut.active) {
-            st.alpha *= (tOut >= d) ? 0 : Math.max(0, 1.0 - Math.pow(uOut, 1.3));
-          } else {
-            amtOut = (tOut >= d) ? 1.0 : (1.0 - cfg.aOut.ease(1.0 - uOut));
-          }
-        } else if (normOut === 'bounce') {
-          if (tOut >= d) {
-            amtOut = 1.0;
-          } else {
+        if (tOut >= d - 1e-6) {
+          amtOut = 1.0;
+        } else {
+          const uOut = clamp01(tOut / d);
+          if (normOut === 'bounce') {
             const uRem = 1.0 - uOut;
             const tRem = Math.max(0, d - tOut);
             const tail = 1 - smoothstep(0.5, 1, uRem);
-            const spring = Math.cos(cfg.freq * tRem * 2 * Math.PI) / Math.exp(cfg.decay * tRem);
-            const k = spring >= 0 ? 1 : Math.min(2, cfg.amp / 0.6);
+            const spring = Math.cos(cfg.outFreq * tRem * 2 * Math.PI) / Math.exp(cfg.outDecay * tRem);
+            const k = spring >= 0 ? 1 : Math.min(2, cfg.outAmp / 0.6);
             amtOut = spring * k * tail;
+          } else if (normOut === 'glitch') {
+            const seedOut = cfg.outAll ? 0 : charIndex;
+            amtOut = evalGlitchEase(uOut, seedOut + 37);
+          } else if (normOut === 'overshoot' || normOut === 'elastic') {
+            amtOut = 1.0 - cfg.aOut.ease(1.0 - uOut);
+          } else {
+            amtOut = cfg.aOut.ease(uOut);
           }
-        } else if (normOut === 'overshoot') {
-          amtOut = (tOut >= d) ? 1.0 : (1.0 - TEXT_EASES.back(1.0 - uOut));
-        } else if (cfg.aOut.active) {
-          amtOut = (tOut >= d) ? 1.0 : (1.0 - cfg.aOut.ease(1.0 - uOut));
         }
       }
     }
 
-    // Apply IN ("From") and OUT ("To") offsets uniformly across Position, Rotation, Scale, AND Opacity
+    // Apply IN ("From") and OUT ("To") offsets uniformly across Position, Rotation, Scale, and Opacity
     const A = cfg.aIn, O = cfg.aOut;
     if (normIn !== 'none' && A.active) {
       if (amtIn !== 0) {
@@ -517,7 +509,9 @@
       }
       if (A.hasOpacity) {
         const tIn = sec - cfg.inStep * idxIn;
-        const amtOpIn = (normIn === 'bounce' && tIn > 0 && cfg.freq * tIn >= 0.25) ? 0.0 : clamp01(amtIn);
+        const uIn = clamp01(tIn / cfg.inUnitDur);
+        const settledIn = (normIn === 'bounce' && tIn > 0 && cfg.freq * tIn >= 0.25) || (normIn === 'elastic' && uIn >= 0.225);
+        const amtOpIn = settledIn ? 0.0 : clamp01(amtIn);
         st.alpha *= clamp01(1.0 + (A.op - 1.0) * amtOpIn);
       }
     }
@@ -533,8 +527,11 @@
         st.scaleX *= sc; st.scaleY *= sc;
       }
       if (O.hasOpacity) {
-        const tRem = cfg.outUnitDur - ((sec - cfg.outStartSec) - idxOut * cfg.outStep);
-        const amtOpOut = (normOut === 'bounce' && tRem > 0 && cfg.freq * tRem >= 0.25) ? 0.0 : clamp01(amtOut);
+        const tOut = (sec - cfg.outStartSec) - idxOut * cfg.outStep;
+        const tRem = cfg.outUnitDur - tOut;
+        const uRem = clamp01(tRem / cfg.outUnitDur);
+        const settledOut = (normOut === 'bounce' && tRem > 0 && cfg.outFreq * tRem >= 0.25) || (normOut === 'elastic' && uRem >= 0.225);
+        const amtOpOut = settledOut ? 0.0 : clamp01(amtOut);
         st.alpha *= clamp01(1.0 + (O.op - 1.0) * amtOpOut);
       }
     }
@@ -566,6 +563,31 @@
         _textPresetRegistry[existing] = preset;
       } else {
         _textPresetRegistry.push(preset);
+      }
+    }
+
+    static unregisterPreset(presetId) {
+      if (!presetId) return false;
+      const idx = _textPresetRegistry.findIndex(p => p.id === presetId && p.isUserSaved);
+      if (idx >= 0) {
+        _textPresetRegistry.splice(idx, 1);
+        return true;
+      }
+      return false;
+    }
+
+    static setUserPresets(list) {
+      for (let i = _textPresetRegistry.length - 1; i >= 0; i--) {
+        if (_textPresetRegistry[i] && _textPresetRegistry[i].isUserSaved) {
+          _textPresetRegistry.splice(i, 1);
+        }
+      }
+      if (Array.isArray(list)) {
+        list.forEach(item => {
+          if (item && item.id) {
+            _textPresetRegistry.push(Object.assign({}, item, { isUserSaved: true }));
+          }
+        });
       }
     }
 
@@ -735,17 +757,17 @@
       }
 
       const effectiveAnimIn = p.animIn || (p.animation && p.animation !== 'none' ? p.animation : 'none');
-      const normIn = normalizeAnimIn(effectiveAnimIn);
+      const normIn = normalizeAnimIn(effectiveAnimIn, p.animEase);
       const inDur = Math.max(0.1, Number(p.animInDuration || p.animDuration) || 0.8);
 
       const normMid = normalizeAnimMid(p.animMid || 'none');
 
       const effectiveAnimOut = p.animOut || 'none';
-      const normOut = normalizeAnimOut(effectiveAnimOut);
+      const normOut = normalizeAnimOut(effectiveAnimOut, p.animOutEase);
       const outDur = Math.max(0.1, Number(p.animOutDuration) || 0.6);
       const outStartSec = Math.max(inDur, clipDur - outDur);
 
-      const isContinuous = (normIn === 'glitch' || normOut === 'glitch' || normMid !== 'none');
+      const isContinuous = (normMid !== 'none');
       const projFps = (typeof window.getProjectFps === 'function') ? window.getProjectFps() : 60;
       const quant = Math.max(30, Math.round(projFps * 2));
       const timeKey = isSubSample
@@ -993,21 +1015,6 @@
       // same body serves the single pass and every motion-blur sub-sample).
       const drawFrame = (ctx, localSec, useSprites = false) => {
       globalCharIndex = 0;
-      // Typewriter IN progress
-      let isTypewriter = (normIn === 'typewriter' || p.animation === 'typewriter');
-      let visibleChars = totalChars;
-      if (isTypewriter) {
-        const prog = Math.min(1.0, Math.max(0, localSec / inDur));
-        visibleChars = Math.floor(prog * totalChars);
-      }
-
-      // Typewriter OUT: chars vanish right-to-left using global progress (no per-char stagger)
-      let isTypewriterOut = (normOut === 'typewriter');
-      let visibleCharsOut = totalChars;
-      if (isTypewriterOut && localSec >= outStartSec) {
-        const outProg = Math.min(1.0, (localSec - outStartSec) / outDur);
-        visibleCharsOut = Math.floor((1 - outProg) * totalChars);
-      }
 
       // 1. Draw Badge Background Pill / Box if enabled
       if (p.badgeEnabled) {
@@ -1021,11 +1028,19 @@
         let badgeAlpha = 1.0;
         if (normIn !== 'none' && animCfg.aIn.hasOpacity && localSec < inDur) {
           const uB = clamp01(localSec / inDur);
-          badgeAlpha *= clamp01(1.0 + (animCfg.aIn.op - 1.0) * (1.0 - animCfg.aIn.ease(uB)));
+          const wBIn = (normIn === 'glitch')
+            ? (1.0 - evalGlitchEase(uB, 0))
+            : (1.0 - animCfg.aIn.ease(uB));
+          badgeAlpha *= clamp01(1.0 + (animCfg.aIn.op - 1.0) * wBIn);
         }
         if (normOut !== 'none' && animCfg.aOut.hasOpacity && localSec >= outStartSec) {
           const uBOut = clamp01((localSec - outStartSec) / outDur);
-          badgeAlpha *= clamp01(1.0 + (animCfg.aOut.op - 1.0) * (1.0 - animCfg.aOut.ease(1.0 - uBOut)));
+          const wBOut = (normOut === 'glitch')
+            ? evalGlitchEase(uBOut, 37)
+            : ((normOut === 'overshoot' || normOut === 'elastic')
+                ? clamp01(1.0 - animCfg.aOut.ease(1.0 - uBOut))
+                : clamp01(animCfg.aOut.ease(uBOut)));
+          badgeAlpha *= clamp01(1.0 + (animCfg.aOut.op - 1.0) * wBOut);
         }
         ctx.globalAlpha = badgeAlpha;
 
@@ -1072,16 +1087,6 @@
           const ch = line[i];
           const chW = charWidths[i];
           const charIndex = globalCharIndex++;
-
-          // Skip invisible characters in typewriter IN
-          if (isTypewriter && charIndex > visibleChars) {
-            continue;
-          }
-          // Typewriter OUT: hide chars from end
-          if (isTypewriterOut && charIndex >= visibleCharsOut) {
-            curX += chW;
-            continue;
-          }
 
           // Unified glyph animation (IN + MIDDLE + OUT) with Classic 3D perspective support
           const animIndex = unitIndexByChar[charIndex] !== undefined ? unitIndexByChar[charIndex] : charIndex;
@@ -1155,17 +1160,6 @@
           ctx.restore();
 
           curX += chW;
-        }
-
-        // Draw Typewriter cursor if still typing
-        if ((normIn === 'typewriter' || p.animation === 'typewriter') && localSec < inDur) {
-          const blink = Math.floor(localSec * 4) % 2 === 0;
-          if (blink && lineIdx === lines.length - 1) {
-            ctx.save();
-            ctx.fillStyle = p.fillColor || '#98ce7b';
-            ctx.fillRect(curX + 4 * resScale, curY - fontSize * 0.4, 4 * resScale, fontSize * 0.8);
-            ctx.restore();
-          }
         }
       });
       }; // end drawFrame
@@ -1297,9 +1291,9 @@
   FishTextEngine.estimateGlyphShutterTravel = function (layer, localT0, localT1, clipDur = 5) {
     if (!layer || !layer.textProps) return 0;
     const p = layer.textProps;
-    const normIn = normalizeAnimIn(p.animIn || p.animation || 'none');
+    const normIn = normalizeAnimIn(p.animIn || p.animation || 'none', p.animEase);
     const normMid = normalizeAnimMid(p.animMid || 'none');
-    const normOut = normalizeAnimOut(p.animOut || 'none');
+    const normOut = normalizeAnimOut(p.animOut || 'none', p.animOutEase);
     if (normIn === 'none' && normMid === 'none' && normOut === 'none') return 0;
     const baseFontSize = Math.max(8, Number(p.fontSize) || 64);
     const inDur = Math.max(0.1, Number(p.animInDuration || p.animDuration) || 0.8);

@@ -159,9 +159,13 @@
           const pps = window.currentPixelsPerSecond || 80;
           const startSec = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
           const effSpeed = layer.speed || 1.0;
-          const fps = (window.currentProjectState && window.currentProjectState.fps) || 60;
+          const fps = (typeof window.getProjectFps === 'function')
+            ? window.getProjectFps()
+            : ((window.currentProjectState && window.currentProjectState.fps) || 60);
           const cSec = (typeof currentSec === 'number' && !isNaN(currentSec)) ? currentSec : (window.currentPlaybackSec || 0);
-          const timeInClip = Math.max(0, (layer.sourceOffsetSec || 0) + (cSec - startSec) * effSpeed);
+          const timeInClip = (window.VideoCompEngine && typeof window.VideoCompEngine.computeLayerClipTime === 'function')
+            ? Math.max(0, window.VideoCompEngine.computeLayerClipTime(layer, cSec, pps))
+            : Math.max(0, (layer.sourceOffsetSec || 0) + (cSec - startSec) * effSpeed);
           const fIdx = Math.round(timeInClip * fps);
 
           const sourceKey = String(layer.sourceVideoId || layer.mediaId || layer.dataUrl || layer.id || '');
@@ -170,9 +174,10 @@
           if (cutoutFrame) {
             targetEl = cutoutFrame;
             layer._lastRenderedCutoutFrame = cutoutFrame;
-          } else {
+            layer._lastRenderedCutoutFrameIdx = fIdx;
+          } else if (!layer._bgRemovalError) {
             window.FishBgRemovalEngine.processLayer(layer);
-            if (layer._lastRenderedCutoutFrame) {
+            if (layer._lastRenderedCutoutFrame && Math.abs((layer._lastRenderedCutoutFrameIdx !== undefined ? layer._lastRenderedCutoutFrameIdx : fIdx) - fIdx) <= 2) {
               targetEl = layer._lastRenderedCutoutFrame;
             }
           }

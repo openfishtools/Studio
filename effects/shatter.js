@@ -716,9 +716,21 @@
       const w = Math.max(1, bounds && bounds.w !== undefined ? bounds.w : (ctx.canvas ? ctx.canvas.width : 500));
       const h = Math.max(1, bounds && bounds.h !== undefined ? bounds.h : (ctx.canvas ? ctx.canvas.height : 500));
 
+      let compBaseW = (bounds && bounds.baseW > 0) ? bounds.baseW : 0;
+      if (!compBaseW && typeof window !== 'undefined') {
+        const pc = window.currentActivePrecomp;
+        if (pc && pc.mediaWidth > 0) {
+          compBaseW = Math.round(Math.abs(pc.mediaWidth));
+        } else if (window.currentProjectState && typeof window.getProjectDimensions === 'function') {
+          const ps = window.currentProjectState;
+          const dims = window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+          if (dims && dims[0] > 0) compBaseW = dims[0];
+        }
+      }
+      const baseW = compBaseW || 1920;
       const unitScale = (bounds && typeof bounds.unitScale === 'number' && bounds.unitScale > 0)
         ? bounds.unitScale
-        : (bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0 ? bounds.bufferScale : (ctx.canvas && ctx.canvas.width ? ctx.canvas.width / 1920 : 1));
+        : (bounds && typeof bounds.bufferScale === 'number' && bounds.bufferScale > 0 ? bounds.bufferScale : (ctx.canvas && ctx.canvas.width ? ctx.canvas.width / baseW : 1));
 
       const elW = el.videoWidth || el.naturalWidth || el.width || 0;
       const elH = el.videoHeight || el.naturalHeight || el.height || 0;

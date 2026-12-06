@@ -164,11 +164,27 @@
     }
     window.isNonMp4FallbackContainer = isNonMp4FallbackContainer;
 
+    let _lastVideoDecodeToastAt = 0;
+    function notifyVideoDecodeUnsupportedToast() {
+      const nowMs = Date.now();
+      if (nowMs - _lastVideoDecodeToastAt > 2500) {
+        _lastVideoDecodeToastAt = nowMs;
+        if (typeof window.showEditorToast === 'function') {
+          window.showEditorToast('Gagal memuat video: codec atau format file tidak didukung.', 3500, 'error');
+        } else if (typeof showEffectsRackToast === 'function') {
+          showEffectsRackToast('Gagal memuat video: codec atau format file tidak didukung.');
+        }
+      }
+    }
+
     function ensureFallbackVideoElement(layer, existingEntry) {
       if (!layer || layer.type !== 'video') return null;
       const entry = existingEntry || (window.layerMediaCache && window.layerMediaCache.get(layer.id)) || null;
       if (entry && entry.videoEl && entry.videoEl.tagName === 'VIDEO') {
         if (layer.dataUrl && (!entry.videoEl.getAttribute('src') || entry.videoEl.src !== layer.dataUrl)) {
+          entry.videoEl._mediaDecodeError = false;
+          entry.decodeFailed = false;
+          layer._mediaDecodeError = false;
           entry.videoEl.src = layer.dataUrl;
           try { entry.videoEl.load(); } catch (_) {}
         }
@@ -195,7 +211,12 @@
       }
 
       const syncFallbackReady = () => {
-        if (entry) entry.isReady = true;
+        vid._mediaDecodeError = false;
+        layer._mediaDecodeError = false;
+        if (entry) {
+          entry.decodeFailed = false;
+          entry.isReady = true;
+        }
         if (vid.videoWidth > 0 && vid.videoHeight > 0) {
           if (!layer.mediaWidth || !layer.mediaHeight) {
             layer.mediaWidth = vid.videoWidth;
@@ -213,6 +234,16 @@
         }
       };
 
+      const markDecodeFailed = () => {
+        vid._mediaDecodeError = true;
+        layer._mediaDecodeError = true;
+        if (entry) entry.decodeFailed = true;
+        notifyVideoDecodeUnsupportedToast();
+        if (!window.isExporting && !window.isTimelinePlaying && typeof redrawComposition === 'function') {
+          redrawComposition('videoDecodeFailed');
+        }
+      };
+
       vid.addEventListener('loadedmetadata', syncFallbackReady);
       vid.addEventListener('loadeddata', syncFallbackReady);
       vid.addEventListener('seeked', () => {
@@ -223,14 +254,21 @@
         }
       });
       vid.addEventListener('error', () => {
-        if (layer.mediaId && window.FishDatabase && typeof window.FishDatabase.getMedia === 'function') {
+        if (!vid._dbRetryAttempted && layer.mediaId && window.FishDatabase && typeof window.FishDatabase.getMedia === 'function') {
+          vid._dbRetryAttempted = true;
           window.FishDatabase.getMedia(layer.mediaId).then(m => {
             if (m && m.dataUrl && m.dataUrl !== vid.src) {
               layer.dataUrl = m.dataUrl;
               vid.src = m.dataUrl;
               try { vid.load(); } catch (_) {}
+            } else {
+              markDecodeFailed();
             }
-          }).catch(() => {});
+          }).catch(() => {
+            markDecodeFailed();
+          });
+        } else {
+          markDecodeFailed();
         }
       });
 
@@ -743,20 +781,32 @@
     let _lastPlaceholderH = 0;
     let _lastPlaceholderProgress = -1;
     let _lastPlaceholderStatus = '';
+    let _lastPlaceholderIsError = false;
 
-    function getMediaNotReadyPlaceholder(w = 640, h = 360, progress = 0, customStatus = '') {
+    function getMediaNotReadyPlaceholder(w = 640, h = 360, progress = 0, customStatus = '', options = null) {
       const targetW = Math.max(320, Math.min(1920, Math.round(w)));
       const targetH = Math.max(180, Math.min(1080, Math.round(h)));
       const pct = Math.round((progress || 0) * 100);
+      const media = (options && options.media) ? options.media : null;
+      const isDecodeError = Boolean(
+        (options && options.isError) ||
+        customStatus === 'Video codec not supported' ||
+        (media && (
+          media.decodeFailed ||
+          (media.videoEl && (media.videoEl.error || media.videoEl._mediaDecodeError)) ||
+          (media.el && (media.el.error || media.el._mediaDecodeError))
+        ))
+      );
 
       if (!_unreadyPlaceholderCanvas) {
         _unreadyPlaceholderCanvas = document.createElement('canvas');
       }
-      if (_unreadyPlaceholderCanvas.width !== targetW || _unreadyPlaceholderCanvas.height !== targetH || _lastPlaceholderProgress !== pct || _lastPlaceholderStatus !== customStatus) {
+      if (_unreadyPlaceholderCanvas.width !== targetW || _unreadyPlaceholderCanvas.height !== targetH || _lastPlaceholderProgress !== pct || _lastPlaceholderStatus !== customStatus || _lastPlaceholderIsError !== isDecodeError) {
         _unreadyPlaceholderCanvas.width = targetW;
         _unreadyPlaceholderCanvas.height = targetH;
         _lastPlaceholderProgress = pct;
         _lastPlaceholderStatus = customStatus;
+        _lastPlaceholderIsError = isDecodeError;
 
         const pctx = _unreadyPlaceholderCanvas.getContext('2d');
         if (pctx) {
@@ -792,8 +842,8 @@
           pctx.lineWidth = 1;
           pctx.strokeRect(ix, iy, iconW, iconH);
 
-          // Play triangle icon (CSS token: var(--color-primary))
-          pctx.fillStyle = colorPrimary;
+          // Badge icon
+          pctx.fillStyle = isDecodeError ? textMuted : colorPrimary;
           pctx.beginPath();
           const tw = iconW * 0.32;
           const th = iconH * 0.45;
@@ -803,32 +853,35 @@
           pctx.closePath();
           pctx.fill();
 
-          // Title: "Video is not ready yet" (Cal Sans, CSS token: var(--text-secondary))
           const fontSize = Math.max(14, Math.min(24, Math.round(targetW * 0.04)));
           pctx.font = `600 ${fontSize}px "Cal Sans", sans-serif`;
           pctx.fillStyle = textSec;
           pctx.textAlign = 'center';
           pctx.textBaseline = 'middle';
-          pctx.fillText('Video is not ready yet', cx, cy + 8);
+          pctx.fillText(isDecodeError ? 'Video codec not supported' : 'Video is not ready yet', cx, cy + 8);
 
-          // Subtitle / Progress (CSS token: var(--text-muted) / var(--color-primary))
           const subFontSize = Math.max(11, Math.min(15, Math.round(fontSize * 0.75)));
           pctx.font = `500 ${subFontSize}px "Cal Sans", sans-serif`;
-          pctx.fillStyle = pct > 0 ? colorPrimary : textMuted;
-          const defaultText = pct > 0 ? `Preparing frames... ${pct}%` : 'Extracting image sequence...';
-          const statusText = customStatus ? (pct > 0 ? `${customStatus} ${pct}%` : customStatus) : defaultText;
-          pctx.fillText(statusText, cx, cy + 12 + fontSize);
+          if (isDecodeError) {
+            pctx.fillStyle = textMuted;
+            pctx.fillText('Format atau codec video tidak didukung browser', cx, cy + 12 + fontSize);
+          } else {
+            pctx.fillStyle = pct > 0 ? colorPrimary : textMuted;
+            const defaultText = pct > 0 ? `Preparing frames... ${pct}%` : 'Loading video stream...';
+            const statusText = customStatus ? (pct > 0 ? `${customStatus} ${pct}%` : customStatus) : defaultText;
+            pctx.fillText(statusText, cx, cy + 12 + fontSize);
 
-          // Visual Progress Bar (clean flat track & fill)
-          const barW = Math.max(140, Math.min(360, Math.round(targetW * 0.45)));
-          const barH = Math.max(4, Math.round(targetH * 0.018));
-          const barX = cx - barW / 2;
-          const barY = cy + 18 + fontSize + subFontSize;
-          pctx.fillStyle = bgPanelInner;
-          pctx.fillRect(barX, barY, barW, barH);
-          if (pct > 0) {
-            pctx.fillStyle = colorPrimary;
-            pctx.fillRect(barX, barY, Math.round(barW * (pct / 100)), barH);
+            // Visual Progress Bar (clean flat track & fill)
+            const barW = Math.max(140, Math.min(360, Math.round(targetW * 0.45)));
+            const barH = Math.max(4, Math.round(targetH * 0.018));
+            const barX = cx - barW / 2;
+            const barY = cy + 18 + fontSize + subFontSize;
+            pctx.fillStyle = bgPanelInner;
+            pctx.fillRect(barX, barY, barW, barH);
+            if (pct > 0) {
+              pctx.fillStyle = colorPrimary;
+              pctx.fillRect(barX, barY, Math.round(barW * (pct / 100)), barH);
+            }
           }
         }
       }
@@ -2430,87 +2483,6 @@
           }
         }
 
-        // Attempt 3: Fast playback capture via MediaRecorder (16x speed)
-        try {
-          const blobUrl = URL.createObjectURL(blob);
-          let videoEl = null;
-          try {
-            videoEl = document.createElement('video');
-            videoEl.src = blobUrl;
-            videoEl.muted = false;
-            videoEl.crossOrigin = 'anonymous';
-            videoEl.style.cssText = 'position:fixed;opacity:0;pointer-events:none;width:1px;height:1px;top:-9999px';
-            document.body.appendChild(videoEl);
-
-            await new Promise((res, rej) => {
-              videoEl.onloadedmetadata = res;
-              videoEl.onerror = () => rej(new Error('Video load failed'));
-              setTimeout(() => rej(new Error('Metadata timeout')), 8000);
-            });
-
-            const captureCtx = new AudioCtx({ sampleRate: 44100 });
-            const sourceNode = captureCtx.createMediaElementSource(videoEl);
-            const destNode = captureCtx.createMediaStreamDestination();
-            sourceNode.connect(destNode);
-            sourceNode.connect(captureCtx.destination);
-
-            const mimeType = (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/mp4'))
-              ? 'audio/mp4'
-              : (typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported('audio/webm;codecs=opus'))
-                ? 'audio/webm;codecs=opus'
-                : '';
-
-            if (typeof MediaRecorder !== 'undefined') {
-              const recorder = new MediaRecorder(destNode.stream, mimeType ? { mimeType } : {});
-              const chunks = [];
-              recorder.ondataavailable = e => { if (e.data && e.data.size > 0) chunks.push(e.data); };
-              const recordingDone = new Promise((res, rej) => { recorder.onstop = res; recorder.onerror = rej; });
-
-              recorder.start(100);
-              videoEl.playbackRate = 16;
-              videoEl.currentTime = 0;
-              await videoEl.play().catch(() => {});
-
-              await new Promise(res => {
-                videoEl.onended = res;
-                const dur = isFinite(videoEl.duration) ? videoEl.duration : 60;
-                setTimeout(res, Math.ceil(dur / 16) * 1000 + 3000);
-              });
-
-              recorder.stop();
-              videoEl.pause();
-              await recordingDone;
-              videoEl.remove();
-              try { captureCtx.close(); } catch (_) {}
-
-              if (chunks.length > 0) {
-                const capturedBlob = new Blob(chunks, { type: mimeType || 'audio/webm' });
-                const decodeCtx = new AudioCtx();
-                try {
-                  const decoded = await decodeCtx.decodeAudioData(await capturedBlob.arrayBuffer());
-                  if (typeof onProgress === 'function') try { onProgress(1); } catch (_) {}
-                  return decoded;
-                } finally {
-                  try { decodeCtx.close(); } catch (_) {}
-                }
-              }
-            } else {
-              videoEl.remove();
-              try { captureCtx.close(); } catch (_) {}
-            }
-          } finally {
-            try {
-              videoEl.pause();
-              videoEl.src = '';
-            } catch (_) {}
-            setTimeout(() => {
-              try { URL.revokeObjectURL(blobUrl); } catch (_) {}
-            }, 10000);
-          }
-        } catch (captureErr) {
-          console.warn('[decodeAudioFromBlob] MediaRecorder capture failed:', captureErr);
-        }
-
         return null;
       }
       window.decodeAudioFromBlob = decodeAudioFromBlob;
@@ -2564,7 +2536,12 @@
             window._activeMediaMap.delete(placeholderId);
             await renderMediaGrid();
             if (typeof renderFillMediaPool === 'function') renderFillMediaPool();
-            alert('Video has no audio track.');
+            const noTrackMsg = 'Gagal konversi ke MP3: video tidak memiliki track audio atau format tidak didukung.';
+            if (typeof window.showEditorToast === 'function') {
+              window.showEditorToast(noTrackMsg, 3500, 'error');
+            } else if (typeof showEffectsRackToast === 'function') {
+              showEffectsRackToast(noTrackMsg);
+            }
             return;
           }
 
@@ -2611,7 +2588,12 @@
           if (window._activeMediaMap) window._activeMediaMap.delete(placeholderId);
           await renderMediaGrid();
           if (typeof renderFillMediaPool === 'function') renderFillMediaPool();
-          alert('Failed to convert video to audio.');
+          const failMsg = 'Gagal konversi ke MP3: video tidak memiliki track audio atau format tidak didukung.';
+          if (typeof window.showEditorToast === 'function') {
+            window.showEditorToast(failMsg, 3500, 'error');
+          } else if (typeof showEffectsRackToast === 'function') {
+            showEffectsRackToast(failMsg);
+          }
         }
       }
 
@@ -3547,38 +3529,132 @@
           });
         };
 
+        const purgeFailedMediaImport = async (mediaItem, fileName) => {
+          delete mediaItem._ingesting;
+          if (window._activeMediaMap) window._activeMediaMap.delete(mediaItem.id);
+          if (window.importedMediaMap) window.importedMediaMap.delete(mediaItem.id);
+          if (window.VideoStreamManager && typeof window.VideoStreamManager.releaseMedia === 'function') {
+            try { window.VideoStreamManager.releaseMedia(mediaItem.id); } catch (_) {}
+          }
+          if (mediaItem.dataUrl) revokeStudioObjectUrl(mediaItem.dataUrl);
+          if (mediaItem.thumbUrl && mediaItem.thumbUrl !== mediaItem.dataUrl) {
+            revokeStudioObjectUrl(mediaItem.thumbUrl);
+          }
+          mediaItem.dataUrl = '';
+          mediaItem.thumbUrl = '';
+          mediaItem.blob = null;
+
+          if (currentProjectState && Array.isArray(currentProjectState.layers)) {
+            const removedLayers = [];
+            currentProjectState.layers = currentProjectState.layers.filter(l => {
+              if (l && l.mediaId === mediaItem.id) {
+                removedLayers.push(l);
+                return false;
+              }
+              return true;
+            });
+            if (removedLayers.length > 0) {
+              removedLayers.forEach(l => releaseLayerMediaElement(l));
+              if (typeof window.invalidateEffectivePropsCache === 'function') {
+                window.invalidateEffectivePropsCache();
+              }
+              scheduleBatchMediaRefresh();
+            }
+          }
+
+          await renderMediaGrid(true);
+          if (typeof renderFillMediaPool === 'function') renderFillMediaPool();
+
+          const failImportMsg = 'Gagal mengimpor "' + (fileName || mediaItem.name || 'file') + '": file rusak atau format tidak didukung.';
+          if (typeof window.showEditorToast === 'function') {
+            window.showEditorToast(failImportMsg, 3500, 'error');
+          } else if (typeof showEffectsRackToast === 'function') {
+            showEffectsRackToast(failImportMsg);
+          }
+        };
+
         validFilePairs.forEach(({ file, mediaItem }) => {
           (async () => {
             try {
+              if (!file || file.size === 0) {
+                await purgeFailedMediaImport(mediaItem, file ? file.name : mediaItem.name);
+                return;
+              }
               if (mediaItem.type === 'image') {
                 const img = new Image();
-                img.src = mediaItem.dataUrl;
-                await new Promise(r => {
-                  if (img.complete && img.naturalWidth > 0) return r();
-                  img.onload = () => r();
-                  img.onerror = () => r();
-                  setTimeout(r, 600);
-                });
-                if (img.naturalWidth > 0 && img.naturalHeight > 0) {
-                  mediaItem.width = img.naturalWidth;
-                  mediaItem.height = img.naturalHeight;
-                  const layers = (currentProjectState && currentProjectState.layers) || [];
-                  layers.forEach(l => {
-                    if (l.mediaId === mediaItem.id && (!l.mediaWidth || !l.mediaHeight)) {
-                      l.mediaWidth = img.naturalWidth;
-                      l.mediaHeight = img.naturalHeight;
-                      if (!l._userResized) {
-                        fitLayerToComposition(l, img.naturalWidth, img.naturalHeight);
-                      }
-                    }
+                let imgErrored = false;
+                try {
+                  img.src = mediaItem.dataUrl;
+                  await new Promise(r => {
+                    if (img.complete && img.naturalWidth > 0) return r();
+                    img.onload = () => r();
+                    img.onerror = () => { imgErrored = true; r(); };
+                    setTimeout(r, 1200);
                   });
-                  if (typeof redrawComposition === 'function') redrawComposition();
+                  if (imgErrored && (!img.naturalWidth || img.naturalWidth === 0)) {
+                    await purgeFailedMediaImport(mediaItem, file.name);
+                    return;
+                  }
+                  if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+                    mediaItem.width = img.naturalWidth;
+                    mediaItem.height = img.naturalHeight;
+                    const layers = (currentProjectState && currentProjectState.layers) || [];
+                    layers.forEach(l => {
+                      if (l.mediaId === mediaItem.id && (!l.mediaWidth || !l.mediaHeight)) {
+                        l.mediaWidth = img.naturalWidth;
+                        l.mediaHeight = img.naturalHeight;
+                        if (!l._userResized) {
+                          fitLayerToComposition(l, img.naturalWidth, img.naturalHeight);
+                        }
+                      }
+                    });
+                    if (typeof redrawComposition === 'function') redrawComposition();
+                  }
+                } finally {
+                  img.onload = null;
+                  img.onerror = null;
                 }
               } else if (mediaItem.type === 'video') {
+                if (file.size < 16) {
+                  await purgeFailedMediaImport(mediaItem, file.name);
+                  return;
+                }
+                let videoUnreadable = false;
                 await acquireVideoProbeSlot();
                 try {
                   const meta = await inspectVideoMetadata(file, mediaItem.dataUrl);
-                  if (meta) {
+                  const hasAnyMeta = Boolean(meta && ((meta.duration && meta.duration > 0) || meta.width > 0 || meta.height > 0));
+                  if (!hasAnyMeta) {
+                    const verifyVid = document.createElement('video');
+                    verifyVid.muted = true;
+                    verifyVid.preload = 'metadata';
+                    try {
+                      const verifyErr = await new Promise(resolve => {
+                        let settled = false;
+                        const done = (errored) => {
+                          if (settled) return;
+                          settled = true;
+                          verifyVid.onloadedmetadata = null;
+                          verifyVid.onerror = null;
+                          resolve(errored);
+                        };
+                        verifyVid.onloadedmetadata = () => done(false);
+                        verifyVid.onerror = () => done(true);
+                        verifyVid.src = mediaItem.dataUrl;
+                        setTimeout(() => done(false), 1500);
+                      });
+                      if (verifyErr) {
+                        videoUnreadable = true;
+                      }
+                    } finally {
+                      try {
+                        verifyVid.pause();
+                        verifyVid.removeAttribute('src');
+                        verifyVid.load();
+                      } catch (_) {}
+                    }
+                  }
+                  if (meta && !videoUnreadable) {
                     if (meta.thumbUrl) mediaItem.thumbUrl = meta.thumbUrl;
                     if (meta.width > 0) mediaItem.width = meta.width;
                     if (meta.height > 0) mediaItem.height = meta.height;
@@ -3628,6 +3704,11 @@
                   releaseVideoProbeSlot();
                 }
 
+                if (videoUnreadable) {
+                  await purgeFailedMediaImport(mediaItem, file.name);
+                  return;
+                }
+
                 // Update video tile placeholder with generated thumbnail
                 if (mediaItem.thumbUrl) {
                   const grid = document.getElementById('drawer-media-grid') || document.getElementById('project-media-grid');
@@ -3644,13 +3725,15 @@
                   }
                 }
               } else if (mediaItem.type === 'audio') {
+                let audioUnreadable = false;
+                const a = new Audio();
                 try {
-                  const a = new Audio();
+                  let audioErrored = false;
                   a.preload = 'metadata';
                   a.src = mediaItem.dataUrl;
                   await new Promise(r => {
                     a.onloadedmetadata = () => r();
-                    a.onerror = () => r();
+                    a.onerror = () => { audioErrored = true; r(); };
                     setTimeout(r, 1200);
                   });
                   if (isFinite(a.duration) && a.duration > 0) {
@@ -3687,8 +3770,29 @@
                     }
                     if (typeof renderTimelineLayers === 'function') renderTimelineLayers();
                     if (typeof saveCurrentProjectLayers === 'function') saveCurrentProjectLayers();
+                  } else if (audioErrored) {
+                    const decFallback = await decodeAudioFromBlob(file);
+                    if (!decFallback || !(decFallback.duration > 0)) {
+                      audioUnreadable = true;
+                    } else {
+                      mediaItem.duration = decFallback.duration;
+                      mediaItem._durationVerified = true;
+                    }
                   }
-                } catch (_) {}
+                } catch (_) {
+                } finally {
+                  try {
+                    a.onloadedmetadata = null;
+                    a.onerror = null;
+                    a.pause();
+                    a.removeAttribute('src');
+                    a.load();
+                  } catch (_) {}
+                }
+                if (audioUnreadable) {
+                  await purgeFailedMediaImport(mediaItem, file.name);
+                  return;
+                }
               }
 
               delete mediaItem._ingesting;
@@ -3755,8 +3859,11 @@
             window._activeMediaMap.delete(placeholderId);
             await renderMediaGrid();
             if (typeof renderFillMediaPool === 'function') renderFillMediaPool();
-            if (typeof showEffectsRackToast === 'function') {
-              showEffectsRackToast('Video has no audio track.');
+            const noAudMsg = 'Gagal konversi ke MP3: video tidak memiliki track audio atau format tidak didukung.';
+            if (typeof window.showEditorToast === 'function') {
+              window.showEditorToast(noAudMsg, 3500, 'error');
+            } else if (typeof showEffectsRackToast === 'function') {
+              showEffectsRackToast(noAudMsg);
             }
             return null;
           }
@@ -3798,11 +3905,18 @@
           return audioMediaItem;
         } catch (err) {
           console.error('[MediaPool] Failed to convert video file to audio:', err);
+          if (audioMediaItem && audioMediaItem.dataUrl) {
+            revokeStudioObjectUrl(audioMediaItem.dataUrl);
+            audioMediaItem.dataUrl = '';
+          }
           if (window._activeMediaMap) window._activeMediaMap.delete(placeholderId);
           await renderMediaGrid();
           if (typeof renderFillMediaPool === 'function') renderFillMediaPool();
-          if (typeof showEffectsRackToast === 'function') {
-            showEffectsRackToast('Failed to convert audio.');
+          const failAudMsg = 'Gagal konversi ke MP3: video tidak memiliki track audio atau format tidak didukung.';
+          if (typeof window.showEditorToast === 'function') {
+            window.showEditorToast(failAudMsg, 3500, 'error');
+          } else if (typeof showEffectsRackToast === 'function') {
+            showEffectsRackToast(failAudMsg);
           }
           return null;
         }
@@ -3926,9 +4040,6 @@
             const audioItem = await convertVideoFileToAudioItem(file, projectId);
             if (audioItem) {
               addedItems.push(audioItem);
-            } else {
-              const imported = await handleFiles([file], false);
-              if (imported && imported.length > 0) addedItems.push(...imported);
             }
           }
 
@@ -4686,14 +4797,15 @@
         });
       }
 
-      // 5. Speed Draft Mode button (Quarter Resolution 0.25x toggle & persistence)
+      // 5. Speed Draft Mode button (Display-Adaptive Draft Resolution toggle & persistence)
       const draftBtn = document.getElementById('editor-icon-low-quality');
       if (draftBtn) {
         try {
           if (localStorage.getItem('oft_more_settings_draft') === 'true') {
             draftBtn.classList.add('is-active');
-            window._adaptiveDraftState = { scale: 0.25, emaMs: 8.0, fastStreak: 0 };
-            window._currentAdaptiveDraftScale = 0.25;
+            const initScale = (typeof window.getAdaptiveDraftScale === 'function') ? window.getAdaptiveDraftScale() : 0.5;
+            window._adaptiveDraftState = { scale: initScale, emaMs: 8.0, fastStreak: 0 };
+            window._currentAdaptiveDraftScale = initScale;
             if (window.PreviewCacheManager) {
               window.PreviewCacheManager.setDraftMode(true);
             }
@@ -4702,8 +4814,6 @@
         draftBtn.addEventListener('click', () => {
           draftBtn.classList.toggle('is-active');
           const isActive = draftBtn.classList.contains('is-active');
-          window._adaptiveDraftState = { scale: isActive ? 0.25 : 1.0, emaMs: 8.0, fastStreak: 0 };
-          window._currentAdaptiveDraftScale = isActive ? 0.25 : 1.0;
           try {
             localStorage.setItem('oft_more_settings_draft', isActive ? 'true' : 'false');
           } catch (err) {}
@@ -4715,6 +4825,11 @@
             fitPreviewCanvasBox();
           }
           updatePreviewCanvas();
+          const nextScale = isActive
+            ? ((typeof window.getAdaptiveDraftScale === 'function') ? window.getAdaptiveDraftScale() : 0.5)
+            : 1.0;
+          window._adaptiveDraftState = { scale: nextScale, emaMs: 8.0, fastStreak: 0 };
+          window._currentAdaptiveDraftScale = nextScale;
           redrawComposition('draftToggle', true);
         });
       }

@@ -33,14 +33,16 @@
       const phase = fx && fx.phase !== undefined ? fx.phase : 0;
       const decay = fx && fx.decay !== undefined ? fx.decay : 0;
 
-      let curSec = (typeof currentSec === 'number' && !isNaN(currentSec))
-        ? currentSec
-        : (layer && typeof layer._currentSec === 'number' ? layer._currentSec : 0);
-      if (curSec === 0 && typeof window !== 'undefined') {
+      let curSec = 0;
+      if (typeof currentSec === 'number' && !isNaN(currentSec)) {
+        curSec = currentSec;
+      } else if (layer && typeof layer._currentSec === 'number' && !isNaN(layer._currentSec)) {
+        curSec = layer._currentSec;
+      } else if (typeof window !== 'undefined') {
         if (typeof window._currentRenderSec === 'number' && !isNaN(window._currentRenderSec)) curSec = window._currentRenderSec;
         else if (typeof window.currentPlaybackSec === 'number' && !isNaN(window.currentPlaybackSec)) curSec = window.currentPlaybackSec;
         else if (typeof window.getCurrentPlayheadTime === 'function') curSec = window.getCurrentPlayheadTime();
-        else if (window.timelinePanX !== undefined) curSec = Math.abs(window.timelinePanX) / (window.currentPixelsPerSecond || 80);
+        else if (window.timelinePanX !== undefined) curSec = Math.max(0, -Math.min(0, window.timelinePanX)) / (window.currentPixelsPerSecond || 80);
       }
       const layerStart = (layer && layer.startSec !== undefined) ? layer.startSec : 0;
       const t = Math.max(0, curSec - layerStart);

@@ -10,6 +10,22 @@
 (function() {
   'use strict';
 
+  function isPlayheadStrictlyInsideSelected(ctx, targets) {
+    const pps = (ctx.timeline && typeof ctx.timeline.getPps === 'function') ? ctx.timeline.getPps() : 80;
+    const fps = (ctx.timeline && typeof ctx.timeline.getFPS === 'function') ? ctx.timeline.getFPS() : 60;
+    const eps = Math.min(0.001, 0.5 / Math.max(1, fps));
+    const playheadSec = (ctx.timeline && typeof ctx.timeline.getCurrentTime === 'function')
+      ? ctx.timeline.getCurrentTime()
+      : 0;
+    return targets.some(layer => {
+      if (!layer) return false;
+      const startSec = layer.startSec !== undefined ? layer.startSec : ((layer.startPx || 0) / pps);
+      const durSec = layer.durationSec !== undefined ? layer.durationSec : ((layer.widthPx || 320) / pps);
+      const endSec = startSec + durSec;
+      return playheadSec > startSec + eps && playheadSec < endSec - eps;
+    });
+  }
+
   function cutFront(ctx) {
     const host = ctx.getHost();
     const targets = ctx.layers.getSelected();
@@ -17,6 +33,10 @@
       const msg = 'Pilih layer terlebih dahulu untuk memotong (Cut Front)';
       ctx.showToast(msg, true);
       return { error: true, message: msg };
+    }
+    if (!isPlayheadStrictlyInsideSelected(ctx, targets)) {
+      ctx.showToast('Playhead berada di luar rentang klip yang dipilih.', true);
+      return { error: true };
     }
     if (host && typeof host.executeCutLeft === 'function') {
       host.executeCutLeft();
@@ -35,6 +55,10 @@
       ctx.showToast(msg, true);
       return { error: true, message: msg };
     }
+    if (!isPlayheadStrictlyInsideSelected(ctx, targets)) {
+      ctx.showToast('Playhead berada di luar rentang klip yang dipilih.', true);
+      return { error: true };
+    }
     if (host && typeof host.executeCutMid === 'function') {
       host.executeCutMid();
     }
@@ -49,6 +73,10 @@
       const msg = 'Pilih layer terlebih dahulu untuk memotong (Cut Back)';
       ctx.showToast(msg, true);
       return { error: true, message: msg };
+    }
+    if (!isPlayheadStrictlyInsideSelected(ctx, targets)) {
+      ctx.showToast('Playhead berada di luar rentang klip yang dipilih.', true);
+      return { error: true };
     }
     if (host && typeof host.executeCutRight === 'function') {
       host.executeCutRight();

@@ -4,6 +4,21 @@
  * text typography controls, vector shape canvas rendering, layer parenting/linking, and 3D Camera orbit/pan/dolly controls.
  */
 (function() {
+    function getActiveCompDims() {
+      if (typeof window.getActiveCompDimensions === 'function') {
+        return window.getActiveCompDimensions(true);
+      }
+      const activePc = window.currentActivePrecomp;
+      if (activePc && activePc.mediaWidth > 0 && activePc.mediaHeight > 0) {
+        return [Math.round(Math.abs(activePc.mediaWidth)), Math.round(Math.abs(activePc.mediaHeight))];
+      }
+      const ps = (typeof currentProjectState !== 'undefined' && currentProjectState) ? currentProjectState : (window.currentProjectState || {});
+      if (typeof window.getProjectDimensions === 'function') {
+        return window.getProjectDimensions(ps.resolution || '1080p', ps.aspectRatio || '16:9');
+      }
+      return [1920, 1080];
+    }
+
     function getLayerInsertionIndex() {
       if (!currentProjectState || !Array.isArray(currentProjectState.layers) || currentProjectState.layers.length === 0) {
         return 0;
@@ -69,9 +84,7 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
+      const baseDims = getActiveCompDims();
       const baseW = baseDims[0];
       const baseH = baseDims[1];
 
@@ -133,9 +146,7 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
+      const baseDims = getActiveCompDims();
       const baseW = baseDims[0];
       const baseH = baseDims[1];
 
@@ -213,9 +224,7 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
+      const baseDims = getActiveCompDims();
       const baseW = baseDims[0];
       const baseH = baseDims[1];
 
@@ -296,9 +305,7 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
+      const baseDims = getActiveCompDims();
       const baseW = baseDims[0];
       const baseH = baseDims[1];
 
@@ -373,9 +380,7 @@
       const widthPx = (customDur !== null && typeof customDur === 'number') ? Math.max(1, Math.round(defaultDur * pps)) : Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
+      const baseDims = getActiveCompDims();
       const baseW = baseDims[0];
       const baseH = baseDims[1];
 
@@ -448,11 +453,9 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
-      const baseW = (currentProjectState.width && currentProjectState.width > 0) ? currentProjectState.width : baseDims[0];
-      const baseH = (currentProjectState.height && currentProjectState.height > 0) ? currentProjectState.height : baseDims[1];
+      const baseDims = getActiveCompDims();
+      const baseW = baseDims[0];
+      const baseH = baseDims[1];
 
       const shapeProps = {
         sizeX: baseW,
@@ -539,11 +542,9 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
-      const baseW = (currentProjectState.width && currentProjectState.width > 0) ? currentProjectState.width : baseDims[0];
-      const baseH = (currentProjectState.height && currentProjectState.height > 0) ? currentProjectState.height : baseDims[1];
+      const baseDims = getActiveCompDims();
+      const baseW = baseDims[0];
+      const baseH = baseDims[1];
 
       const validTypes = ['point', 'sun', 'ambient'];
       const lType = validTypes.includes(lightType) ? lightType : 'point';
@@ -602,8 +603,362 @@
     // ======================================================================
     // TEXT LAYER CONTROLLER & FISHTOOL TEXT ENGINE INTEGRATION
     // ======================================================================
+    function showTextPresetFeedback(msg) {
+      if (typeof window.showEffectsRackToast === 'function') {
+        window.showEffectsRackToast(msg);
+      } else if (typeof window.showToast === 'function') {
+        window.showToast(msg, 'info');
+      }
+    }
+
+    function cloneTextPresetData(val) {
+      if (val === null || val === undefined) return val;
+      if (window.UndoRedoManager && typeof window.UndoRedoManager._safeClone === 'function') {
+        return window.UndoRedoManager._safeClone(val);
+      }
+      return JSON.parse(JSON.stringify(val));
+    }
+
+    function escapeHtmlText(str) {
+      return String(str == null ? '' : str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+    }
+
+    function ensureAdvance3DForText() {
+      const mainPs = window.currentProjectState || currentProjectState;
+      const activeComp = window.currentActivePrecomp || mainPs;
+      if (!activeComp) return false;
+
+      let targetComp = activeComp;
+      if (activeComp.collapseTransformations && mainPs && activeComp !== mainPs) {
+        const hasInnerCam = Array.isArray(activeComp.layers) && activeComp.layers.some(l => l && l.type === 'camera' && !l.hidden);
+        if (!hasInnerCam) targetComp = mainPs;
+      }
+
+      let changed = false;
+      if (targetComp.threeDEngine !== 'advance') {
+        targetComp.threeDEngine = 'advance';
+        changed = true;
+      }
+      if (activeComp.threeDEngine !== 'advance') {
+        activeComp.threeDEngine = 'advance';
+        changed = true;
+      }
+
+      const dd = document.getElementById('dropdown-3d-engine');
+      if (dd) {
+        dd.dataset.value = 'advance';
+        const lbl = dd.querySelector('.custom-dropdown-label');
+        if (lbl) lbl.textContent = 'Advance 3D';
+        dd.querySelectorAll('.custom-dropdown-item').forEach(it => {
+          it.classList.toggle('is-selected', it.dataset.val === 'advance');
+        });
+      }
+      if (typeof window.updateProjectSettingsSummaries === 'function') {
+        window.updateProjectSettingsSummaries();
+      }
+      if (typeof window.syncAddLightButtons === 'function') {
+        window.syncAddLightButtons();
+      }
+      if (typeof window.syncProjectEnvironmentTexture === 'function') {
+        window.syncProjectEnvironmentTexture();
+      }
+      if (changed && typeof window.saveCurrentProject === 'function') {
+        try { window.saveCurrentProject(); } catch (_) {}
+      }
+      return changed;
+    }
+    window.ensureAdvance3DForText = ensureAdvance3DForText;
+
+    function cleanTextLayerForPresetSave(layer) {
+      const cloned = cloneTextPresetData(layer);
+      const pps = window.currentPixelsPerSecond || 80;
+      const origStartSec = cloned.startSec !== undefined ? Number(cloned.startSec) : ((Number(cloned.startPx) || 0) / pps);
+      const baseDims = getActiveCompDims();
+      cloned._savedCompW = baseDims[0] || 1080;
+      cloned._savedCompH = baseDims[1] || 1920;
+
+      // Normalize keyframe timestamps relative to layer start so re-inserting at any playhead preserves exact timing
+      if (cloned.keyframes && typeof cloned.keyframes === 'object') {
+        Object.keys(cloned.keyframes).forEach(prop => {
+          if (Array.isArray(cloned.keyframes[prop])) {
+            cloned.keyframes[prop].forEach(kf => {
+              if (kf && typeof kf.time === 'number' && isFinite(kf.time)) {
+                kf.time = Number((kf.time - origStartSec).toFixed(4));
+              }
+            });
+          }
+        });
+      }
+
+      delete cloned._shapeBufferCanvas;
+      delete cloned._precompBufferCanvas;
+      delete cloned._fillBufferCanvas;
+      delete cloned._fillMediaImg;
+      delete cloned._alphaHitCanvas;
+      delete cloned._alphaHitCtx;
+      delete cloned._canvasBounds;
+      delete cloned._textBufferCanvas;
+      delete cloned._textMbCanvas;
+      delete cloned._bgCutoutBitmap;
+      delete cloned._lastRenderedFrame;
+      delete cloned._glyphSprites;
+      delete cloned._cachedTextProps;
+      delete cloned._cachedTextPropsRef;
+      delete cloned._cachedTextPKey;
+      delete cloned._cachedNaturalSize;
+      delete cloned._cachedNatTpRef;
+      delete cloned._3dMeshCache;
+      delete cloned._textDirty;
+      return cloned;
+    }
+
+    async function loadSavedTextPresetsIntoEngine() {
+      if (!window.FishTextEngine || !window.FishDatabase || typeof window.FishDatabase.getSavedTextPresets !== 'function') return;
+      try {
+        const saved = await window.FishDatabase.getSavedTextPresets();
+        if (typeof window.FishTextEngine.setUserPresets === 'function') {
+          window.FishTextEngine.setUserPresets(saved);
+        }
+        renderTextPresetsGrid();
+      } catch (_) {}
+    }
+    window.loadSavedTextPresetsIntoEngine = loadSavedTextPresetsIntoEngine;
+
+    async function saveSelectedTextLayerAsPreset() {
+      const layer = getSelectedTextLayer();
+      if (!layer || layer.type !== 'text') {
+        showTextPresetFeedback('Select a text layer first to save as preset');
+        return null;
+      }
+      if (!window.FishDatabase || typeof window.FishDatabase.saveSavedTextPreset !== 'function') return null;
+
+      const rawText = String((layer.textProps && layer.textProps.text) || layer.name || 'Saved Text').split('\n')[0].trim();
+      const presetName = (rawText || 'Saved Text').slice(0, 22);
+      const isAdv3D = Boolean(
+        layer.is3D &&
+        window.Fish3DText &&
+        typeof window.Fish3DText.isAdvance3DActive === 'function' &&
+        window.Fish3DText.isAdvance3DActive(layer)
+      );
+      const layerData = cleanTextLayerForPresetSave(layer);
+      const saved = await window.FishDatabase.saveSavedTextPreset({
+        name: presetName,
+        desc: isAdv3D ? 'Saved 3D text layer preset' : 'Saved text layer preset',
+        advance3D: isAdv3D,
+        props: cloneTextPresetData(layer.textProps || {}),
+        layerData: layerData
+      });
+      if (!saved) return null;
+
+      const allSaved = await window.FishDatabase.getSavedTextPresets();
+      if (window.FishTextEngine && typeof window.FishTextEngine.setUserPresets === 'function') {
+        window.FishTextEngine.setUserPresets(allSaved);
+      }
+      if (layer.textProps) {
+        layer.textProps.presetId = saved.id;
+      }
+      renderTextPresetsGrid();
+      syncTextControllerUI();
+      saveCurrentProjectLayers();
+      showTextPresetFeedback(`Saved preset "${saved.name}"`);
+      return saved;
+    }
+    window.saveSelectedTextLayerAsPreset = saveSelectedTextLayerAsPreset;
+
+    let _activeContextTextPresetId = null;
+
+    async function deleteUserTextPreset(presetId) {
+      if (!presetId || !window.FishDatabase || typeof window.FishDatabase.deleteSavedTextPreset !== 'function') return;
+      await window.FishDatabase.deleteSavedTextPreset(presetId);
+      if (window.FishTextEngine && typeof window.FishTextEngine.unregisterPreset === 'function') {
+        window.FishTextEngine.unregisterPreset(presetId);
+      }
+      for (const k of Array.from(_textPresetThumbCache.keys())) {
+        if (k.startsWith(presetId + '|')) _textPresetThumbCache.delete(k);
+      }
+      renderTextPresetsGrid();
+      const selLayer = getSelectedTextLayer();
+      if (selLayer) syncTextControllerUI();
+      showTextPresetFeedback('Preset deleted');
+    }
+    window.deleteUserTextPreset = deleteUserTextPreset;
+
+    const _textPresetThumbCache = new Map();
+    let _textPresetThumbEngine = null;
+    let _textPresetThumbDummyEl = null;
+    let _textPresetScratch2D = null;
+    let _textPresetWork3D = null;
+
+    function getOrBuildPresetThumbCanvas(preset) {
+      if (!preset || !window.FishTextEngine) return null;
+      const srcProps = preset.props || (preset.layerData && preset.layerData.textProps) || {};
+      const is3D = Boolean(preset.advance3D || (preset.layerProps && preset.layerProps.is3D) || (preset.layerData && preset.layerData.is3D));
+      const rawLine = String(srcProps.text || preset.name || 'TEXT').split('\n')[0].trim() || 'TEXT';
+      const sampleText = preset.id === 'default'
+        ? 'DEFAULT'
+        : (rawLine.length > 9 ? rawLine.slice(0, 8).trim() : rawLine);
+      const cacheKey = `${preset.id}|${preset.createdAt || 'b'}|${sampleText}|${is3D ? 1 : 0}`;
+      const hit = _textPresetThumbCache.get(cacheKey);
+      if (hit) return hit;
+
+      const THUMB_W = 260;
+      const THUMB_H = 104;
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = THUMB_W;
+      outCanvas.height = THUMB_H;
+      const outCtx = outCanvas.getContext('2d');
+      if (!outCtx) return null;
+
+      const defaultProps = window.FishTextEngine.getDefaultProps();
+      const cleanTp = Object.assign({}, defaultProps, cloneTextPresetData(srcProps), {
+        text: sampleText,
+        animIn: 'none',
+        animMid: 'none',
+        animOut: 'none',
+        animation: 'none'
+      });
+
+      if (is3D && window.FishToolEngine && window.Fish3DText) {
+        try {
+          if (!_textPresetThumbEngine && typeof window.FishToolEngine.constructor === 'function') {
+            _textPresetThumbEngine = new window.FishToolEngine.constructor();
+          }
+          if (!_textPresetThumbDummyEl) {
+            _textPresetThumbDummyEl = document.createElement('canvas');
+            _textPresetThumbDummyEl.width = 4;
+            _textPresetThumbDummyEl.height = 4;
+            const dctx = _textPresetThumbDummyEl.getContext('2d');
+            if (dctx) {
+              dctx.fillStyle = '#ffffff';
+              dctx.fillRect(0, 0, 4, 4);
+            }
+          }
+          if (!_textPresetWork3D) {
+            _textPresetWork3D = document.createElement('canvas');
+            _textPresetWork3D.width = 320;
+            _textPresetWork3D.height = 128;
+          }
+          const eng = _textPresetThumbEngine;
+          const workC = _textPresetWork3D;
+          const wctx = workC.getContext('2d');
+          if (eng && eng.isReady && wctx) {
+            cleanTp.fontSize = 68;
+            const extraL = preset.layerProps || preset.layerData || {};
+            const slots = Array.isArray(extraL.materialSlots) && extraL.materialSlots.length > 0
+              ? cloneTextPresetData(extraL.materialSlots)
+              : [];
+            const savedRx = Number(extraL.rotX) || 0;
+            const savedRy = Number(extraL.rotY) || 0;
+            const hasSavedAngle = (Math.abs(savedRx) > 1 || Math.abs(savedRy) > 1);
+            const thumbRx = hasSavedAngle ? Math.max(-24, Math.min(24, savedRx)) : -10;
+            const thumbRy = hasSavedAngle ? Math.max(-28, Math.min(28, savedRy)) : -18;
+
+            const thumbLayer = {
+              id: 'thumb_3d_' + preset.id,
+              type: 'text',
+              is3D: true,
+              textProps: cleanTp,
+              fillType: extraL.fillType || 'color',
+              fillColor: cleanTp.fillColor || extraL.fillColor || '#ffffff',
+              materialSlots: slots,
+              rotX: thumbRx,
+              rotY: thumbRy,
+              rotZ: 0,
+              rotation: 0,
+              opacity: 1.0,
+              blendMode: 'normal',
+              effects: []
+            };
+            ensureMutableLayerBevels(thumbLayer);
+            mirrorBevel0ToLegacyProps(thumbLayer.textProps);
+            if ((!thumbLayer.materialSlots || thumbLayer.materialSlots.length === 0) && typeof window.syncTextBevelMaterialSlots === 'function') {
+              window.syncTextBevelMaterialSlots(thumbLayer);
+            }
+            const nat3 = window.FishTextEngine.getNaturalSize(thumbLayer);
+            const rawZ = window.Fish3DText.getText3DParams(thumbLayer).rawTotalZ;
+            const fit3 = Math.min((320 * 0.88) / Math.max(1, nat3.width), (128 * 0.82) / Math.max(1, nat3.height));
+            thumbLayer.mediaWidth = nat3.width;
+            thumbLayer.mediaHeight = nat3.height;
+            thumbLayer.scaleW = Math.max(20, Math.round(nat3.width * fit3));
+            thumbLayer.scaleH = Math.max(20, Math.round(nat3.height * fit3));
+            thumbLayer.scaleZ = Math.max(6, Math.round(rawZ * fit3));
+            thumbLayer.transformScaleX = fit3;
+            thumbLayer.transformScaleY = fit3;
+            thumbLayer.transformScaleZ = 1.0;
+            thumbLayer._baseW = 320;
+            thumbLayer._baseH = 128;
+            thumbLayer.posX = 160;
+            thumbLayer.posY = 64;
+            thumbLayer.posZ = 0;
+
+            const activeComp = window.currentActivePrecomp || window.currentProjectState;
+            const prevMode = activeComp ? activeComp.threeDEngine : undefined;
+            const createdTempState = !activeComp;
+            if (createdTempState) {
+              window.currentProjectState = { threeDEngine: 'advance' };
+            } else {
+              activeComp.threeDEngine = 'advance';
+            }
+            try {
+              wctx.clearRect(0, 0, 320, 128);
+              eng._lightingData = null;
+              eng.renderScene(wctx, [{ el: _textPresetThumbDummyEl, layer: thumbLayer }], 1, null, 2.5);
+            } finally {
+              if (createdTempState) {
+                delete window.currentProjectState;
+              } else if (activeComp) {
+                activeComp.threeDEngine = prevMode;
+              }
+            }
+            outCtx.clearRect(0, 0, THUMB_W, THUMB_H);
+            outCtx.drawImage(workC, 0, 0, THUMB_W, THUMB_H);
+            _textPresetThumbCache.set(cacheKey, outCanvas);
+            return outCanvas;
+          }
+        } catch (err) {
+          console.warn('[TextPresetThumb] 3D preview fallback:', err);
+        }
+      }
+
+      // 2D Real Canvas Preview via FishTextEngine
+      if (!_textPresetScratch2D) {
+        _textPresetScratch2D = document.createElement('canvas');
+      }
+      cleanTp.fontSize = cleanTp.badgeEnabled ? 48 : 60;
+      const dummy2D = {
+        id: 'thumb_2d_' + preset.id,
+        type: 'text',
+        is3D: false,
+        textProps: cleanTp,
+        fillColor: cleanTp.fillColor || '#ffffff',
+        _textDirty: true,
+        _textResScale: 1.25
+      };
+      const nat2 = window.FishTextEngine.getNaturalSize(dummy2D);
+      window.FishTextEngine.renderTextToCanvas(dummy2D, _textPresetScratch2D, nat2.width, nat2.height, 2.5, 5.0, false);
+      const sx = Math.max(0, Number(dummy2D._textPadX) || 0);
+      const sy = Math.max(0, Number(dummy2D._textPadY) || 0);
+      const sw = Math.max(1, Math.min(_textPresetScratch2D.width - sx, Number(dummy2D._textNaturalW) || _textPresetScratch2D.width));
+      const sh = Math.max(1, Math.min(_textPresetScratch2D.height - sy, Number(dummy2D._textNaturalH) || _textPresetScratch2D.height));
+      const scale = Math.min((THUMB_W * 0.90) / sw, (THUMB_H * 0.86) / sh);
+      const dw = sw * scale;
+      const dh = sh * scale;
+      outCtx.clearRect(0, 0, THUMB_W, THUMB_H);
+      outCtx.drawImage(_textPresetScratch2D, sx, sy, sw, sh, (THUMB_W - dw) * 0.5, (THUMB_H - dh) * 0.5, dw, dh);
+      _textPresetThumbCache.set(cacheKey, outCanvas);
+      return outCanvas;
+    }
+
     function addTextLayer(presetId = 'default', options = {}) {
       currentProjectState.layers = currentProjectState.layers || [];
+      if (window.UndoRedoManager && typeof window.UndoRedoManager.recordSnapshot === 'function') {
+        window.UndoRedoManager.recordSnapshot();
+      }
+
       const pps = window.currentPixelsPerSecond || 80;
       const timing = getSelectedLayerTiming();
       const isTargetSec = options && typeof options.targetSec === 'number' && isFinite(options.targetSec);
@@ -613,75 +968,185 @@
       } else if (!isTargetSec && timing.startSec !== null && timing.startSec !== undefined) {
         currentSec = Math.max(0, timing.startSec);
       }
-      let defaultDur = currentProjectState.defaultDuration || 5;
-      if (options && typeof options.durationSec === 'number' && isFinite(options.durationSec)) {
-        defaultDur = Math.max(0.1, options.durationSec);
-      } else if (timing.durationSec !== null && timing.durationSec !== undefined) {
-        defaultDur = Math.max(0.1, timing.durationSec);
-      }
-      const widthPx = Math.max(80, Math.round(defaultDur * pps));
-      const startPx = Math.round(currentSec * pps);
-
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
-      const baseW = baseDims[0];
-      const baseH = baseDims[1];
 
       const preset = (window.FishTextEngine && window.FishTextEngine.getPreset(presetId)) || {
         name: 'Text',
         props: { text: 'FISH TOOL', fontSize: 64 }
       };
 
-      const defaultTextProps = (window.FishTextEngine && window.FishTextEngine.getDefaultProps()) || {};
-      const textProps = Object.assign({}, defaultTextProps, preset.props || {});
-      textProps.presetId = presetId;
+      if (preset.advance3D) {
+        ensureAdvance3DForText();
+      }
 
+      let defaultDur = currentProjectState.defaultDuration || 5;
+      if (options && typeof options.durationSec === 'number' && isFinite(options.durationSec)) {
+        defaultDur = Math.max(0.1, options.durationSec);
+      } else if (preset.layerData && typeof preset.layerData.durationSec === 'number' && isFinite(preset.layerData.durationSec)) {
+        defaultDur = Math.max(0.1, preset.layerData.durationSec);
+      } else if (timing.durationSec !== null && timing.durationSec !== undefined) {
+        defaultDur = Math.max(0.1, timing.durationSec);
+      }
+      const widthPx = Math.max(80, Math.round(defaultDur * pps));
+      const startPx = Math.round(currentSec * pps);
+
+      const baseDims = getActiveCompDims();
+      const baseW = baseDims[0];
+      const baseH = baseDims[1];
       const textCount = currentProjectState.layers.filter(l => l.type === 'text').length + 1;
-      const nat = (window.FishTextEngine && window.FishTextEngine.getNaturalSize)
-        ? window.FishTextEngine.getNaturalSize({ textProps })
-        : { width: 320, height: 100 };
-      const boxW = nat.width;
-      const boxH = nat.height;
+      const newLayerId = 'layer_text_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
 
-      const newLayer = {
-        id: 'layer_text_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
-        name: (textProps.text || 'Text') + ' ' + textCount,
-        type: 'text',
-        textProps: textProps,
-        fillType: 'color',
-        fillColor: textProps.fillColor || '#ffffff',
-        startPx: startPx,
-        startSec: currentSec,
-        durationSec: defaultDur,
-        widthPx: widthPx,
-        posX: Math.round(baseW / 2),
-        posY: Math.round(baseH / 2),
-        posZ: 0,
-        scaleW: boxW,
-        scaleH: boxH,
-        normW: Number((boxW / baseW).toFixed(4)),
-        normH: Number((boxH / baseH).toFixed(4)),
-        normX: Number(((Math.round(baseW / 2) - boxW / 2) / baseW).toFixed(4)),
-        normY: Number(((Math.round(baseH / 2) - boxH / 2) / baseH).toFixed(4)),
-        mediaWidth: boxW,
-        mediaHeight: boxH,
-        transformScaleX: 1.0,
-        transformScaleY: 1.0,
-        _userResized: true,
-        _userResizedManual: false,
-        rotX: 0,
-        rotY: 0,
-        rotZ: 0,
-        rotation: 0,
-        opacity: 1.0,
-        blendMode: 'normal',
-        effects: []
-      };
+      let newLayer;
+      if (preset.layerData && typeof preset.layerData === 'object') {
+        const base = cloneTextPresetData(preset.layerData);
+        const defaultTextProps = (window.FishTextEngine && window.FishTextEngine.getDefaultProps()) || {};
+        base.id = newLayerId;
+        base.type = 'text';
+        base.textProps = Object.assign({}, defaultTextProps, base.textProps || preset.props || {});
+        base.textProps.presetId = presetId;
+        const labelBase = String(base.textProps.text || preset.name || 'Text').split('\n')[0].trim() || 'Text';
+        base.name = labelBase + ' ' + textCount;
+        base.startSec = currentSec;
+        base.startPx = startPx;
+        base.durationSec = defaultDur;
+        base.widthPx = widthPx;
+        base.parentId = null;
+
+        const savedW = Number(base._savedCompW) || baseW;
+        const savedH = Number(base._savedCompH) || baseH;
+        delete base._savedCompW;
+        delete base._savedCompH;
+        if (typeof base.posX === 'number' && isFinite(base.posX)) {
+          base.posX = Math.round((base.posX / savedW) * baseW);
+        } else {
+          base.posX = Math.round(baseW / 2);
+        }
+        if (typeof base.posY === 'number' && isFinite(base.posY)) {
+          base.posY = Math.round((base.posY / savedH) * baseH);
+        } else {
+          base.posY = Math.round(baseH / 2);
+        }
+
+        const nat = (window.FishTextEngine && window.FishTextEngine.getNaturalSize)
+          ? window.FishTextEngine.getNaturalSize(base)
+          : { width: base.mediaWidth || 320, height: base.mediaHeight || 100 };
+        const tx = (typeof base.transformScaleX === 'number' && isFinite(base.transformScaleX) && base.transformScaleX > 0) ? base.transformScaleX : 1.0;
+        const ty = (typeof base.transformScaleY === 'number' && isFinite(base.transformScaleY) && base.transformScaleY > 0) ? base.transformScaleY : 1.0;
+        base.mediaWidth = nat.width;
+        base.mediaHeight = nat.height;
+        base.scaleW = Math.round(nat.width * tx);
+        base.scaleH = Math.round(nat.height * ty);
+        base.normW = Number((Math.abs(base.scaleW) / baseW).toFixed(4));
+        base.normH = Number((Math.abs(base.scaleH) / baseH).toFixed(4));
+        base.normX = Number(((base.posX - base.scaleW / 2) / baseW).toFixed(4));
+        base.normY = Number(((base.posY - base.scaleH / 2) / baseH).toFixed(4));
+
+        // Regenerate unique effect IDs and shift relative keyframe timestamps onto currentSec
+        if (Array.isArray(base.effects)) {
+          const oldEffects = base.effects;
+          base.effects = [];
+          const remappedKfs = {};
+          oldEffects.forEach(fx => {
+            const oldFxId = fx.id;
+            const newFx = cloneTextPresetData(fx);
+            newFx.id = 'fx_' + (fx.type || 'fx') + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+            base.effects.push(newFx);
+            if (base.keyframes && oldFxId) {
+              Object.keys(base.keyframes).forEach(k => {
+                if (k.startsWith(oldFxId + ':')) {
+                  const paramName = k.slice(oldFxId.length + 1);
+                  remappedKfs[`${newFx.id}:${paramName}`] = base.keyframes[k];
+                  delete base.keyframes[k];
+                }
+              });
+            }
+          });
+          if (base.keyframes) Object.assign(base.keyframes, remappedKfs);
+        }
+        if (Array.isArray(base.audioEffects)) {
+          base.audioEffects.forEach(fx => {
+            fx.id = 'fx_' + (fx.type || 'audio') + '_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6);
+          });
+        }
+        if (base.keyframes && typeof base.keyframes === 'object') {
+          Object.keys(base.keyframes).forEach(prop => {
+            if (Array.isArray(base.keyframes[prop])) {
+              base.keyframes[prop].forEach(kf => {
+                if (kf && typeof kf.time === 'number' && isFinite(kf.time)) {
+                  kf.time = Number(Math.max(0, kf.time + currentSec).toFixed(4));
+                }
+              });
+            }
+          });
+        }
+        newLayer = base;
+      } else {
+        const defaultTextProps = (window.FishTextEngine && window.FishTextEngine.getDefaultProps()) || {};
+        const textProps = cloneTextPresetData(Object.assign({}, defaultTextProps, preset.props || {}));
+        textProps.presetId = presetId;
+
+        const nat = (window.FishTextEngine && window.FishTextEngine.getNaturalSize)
+          ? window.FishTextEngine.getNaturalSize({ textProps })
+          : { width: 320, height: 100 };
+        const rawBoxW = nat.width;
+        const rawBoxH = nat.height;
+        const fitScale = (rawBoxW > baseW * 0.84) ? Number(((baseW * 0.84) / rawBoxW).toFixed(3)) : 1.0;
+        const boxW = Math.round(rawBoxW * fitScale);
+        const boxH = Math.round(rawBoxH * fitScale);
+        const extraLayer = preset.layerProps ? cloneTextPresetData(preset.layerProps) : {};
+
+        newLayer = Object.assign({
+          id: newLayerId,
+          name: (String(textProps.text || 'Text').split('\n')[0].trim() || 'Text') + ' ' + textCount,
+          type: 'text',
+          textProps: textProps,
+          fillType: 'color',
+          fillColor: textProps.fillColor || '#ffffff',
+          startPx: startPx,
+          startSec: currentSec,
+          durationSec: defaultDur,
+          widthPx: widthPx,
+          posX: Math.round(baseW / 2),
+          posY: Math.round(baseH / 2),
+          posZ: 0,
+          scaleW: boxW,
+          scaleH: boxH,
+          normW: Number((boxW / baseW).toFixed(4)),
+          normH: Number((boxH / baseH).toFixed(4)),
+          normX: Number(((Math.round(baseW / 2) - boxW / 2) / baseW).toFixed(4)),
+          normY: Number(((Math.round(baseH / 2) - boxH / 2) / baseH).toFixed(4)),
+          mediaWidth: rawBoxW,
+          mediaHeight: rawBoxH,
+          transformScaleX: fitScale,
+          transformScaleY: fitScale,
+          _userResized: true,
+          _userResizedManual: false,
+          rotX: 0,
+          rotY: 0,
+          rotZ: 0,
+          rotation: 0,
+          opacity: 1.0,
+          blendMode: 'normal',
+          effects: []
+        }, extraLayer);
+
+        if (newLayer.is3D) {
+          ensureMutableLayerBevels(newLayer);
+          mirrorBevel0ToLegacyProps(newLayer.textProps);
+          if (window.Fish3DText && typeof window.Fish3DText.getText3DParams === 'function') {
+            const rawZ = window.Fish3DText.getText3DParams(Object.assign({}, newLayer, { scaleZ: undefined })).rawTotalZ;
+            newLayer.scaleZ = Math.max(1, Math.round(rawZ));
+            newLayer.transformScaleZ = 1.0;
+          }
+          if ((!Array.isArray(newLayer.materialSlots) || newLayer.materialSlots.length === 0) && typeof window.syncTextBevelMaterialSlots === 'function') {
+            window.syncTextBevelMaterialSlots(newLayer);
+          }
+        }
+      }
 
       insertLayerIntoCurrentProject(newLayer);
+      if (typeof invalidateEffectivePropsCache === 'function') invalidateEffectivePropsCache();
       if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(newLayer);
-      saveCurrentProjectLayers();
+      saveCurrentProjectLayers(true);
 
       if (window.Drawer && window.Drawer.isOpen('timeline-add-drawer')) {
         window.Drawer.close(false);
@@ -690,71 +1155,200 @@
       renderTimelineLayers();
       redrawComposition();
       selectTimelineLayer(newLayer.id, false);
+      syncTextControllerUI();
+      if (typeof window.syncEdit3DInspector === 'function') {
+        window.syncEdit3DInspector(newLayer);
+      }
       updateEditorHeaderMode();
+      return newLayer;
     }
     window.addTextLayer = addTextLayer;
+
+    function openTextPresetContextMenu(anchor, presetId) {
+      if (!window.Popover || !presetId) return;
+      _activeContextTextPresetId = presetId;
+      window.Popover.open(anchor, 'popover-text-preset-menu');
+    }
 
     function renderTextPresetsGrid() {
       const grid = document.getElementById('drawer-text-preset-grid');
       if (!grid || !window.FishTextEngine) return;
       const presets = window.FishTextEngine.getPresets();
-      grid.innerHTML = presets.map(p => {
-        const tp = p.props;
-        let previewStyle = `color: ${tp.fillColor || '#ffffff'};`;
-        if (tp.strokeWidth) {
-          previewStyle += ` -webkit-text-stroke: ${Math.min(2, tp.strokeWidth / 4)}px ${tp.strokeColor || '#000'};`;
-        }
-        if (tp.longShadow) {
-          previewStyle += ` text-shadow: 2px 2px 0px ${tp.longShadowColor || 'rgba(0,0,0,0.4)'};`;
-        } else if (tp.neonGlow) {
-          previewStyle += ` text-shadow: 0 0 8px ${tp.neonGlowColor || '#98ce7b'};`;
-        }
-        let badgeWrapStart = '';
-        let badgeWrapEnd = '';
-        if (tp.badgeEnabled) {
-          badgeWrapStart = `<span style="background: ${tp.badgeColor || '#98ce7b'}; color: ${tp.fillColor || '#000'}; padding: 2px 8px; border-radius: 999px;">`;
-          badgeWrapEnd = `</span>`;
-        }
+      const cardsHtml = presets.map(p => {
+        const isUser = Boolean(p.isUserSaved);
+        const is3DPreset = Boolean(p.advance3D || (p.layerProps && p.layerProps.is3D) || (p.layerData && p.layerData.is3D));
+        const safeName = escapeHtmlText(p.name || 'Preset');
+        const safeDesc = escapeHtmlText(p.desc || p.name || 'Text Preset');
+        const badge3DHtml = is3DPreset ? `<span class="text-preset-badge">3D</span>` : '';
+        const deleteBtnHtml = isUser
+          ? `<button type="button" class="text-preset-delete-btn" data-delete-preset-id="${escapeHtmlText(p.id)}" title="Delete Preset" aria-label="Delete Preset"><i class="fticon fticon-delete-media" aria-hidden="true"></i></button>`
+          : '';
         return `
-          <button type="button" class="text-preset-card" data-preset-id="${p.id}" title="${p.name} - ${p.desc}" aria-label="${p.name}">
+          <div class="text-preset-card${isUser ? ' is-user-preset' : ''}" role="button" tabindex="0" data-preset-id="${escapeHtmlText(p.id)}" data-user-preset="${isUser ? '1' : '0'}" title="${safeName} - ${safeDesc}" aria-label="${safeName}">
+            ${badge3DHtml}
+            ${deleteBtnHtml}
             <div class="text-preset-preview-box">
-              <span class="text-preset-preview-text" style="${previewStyle}">${badgeWrapStart}${tp.text ? (tp.text.length > 12 ? tp.text.substring(0, 10) + '..' : tp.text) : 'TEXT'}${badgeWrapEnd}</span>
+              <canvas class="text-preset-thumb-canvas" width="260" height="104" aria-hidden="true"></canvas>
             </div>
-            <span class="text-preset-title">${p.name}</span>
-          </button>
+            <span class="text-preset-title">${safeName}</span>
+          </div>
         `;
       }).join('');
 
-      grid.querySelectorAll('.text-preset-card').forEach(card => {
-        const pid = card.dataset.presetId || 'default';
-        if (!card._textDraggableWired) {
-          card._textDraggableWired = true;
-          card.draggable = true;
-          card.addEventListener('dragstart', (e) => {
-            window._draggedProjectAsset = { type: 'text', presetId: pid, name: 'Text Preset' };
-            card.classList.add('is-dragging');
-            if (e.dataTransfer) {
-              e.dataTransfer.effectAllowed = 'copy';
-              try {
-                e.dataTransfer.setData('application/json', JSON.stringify({ type: 'text', presetId: pid }));
-                e.dataTransfer.setData('text/plain', 'Text Preset');
-              } catch (_) {}
+      const addCardHtml = `
+        <button type="button" class="text-preset-card text-preset-add-card" id="btn-save-text-preset-card" title="Save selected text layer as preset" aria-label="Save Selected Text Preset">
+          <i class="fticon fticon-import-media text-preset-add-icon" aria-hidden="true"></i>
+        </button>
+      `;
+
+      grid.innerHTML = cardsHtml + addCardHtml;
+
+      const presetById = new Map();
+      presets.forEach(p => { if (p && p.id) presetById.set(p.id, p); });
+      grid.querySelectorAll('.text-preset-card:not(.text-preset-add-card)').forEach(card => {
+        const pid = card.dataset.presetId;
+        const pObj = presetById.get(pid);
+        const cvs = card.querySelector('.text-preset-thumb-canvas');
+        if (cvs && pObj) {
+          const rendered = getOrBuildPresetThumbCanvas(pObj);
+          if (rendered) {
+            const cctx = cvs.getContext('2d');
+            if (cctx) {
+              cctx.clearRect(0, 0, cvs.width, cvs.height);
+              cctx.drawImage(rendered, 0, 0, cvs.width, cvs.height);
             }
-          });
-          card.addEventListener('dragend', () => {
-            window._draggedProjectAsset = null;
-            card.classList.remove('is-dragging');
-            if (typeof window.hideTimelineDropIndicator === 'function') {
-              window.hideTimelineDropIndicator();
-            }
-            const previewEl = document.getElementById('editor-preview-container');
-            if (previewEl) previewEl.classList.remove('is-asset-dragover');
-          });
+          }
         }
+      });
+
+      const btnSaveCard = grid.querySelector('#btn-save-text-preset-card');
+      if (btnSaveCard) {
+        btnSaveCard.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          saveSelectedTextLayerAsPreset();
+        });
+      }
+
+      grid.querySelectorAll('.text-preset-card:not(.text-preset-add-card)').forEach(card => {
+        const pid = card.dataset.presetId || 'default';
+        const isUser = card.dataset.userPreset === '1';
+        let longPressTimer = null;
+        let startX = 0;
+        let startY = 0;
+
+        const cancelLongPress = () => {
+          if (longPressTimer) {
+            clearTimeout(longPressTimer);
+            longPressTimer = null;
+          }
+          card.draggable = true;
+        };
+
+        card.draggable = true;
+        card.addEventListener('dragstart', (e) => {
+          cancelLongPress();
+          window._draggedProjectAsset = { type: 'text', presetId: pid, name: 'Text Preset' };
+          card.classList.add('is-dragging');
+          if (e.dataTransfer) {
+            e.dataTransfer.effectAllowed = 'copy';
+            try {
+              e.dataTransfer.setData('application/json', JSON.stringify({ type: 'text', presetId: pid }));
+              e.dataTransfer.setData('text/plain', 'Text Preset');
+            } catch (_) {}
+          }
+        });
+        card.addEventListener('dragend', () => {
+          window._draggedProjectAsset = null;
+          card.classList.remove('is-dragging');
+          if (typeof window.hideTimelineDropIndicator === 'function') {
+            window.hideTimelineDropIndicator();
+          }
+          const previewEl = document.getElementById('editor-preview-container');
+          if (previewEl) previewEl.classList.remove('is-asset-dragover');
+        });
+
+        if (isUser) {
+          const delBtn = card.querySelector('.text-preset-delete-btn');
+          if (delBtn) {
+            delBtn.addEventListener('pointerdown', (e) => {
+              e.stopPropagation();
+            });
+            delBtn.addEventListener('click', (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (e.pointerType === 'touch' || (window.matchMedia && window.matchMedia('(hover: none)').matches)) {
+                return;
+              }
+              deleteUserTextPreset(pid);
+            });
+          }
+
+          card.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const mouseAnchor = {
+              isVirtual: true,
+              isContextMenu: true,
+              getBoundingClientRect: () => ({
+                left: e.clientX,
+                top: e.clientY,
+                right: e.clientX,
+                bottom: e.clientY,
+                width: 0,
+                height: 0
+              }),
+              dataset: {}
+            };
+            openTextPresetContextMenu(mouseAnchor, pid);
+          });
+
+          card.addEventListener('pointerdown', (e) => {
+            if (e.target.closest('.text-preset-delete-btn')) return;
+            if (e.pointerType === 'mouse' && e.button !== 0) return;
+            startX = e.clientX;
+            startY = e.clientY;
+            if (e.pointerType === 'touch') card.draggable = false;
+            if (longPressTimer) clearTimeout(longPressTimer);
+            longPressTimer = setTimeout(() => {
+              card._suppressClick = true;
+              longPressTimer = null;
+              if (typeof navigator !== 'undefined' && navigator.vibrate) {
+                try { navigator.vibrate(40); } catch (_) {}
+              }
+              openTextPresetContextMenu(card, pid);
+            }, 500);
+          });
+
+          card.addEventListener('pointermove', (e) => {
+            if (!longPressTimer) return;
+            if (Math.hypot(e.clientX - startX, e.clientY - startY) > 10) {
+              clearTimeout(longPressTimer);
+              longPressTimer = null;
+            }
+          });
+
+          card.addEventListener('pointerup', cancelLongPress);
+          card.addEventListener('pointercancel', cancelLongPress);
+        }
+
         card.addEventListener('click', (e) => {
+          if (e.target.closest('.text-preset-delete-btn')) return;
+          if (card._suppressClick) {
+            card._suppressClick = false;
+            return;
+          }
           e.preventDefault();
           e.stopPropagation();
           addTextLayer(pid);
+        });
+
+        card.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            if (e.target.closest('.text-preset-delete-btn')) return;
+            e.preventDefault();
+            addTextLayer(pid);
+          }
         });
       });
     }
@@ -802,8 +1396,7 @@
         layer.scaleH = Math.round(nat.height * ty);
         layer.mediaWidth = nat.width;
         layer.mediaHeight = nat.height;
-        const baseW = (currentProjectState && currentProjectState.canvasWidth) ? currentProjectState.canvasWidth : 1080;
-        const baseH = (currentProjectState && currentProjectState.canvasHeight) ? currentProjectState.canvasHeight : 1920;
+        const [baseW, baseH] = getActiveCompDims();
         layer.normW = Math.abs(layer.scaleW) / baseW;
         layer.normH = Math.abs(layer.scaleH) / baseH;
       }
@@ -1103,8 +1696,9 @@
                 if (layer._textBufferCanvas) layer._textBufferCanvas._lastRenderKey = null;
                 if (layer._textMbCanvas) layer._textMbCanvas._lastRenderKey = null;
                 if (nextVal && currentProjectState) {
-                  currentProjectState.motionBlur = currentProjectState.motionBlur || { shutterAngle: 180, shutterPhase: 0, samples: 16 };
-                  currentProjectState.motionBlur.enabled = true;
+                  const targetMbComp = window.currentActivePrecomp || currentProjectState;
+                  targetMbComp.motionBlur = targetMbComp.motionBlur || { shutterAngle: 180, shutterPhase: 0, samples: 16 };
+                  targetMbComp.motionBlur.enabled = true;
                   try { localStorage.setItem('oft_global_motion_blur', 'true'); } catch (_) {}
                   const globalMbIcon = document.getElementById('editor-icon-motion-blur');
                   if (globalMbIcon) globalMbIcon.classList.add('is-active');
@@ -1437,6 +2031,33 @@
     }
     window.renderText3DBevelCards = renderText3DBevelCards;
 
+    function syncTextAnimSectionVisibility(tp) {
+      const p = tp || {};
+      const eng = window.FishTextEngine;
+      const curIn = (eng && typeof eng.normalizeAnimIn === 'function')
+        ? eng.normalizeAnimIn(p.animIn || p.animation || 'none', p.animEase)
+        : (p.animIn || p.animation || 'none');
+      const curMid = (eng && typeof eng.normalizeAnimMid === 'function')
+        ? eng.normalizeAnimMid(p.animMid || 'none')
+        : (p.animMid || 'none');
+      const curOut = (eng && typeof eng.normalizeAnimOut === 'function')
+        ? eng.normalizeAnimOut(p.animOut || 'none', p.animOutEase)
+        : (p.animOut || 'none');
+
+      const inBody = document.getElementById('text-anim-in-body');
+      if (inBody) inBody.classList.toggle('is-hidden', curIn === 'none');
+      const inSpring = document.getElementById('text-anim-in-spring');
+      if (inSpring) inSpring.classList.toggle('is-hidden', curIn !== 'bounce');
+
+      const midBody = document.getElementById('text-anim-mid-body');
+      if (midBody) midBody.classList.toggle('is-hidden', curMid === 'none');
+
+      const outBody = document.getElementById('text-anim-out-body');
+      if (outBody) outBody.classList.toggle('is-hidden', curOut === 'none');
+      const outSpring = document.getElementById('text-anim-out-spring');
+      if (outSpring) outSpring.classList.toggle('is-hidden', curOut !== 'bounce');
+    }
+
     function syncTextControllerUI() {
       const layer = (currentProjectState.layers || []).find(l => l.id === window.selectedLayerId);
       if (!layer || layer.type !== 'text') return;
@@ -1467,8 +2088,9 @@
 
       const inDur = Math.max(0.1, Number(tp.animInDuration || tp.animDuration) || 0.8);
       const outDur = Math.max(0.1, Number(tp.animOutDuration) || 0.6);
-      const curAnimIn = (window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimIn === 'function') ? window.FishTextEngine.normalizeAnimIn(tp.animIn || tp.animation || 'none') : (tp.animIn || tp.animation || 'none');
-      const curAnimOut = (window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimOut === 'function') ? window.FishTextEngine.normalizeAnimOut(tp.animOut || 'none') : (tp.animOut || 'none');
+      const curAnimIn = (window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimIn === 'function') ? window.FishTextEngine.normalizeAnimIn(tp.animIn || tp.animation || 'none', tp.animEase) : (tp.animIn || tp.animation || 'none');
+      const curAnimOut = (window.FishTextEngine && typeof window.FishTextEngine.normalizeAnimOut === 'function') ? window.FishTextEngine.normalizeAnimOut(tp.animOut || 'none', tp.animOutEase) : (tp.animOut || 'none');
+      syncTextAnimSectionVisibility(tp);
 
       const valAnimInDur = document.getElementById('val-text-anim-in-duration');
       if (valAnimInDur) valAnimInDur.textContent = `${inDur.toFixed(2)}s`;
@@ -1560,11 +2182,32 @@
             const pid = pill.dataset.presetId;
             const pObj = window.FishTextEngine.getPreset(pid);
             if (pObj) {
+              if (pObj.advance3D) {
+                ensureAdvance3DForText();
+              }
               const keepText = layer.textProps.text;
-              layer.textProps = Object.assign({}, window.FishTextEngine.getDefaultProps(), pObj.props || {});
+              const srcProps = pObj.props || (pObj.layerData && pObj.layerData.textProps) || {};
+              layer.textProps = cloneTextPresetData(Object.assign({}, window.FishTextEngine.getDefaultProps(), srcProps));
               layer.textProps.text = keepText;
               layer.textProps.presetId = pid;
               layer.fillColor = layer.textProps.fillColor || '#ffffff';
+              const extraL = pObj.layerProps || pObj.layerData || null;
+              if (extraL && extraL.is3D) {
+                layer.is3D = true;
+                if (Array.isArray(extraL.materialSlots) && extraL.materialSlots.length > 0) {
+                  layer.materialSlots = cloneTextPresetData(extraL.materialSlots);
+                }
+                ensureMutableLayerBevels(layer);
+                mirrorBevel0ToLegacyProps(layer.textProps);
+                if (window.Fish3DText && typeof window.Fish3DText.getText3DParams === 'function') {
+                  const rawZ = window.Fish3DText.getText3DParams(Object.assign({}, layer, { scaleZ: undefined })).rawTotalZ;
+                  layer.scaleZ = Math.max(1, Math.round(rawZ * (layer.transformScaleZ || 1)));
+                }
+              }
+              layer._textDirty = true;
+              if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+                window.Fish3DText.invalidateLayerMesh(layer);
+              }
               layer._textBufferCanvas = null;
               if (window.FishTextEngine) {
                 const nat = window.FishTextEngine.getNaturalSize(layer);
@@ -1573,11 +2216,13 @@
                 layer.mediaWidth = nat.width;
                 layer.mediaHeight = nat.height;
               }
+              if (typeof invalidateEffectivePropsCache === 'function') invalidateEffectivePropsCache();
               if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(layer);
               syncTextControllerUI();
+              if (typeof window.syncEdit3DInspector === 'function') window.syncEdit3DInspector(layer);
               renderTimelineLayers();
               redrawComposition();
-              saveCurrentProjectLayers();
+              saveCurrentProjectLayers(true);
             }
           });
         });
@@ -1628,15 +2273,9 @@
             if (label) label.textContent = item.textContent;
             ddAnimIn.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
             ddAnimIn.classList.remove('is-open');
-            layer._textDirty = true;
-            if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
-              window.Fish3DText.invalidateLayerMesh(layer);
-            }
-            layer._textBufferCanvas = null;
-            if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(layer);
-            renderTimelineLayers();
-            redrawComposition();
-            saveCurrentProjectLayers();
+            syncTextAnimSectionVisibility(layer.textProps);
+            syncTextFormatControls(layer.textProps);
+            applyTextLayerChange(layer, { timeline: true, save: true });
           });
         });
       }
@@ -1685,15 +2324,9 @@
             if (label) label.textContent = item.textContent;
             ddAnimOut.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
             ddAnimOut.classList.remove('is-open');
-            layer._textDirty = true;
-            if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
-              window.Fish3DText.invalidateLayerMesh(layer);
-            }
-            layer._textBufferCanvas = null;
-            if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(layer);
-            renderTimelineLayers();
-            redrawComposition();
-            saveCurrentProjectLayers();
+            syncTextAnimSectionVisibility(layer.textProps);
+            syncTextFormatControls(layer.textProps);
+            applyTextLayerChange(layer, { timeline: true, save: true });
           });
         });
       }
@@ -1740,6 +2373,8 @@
             if (label) label.textContent = item.textContent;
             ddAnimMid.querySelectorAll('.custom-dropdown-item').forEach(i => i.classList.toggle('is-selected', i === item));
             ddAnimMid.classList.remove('is-open');
+            syncTextAnimSectionVisibility(layer.textProps);
+            syncTextFormatControls(layer.textProps);
             applyTextLayerChange(layer, { timeline: true, save: true });
           });
         });
@@ -1774,7 +2409,38 @@
         });
       }
 
+      const btnDeleteTextPresetMenu = document.getElementById('btn-text-preset-delete');
+      if (btnDeleteTextPresetMenu && !btnDeleteTextPresetMenu._presetDeleteBound) {
+        btnDeleteTextPresetMenu._presetDeleteBound = true;
+        btnDeleteTextPresetMenu.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const pid = _activeContextTextPresetId;
+          _activeContextTextPresetId = null;
+          if (window.Popover) window.Popover.close();
+          if (pid) deleteUserTextPreset(pid);
+        });
+      }
+
+      if (!window._savedTextPresetsListenerBound) {
+        window._savedTextPresetsListenerBound = true;
+        window.addEventListener('fish-db-saved-text-presets-updated', (ev) => {
+          if (window.FishTextEngine && typeof window.FishTextEngine.setUserPresets === 'function' && ev && Array.isArray(ev.detail)) {
+            window.FishTextEngine.setUserPresets(ev.detail);
+            renderTextPresetsGrid();
+          }
+        });
+      }
+
       initTextFormatControls();
+      loadSavedTextPresetsIntoEngine();
+      if (document.fonts && document.fonts.ready && typeof document.fonts.ready.then === 'function') {
+        document.fonts.ready.then(() => {
+          _textPresetThumbCache.clear();
+          const g = document.getElementById('drawer-text-preset-grid');
+          if (g && g.children.length > 0) renderTextPresetsGrid();
+        }).catch(() => {});
+      }
     }
     window.initTextController = initTextController;
 
@@ -1814,9 +2480,7 @@
       const widthPx = Math.max(80, Math.round(defaultDur * pps));
       const startPx = Math.round(currentSec * pps);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
+      const baseDims = getActiveCompDims();
       const baseW = baseDims[0];
       const baseH = baseDims[1];
 
@@ -2477,8 +3141,7 @@
         layer.mediaHeight = newY;
         layer._userResized = true;
 
-        const baseW = (currentProjectState && currentProjectState.canvasWidth) ? currentProjectState.canvasWidth : 1080;
-        const baseH = (currentProjectState && currentProjectState.canvasHeight) ? currentProjectState.canvasHeight : 1920;
+        const [baseW, baseH] = getActiveCompDims();
         layer.normW = layer.scaleW / baseW;
         layer.normH = layer.scaleH / baseH;
         layer.normX = (layer.posX - layer.scaleW / 2) / baseW;
@@ -3100,11 +3763,7 @@
         ? layer.transformScaleY
         : (layer.scaleH && origSizeY && Math.abs(layer.scaleH - origSizeY) > 1 ? (layer.scaleH / origSizeY) : 1.0);
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions ? window.getProjectDimensions(res, aspect) : [1080, 1920];
-      const baseW = (currentProjectState.width && currentProjectState.width > 0) ? currentProjectState.width : baseDims[0];
-      const baseH = (currentProjectState.height && currentProjectState.height > 0) ? currentProjectState.height : baseDims[1];
+      const [baseW, baseH] = getActiveCompDims();
 
       const initStrokeW = (origProps.strokeWidth !== undefined) ? Number(origProps.strokeWidth) : (Number(layer.strokeWidth) || 0);
       const initStrokeColor = origProps.strokeColor || layer.strokeColor || '#ffffff';
@@ -4169,11 +4828,7 @@
         ? getLayerEffectivePropsAtTime(parentLayer, currentSec)
         : parentLayer;
 
-      const aspect = currentProjectState.aspectRatio || '16:9';
-      const res = currentProjectState.resolution || '1080p';
-      const baseDims = window.getProjectDimensions(res, aspect);
-      const baseW = (currentProjectState.width && currentProjectState.width > 0) ? currentProjectState.width : baseDims[0];
-      const baseH = (currentProjectState.height && currentProjectState.height > 0) ? currentProjectState.height : baseDims[1];
+      const [baseW, baseH] = getActiveCompDims();
 
       childLayer.parentId = parentLayer.id;
       childLayer.parentBind = {
@@ -4967,39 +5622,13 @@
         return !!(window.isTimelinePlaying);
       }
 
-      function generateProceduralPeaks(seedStr, numBars = 120) {
-        const peaks = new Float32Array(numBars);
-        let hash = 0;
-        const s = String(seedStr || 'audio');
-        for (let i = 0; i < s.length; i++) {
-          hash = ((hash << 5) - hash) + s.charCodeAt(i);
-          hash |= 0;
-        }
-        const seed = Math.abs(hash) || 12345;
-        let rng = seed;
-        function nextRng() {
-          rng = (rng * 1664525 + 1013904223) >>> 0;
-          return (rng >>> 0) / 4294967296;
-        }
-
-        const beats = 12 + (seed % 8);
-        for (let i = 0; i < numBars; i++) {
-          const t = i / numBars;
-          const macro = Math.sin(t * Math.PI) * 0.35 + 0.55;
-          const phase = (t * beats) % 1;
-          const pulse = Math.exp(-phase * 4.2);
-          const noise = nextRng() * 0.38;
-          const raw = (pulse * 0.48 + noise * 0.38 + 0.12) * macro;
-          peaks[i] = Math.max(0.12, Math.min(0.95, raw));
-        }
-        return peaks;
-      }
+      const _toastedWaveformErrorKeys = new Set();
 
       async function getAudioPeaksForLayer(layer, targetBars = 800) {
-        if (!layer) return generateProceduralPeaks('default', 120);
+        if (!layer) return new Array(targetBars).fill(0);
         const cacheKey = layer.mediaId || layer.id || 'audio';
         const cached = _audioWaveformPeaksCache.get(cacheKey);
-        if (cached && cached.isReal) {
+        if (cached && (cached.isReal || cached.failed || layer._waveformDecodeFailed)) {
           return cached.peaks;
         }
 
@@ -5058,9 +5687,9 @@
           }
 
           if (!audioSrc) {
-            const fallback = generateProceduralPeaks(layer.id || layer.name || 'audio', targetBars);
-            _audioWaveformPeaksCache.set(cacheKey, { peaks: fallback, isReal: false });
-            return fallback;
+            const emptyPeaks = new Array(targetBars).fill(0);
+            _audioWaveformPeaksCache.set(cacheKey, { peaks: emptyPeaks, isReal: false, ts: Date.now() });
+            return emptyPeaks;
           }
 
           try {
@@ -5102,17 +5731,27 @@
               peaks[i] = Math.max(0.08, Math.min(1.0, max));
             }
 
-            _audioWaveformPeaksCache.set(cacheKey, { peaks, isReal: true });
+            layer._waveformDecodeFailed = false;
+            _audioWaveformPeaksCache.set(cacheKey, { peaks, isReal: true, ts: Date.now() });
             try { if (audioCtx.state !== 'closed') audioCtx.close(); } catch (_) {}
             if (blobToRevoke) {
               try { URL.revokeObjectURL(blobToRevoke); } catch (_) {}
             }
             return peaks;
           } catch (err) {
-            console.warn('[AudioPeaks] Audio peak extraction fallback:', err);
-            const fallback = generateProceduralPeaks(layer.id || layer.name || 'audio', targetBars);
-            _audioWaveformPeaksCache.set(cacheKey, { peaks: fallback, isReal: false });
-            return fallback;
+            console.warn('[AudioPeaks] Audio peak extraction failed:', err);
+            if (blobToRevoke) {
+              try { URL.revokeObjectURL(blobToRevoke); } catch (_) {}
+            }
+            const emptyPeaks = new Array(targetBars).fill(0);
+            const hadFailed = Boolean(layer._waveformDecodeFailed);
+            layer._waveformDecodeFailed = true;
+            _audioWaveformPeaksCache.set(cacheKey, { peaks: emptyPeaks, isReal: false, failed: true, ts: Date.now() });
+            if (!hadFailed && !_toastedWaveformErrorKeys.has(cacheKey) && typeof window.showEditorToast === 'function') {
+              _toastedWaveformErrorKeys.add(cacheKey);
+              window.showEditorToast('Gagal membaca waveform audio "' + (layer.name || 'Audio') + '": file rusak atau format tidak didukung.', 3500, 'error');
+            }
+            return emptyPeaks;
           } finally {
             _audioDecodingPromises.delete(cacheKey);
           }
@@ -5153,17 +5792,15 @@
         const cacheKey = layer ? (layer.mediaId || layer.id || 'audio') : null;
         const entry = cacheKey && _audioWaveformPeaksCache.has(cacheKey) ? _audioWaveformPeaksCache.get(cacheKey) : null;
         let peaks = entry ? entry.peaks : null;
-        if (!peaks || !entry.isReal) {
-          if (!peaks) {
-            peaks = generateProceduralPeaks(layer ? (layer.id || layer.name || 'audio') : 'audio', 120);
-          }
-          if (layer && !_audioDecodingPromises.has(cacheKey)) {
-            getAudioPeaksForLayer(layer, 800).then(() => {
-              if (window.currentDrawerSubview === 'beatmark') {
-                renderBeatmarkWaveform(layer);
-              }
-            });
-          }
+        if (!peaks) {
+          peaks = new Array(120).fill(0);
+        }
+        if (layer && !layer._waveformDecodeFailed && !_audioDecodingPromises.has(cacheKey) && (!entry || (!entry.isReal && !entry.failed && (Date.now() - (entry.ts || 0) > 2000)))) {
+          getAudioPeaksForLayer(layer, 800).then(() => {
+            if (window.currentDrawerSubview === 'beatmark') {
+              renderBeatmarkWaveform(layer);
+            }
+          });
         }
 
         const numBars = 120;
@@ -5189,8 +5826,8 @@
         for (let i = 0; i < numBars; i++) {
           const frac = i / numBars;
           const idx = Math.min(peaks.length - 1, Math.floor(frac * peaks.length));
-          const peak = peaks[idx] !== undefined ? peaks[idx] : 0.2;
-          const barHeight = Math.max(4 * dpr, peak * (h * 0.82));
+          const peak = peaks[idx] !== undefined ? peaks[idx] : 0;
+          const barHeight = peak > 0 ? Math.max(4 * dpr, peak * (h * 0.82)) : (2 * dpr);
           const x = i * barStep + (barStep - barWidth) / 2;
           const y = midY - barHeight / 2;
 
@@ -5230,10 +5867,10 @@
         const entry = _audioWaveformPeaksCache.get(cacheKey);
         let peaks = entry ? entry.peaks : null;
 
-        if (!peaks || !entry.isReal) {
-          if (!peaks) {
-            peaks = generateProceduralPeaks(cacheKey, 120);
-          }
+        if (!peaks) {
+          peaks = new Array(120).fill(0);
+        }
+        if (!layer._waveformDecodeFailed && !_audioDecodingPromises.has(cacheKey) && (!entry || (!entry.isReal && !entry.failed && (Date.now() - (entry.ts || 0) > 2000)))) {
           getAudioPeaksForLayer(layer, 800).then(() => {
             if (clipEl && clipEl.isConnected) {
               renderAudioClipWaveform(layer, clipEl);
@@ -5271,8 +5908,8 @@
         for (let i = 0; i < numBars; i++) {
           const frac = startRatio + (i / numBars) * (endRatio - startRatio);
           const idx = Math.min(fullLen - 1, Math.floor(frac * fullLen));
-          const peak = peaks[idx] !== undefined ? peaks[idx] : 0.2;
-          const barH = Math.max(3 * dpr, peak * maxBarH);
+          const peak = peaks[idx] !== undefined ? peaks[idx] : 0;
+          const barH = peak > 0 ? Math.max(3 * dpr, peak * maxBarH) : (1.5 * dpr);
           const x = Math.round(i * barStep);
           const y = Math.round(midY - barH / 2);
 

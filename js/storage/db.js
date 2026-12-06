@@ -36,6 +36,56 @@ window.FishDatabase = (function () {
     } catch (_) {}
   }
 
+  function _dispatchToastToHost(msgStr, dur, type) {
+    if (typeof window === 'undefined') return false;
+    if (typeof window.showEditorToast === 'function') {
+      window.showEditorToast(msgStr, dur, type);
+      return true;
+    }
+    if (typeof window.showDashboardToast === 'function') {
+      window.showDashboardToast(msgStr, dur, type);
+      return true;
+    }
+    if (typeof window.showEffectsRackToast === 'function') {
+      window.showEffectsRackToast(msgStr);
+      return true;
+    }
+    return false;
+  }
+
+  if (typeof window !== 'undefined' && typeof window.showToast !== 'function') {
+    window._oftToastThrottleMap = window._oftToastThrottleMap || new Map();
+    window.showToast = function (message, typeOrErrorBool, durationMs) {
+      if (!message) return;
+      var msgStr = String(message);
+      var type = (typeOrErrorBool === true || typeOrErrorBool === 'error' || typeOrErrorBool === 'warn') ? 'error' : 'info';
+      var dur = durationMs || (type === 'error' ? 3500 : 2200);
+      var key = type + ':' + msgStr;
+      var now = Date.now();
+      var map = window._oftToastThrottleMap;
+      if (map) {
+        var last = map.get(key);
+        if (typeof last === 'number' && (now - last) < 2500) {
+          return;
+        }
+        if (map.size > 64) {
+          map.forEach(function (ts, k) {
+            if (now - ts >= 2500) map.delete(k);
+          });
+        }
+        map.set(key, now);
+      }
+      if (!_dispatchToastToHost(msgStr, dur, type)) {
+        if (type === 'error' && typeof console !== 'undefined' && console.warn) {
+          console.warn('[Studio Toast]', msgStr);
+        }
+        setTimeout(function () {
+          _dispatchToastToHost(msgStr, dur, type);
+        }, 120);
+      }
+    };
+  }
+
   function getDefaultSettings() {
     return {
       config: {
@@ -52,6 +102,7 @@ window.FishDatabase = (function () {
       customEasingPresets: [],
       effectPresets: [],
       savedElements: [],
+      savedTextPresets: [],
       recentColors: []
     };
   }
@@ -313,12 +364,15 @@ window.FishDatabase = (function () {
               id: p.id,
               name: p.name,
               aspectRatio: p.aspectRatio,
+              resolution: p.resolution,
               fps: p.fps,
               width: p.width,
               height: p.height,
               duration: p.duration,
               updatedAt: p.updatedAt,
-              createdAt: p.createdAt
+              createdAt: p.createdAt,
+              layerCount: Array.isArray(p.layers) ? p.layers.length : (p.layerCount || 0),
+              _metadataStub: true
             };
           });
           localStorage.setItem(PROJECTS_KEY, JSON.stringify(metadataOnly2));
@@ -380,20 +434,121 @@ window.FishDatabase = (function () {
     }
   }
 
+  function _readIdbSettingsRecord(db) {
+    if (!db || !db.objectStoreNames.contains('settings')) return Promise.resolve(null);
+    return new Promise(function (resolve) {
+      try {
+        var tx = db.transaction('settings', 'readonly');
+        var store = tx.objectStore('settings');
+        var req = store.get('current');
+        req.onsuccess = function () {
+          resolve(req.result || null);
+        };
+        req.onerror = function () { resolve(null); };
+      } catch (_) {
+        resolve(null);
+      }
+    });
+  }
+
+  function _rescueStandaloneLocalPresets(target) {
+    if (!target || typeof target !== 'object') return target;
+    try {
+      if (!Array.isArray(target.effectPresets) || target.effectPresets.length === 0) {
+        var rawEp = localStorage.getItem('oft_effect_presets');
+        var parsedEp = rawEp ? JSON.parse(rawEp) : null;
+        if (Array.isArray(parsedEp) && parsedEp.length > 0) target.effectPresets = parsedEp;
+      }
+    } catch (_) {}
+    try {
+      if (!Array.isArray(target.savedElements) || target.savedElements.length === 0) {
+        var rawSe = localStorage.getItem('oft_saved_elements');
+        var parsedSe = rawSe ? JSON.parse(rawSe) : null;
+        if (Array.isArray(parsedSe) && parsedSe.length > 0) target.savedElements = parsedSe;
+      }
+    } catch (_) {}
+    try {
+      if (!Array.isArray(target.savedTextPresets) || target.savedTextPresets.length === 0) {
+        var rawStp = localStorage.getItem('oft_saved_text_presets');
+        var parsedStp = rawStp ? JSON.parse(rawStp) : null;
+        if (Array.isArray(parsedStp) && parsedStp.length > 0) target.savedTextPresets = parsedStp;
+      }
+    } catch (_) {}
+    try {
+      if (!Array.isArray(target.customEasingPresets) || target.customEasingPresets.length === 0) {
+        var rawCe = localStorage.getItem('fishtool_custom_easing_presets');
+        var parsedCe = rawCe ? JSON.parse(rawCe) : null;
+        if (Array.isArray(parsedCe) && parsedCe.length > 0) target.customEasingPresets = parsedCe;
+      }
+    } catch (_) {}
+    return target;
+  }
+
   async function init() {
     var db = await openDB();
-    var localRaw = localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(SETTINGS_KEY_ALT);
-    if (!localRaw) {
-      var seed = getDefaultSettings();
-      await saveSettings(seed);
-    } else if (db) {
+    var idbRec = await _readIdbSettingsRecord(db);
+    var idbSettings = (idbRec && idbRec.data && typeof idbRec.data === 'object') ? idbRec.data : null;
+
+    var localRaw = null;
+    try {
+      localRaw = localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(SETTINGS_KEY_ALT);
+    } catch (_) {}
+
+    var localParsed = null;
+    if (localRaw) {
       try {
-        var parsed = JSON.parse(localRaw);
-        if (!parsed.config) parsed = getDefaultSettings();
-        await saveSettings(parsed);
-      } catch (e) {
-        await saveSettings(getDefaultSettings());
+        var p = JSON.parse(localRaw);
+        if (p && typeof p === 'object') localParsed = p;
+      } catch (_) {}
+    }
+
+    if (idbSettings) {
+      var defaults = getDefaultSettings();
+      if (!idbSettings.config || typeof idbSettings.config !== 'object') {
+        idbSettings.config = defaults.config;
       }
+      // If localStorage is missing or corrupt, restore mirror from IndexedDB without overwriting IndexedDB!
+      if (!localParsed || !localParsed.config) {
+        try {
+          var restoredStr = JSON.stringify(idbSettings);
+          localStorage.setItem(SETTINGS_KEY, restoredStr);
+          localStorage.setItem(SETTINGS_KEY_ALT, restoredStr);
+        } catch (_) {}
+      } else {
+        // Merge localStorage config while preserving IndexedDB presets/elements so they are never wiped
+        var merged = Object.assign({}, defaults, idbSettings, localParsed);
+        merged.config = Object.assign({}, defaults.config, idbSettings.config || {}, localParsed.config || {});
+        if (Array.isArray(idbSettings.effectPresets) && idbSettings.effectPresets.length > 0 && (!Array.isArray(localParsed.effectPresets) || localParsed.effectPresets.length === 0)) {
+          merged.effectPresets = idbSettings.effectPresets;
+        }
+        if (Array.isArray(idbSettings.savedElements) && idbSettings.savedElements.length > 0 && (!Array.isArray(localParsed.savedElements) || localParsed.savedElements.length === 0)) {
+          merged.savedElements = idbSettings.savedElements;
+        }
+        if (Array.isArray(idbSettings.savedTextPresets) && idbSettings.savedTextPresets.length > 0 && (!Array.isArray(localParsed.savedTextPresets) || localParsed.savedTextPresets.length === 0)) {
+          merged.savedTextPresets = idbSettings.savedTextPresets;
+        }
+        if (Array.isArray(idbSettings.customEasingPresets) && idbSettings.customEasingPresets.length > 0 && (!Array.isArray(localParsed.customEasingPresets) || localParsed.customEasingPresets.length === 0)) {
+          merged.customEasingPresets = idbSettings.customEasingPresets;
+        }
+        _rescueStandaloneLocalPresets(merged);
+        try {
+          await saveSettings(merged);
+        } catch (_) {}
+      }
+    } else if (localParsed) {
+      if (!localParsed.config || typeof localParsed.config !== 'object') {
+        localParsed.config = getDefaultSettings().config;
+      }
+      _rescueStandaloneLocalPresets(localParsed);
+      try {
+        await saveSettings(localParsed);
+      } catch (_) {}
+    } else if (db || (typeof window !== 'undefined' && !window.indexedDB)) {
+      // Only seed default settings when IndexedDB settings store was confirmed empty (not merely locked/failed)
+      var seed = _rescueStandaloneLocalPresets(getDefaultSettings());
+      try {
+        await saveSettings(seed);
+      } catch (_) {}
     }
 
     // Execute cleanup of legacy mock data in background after startup
@@ -404,12 +559,17 @@ window.FishDatabase = (function () {
 
   // --- Settings APIs ---
   function getSyncSettings() {
-    var raw = localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(SETTINGS_KEY_ALT);
+    var raw = null;
+    try {
+      raw = localStorage.getItem(SETTINGS_KEY) || localStorage.getItem(SETTINGS_KEY_ALT);
+    } catch (_) {}
     if (!raw) {
-      var defaultSettings = getDefaultSettings();
+      var defaultSettings = _rescueStandaloneLocalPresets(getDefaultSettings());
       raw = JSON.stringify(defaultSettings);
-      localStorage.setItem(SETTINGS_KEY, raw);
-      localStorage.setItem(SETTINGS_KEY_ALT, raw);
+      try {
+        localStorage.setItem(SETTINGS_KEY, raw);
+        localStorage.setItem(SETTINGS_KEY_ALT, raw);
+      } catch (_) {}
     }
     return raw;
   }
@@ -418,8 +578,12 @@ window.FishDatabase = (function () {
     if (typeof rawString !== 'string') {
       try { rawString = JSON.stringify(rawString); } catch (e) { return; }
     }
-    localStorage.setItem(SETTINGS_KEY, rawString);
-    localStorage.setItem(SETTINGS_KEY_ALT, rawString);
+    try {
+      localStorage.setItem(SETTINGS_KEY, rawString);
+      localStorage.setItem(SETTINGS_KEY_ALT, rawString);
+    } catch (lsErr) {
+      console.warn('[DB] localStorage quota exceeded in saveSyncSettings:', lsErr);
+    }
     try {
       var dataObj = JSON.parse(rawString);
       saveSettings(dataObj).catch(function (err) {
@@ -463,33 +627,83 @@ window.FishDatabase = (function () {
 
   async function saveSettings(settingsObj) {
     if (!settingsObj) return;
-    var rawString = JSON.stringify(settingsObj);
-    localStorage.setItem(SETTINGS_KEY, rawString);
-    localStorage.setItem(SETTINGS_KEY_ALT, rawString);
+    try {
+      var rawString = JSON.stringify(settingsObj);
+      localStorage.setItem(SETTINGS_KEY, rawString);
+      localStorage.setItem(SETTINGS_KEY_ALT, rawString);
+    } catch (lsErr) {
+      console.warn('[DB] localStorage quota exceeded or unavailable in saveSettings, continuing to IndexedDB:', lsErr);
+    }
 
     var ns = getNativeStorage();
     if (ns && typeof ns.saveSettings === 'function') {
       try {
         await ns.saveSettings(settingsObj);
       } catch (e) {
-        console.warn('[DB] Failed to persist settings to native disk:', e);
+        console.error('[DB] Failed to persist settings to native disk:', e);
+        if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+          window.showToast('Gagal menyimpan pengaturan ke penyimpanan.', 'error');
+        }
+        throw e;
       }
-      window.dispatchEvent(new CustomEvent('fish-db-settings-updated', { detail: settingsObj }));
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fish-db-settings-updated', { detail: settingsObj }));
+      }
       return;
     }
 
     var db = await openDB();
-    if (db) {
-      try {
-        var tx = db.transaction('settings', 'readwrite');
-        var store = tx.objectStore('settings');
-        store.put({ key: 'current', data: settingsObj, updatedAt: new Date().toISOString() });
-      } catch (e) {
-        console.warn('[DB] Failed to persist settings to IndexedDB:', e);
+    if (db && db.objectStoreNames.contains('settings')) {
+      await new Promise(function (resolve, reject) {
+        var settled = false;
+        function doneOk() {
+          if (settled) return;
+          settled = true;
+          resolve();
+        }
+        function doneErr(err) {
+          if (settled) return;
+          settled = true;
+          console.error('[DB] Failed to persist settings to IndexedDB:', err);
+          if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+            window.showToast('Gagal menyimpan pengaturan ke database: penyimpanan penuh atau terkunci.', 'error');
+          }
+          reject(err || new Error('Failed to persist settings to IndexedDB'));
+        }
+        try {
+          var tx = db.transaction('settings', 'readwrite');
+          var store = tx.objectStore('settings');
+          tx.oncomplete = doneOk;
+          tx.onerror = function (e) {
+            try { if (e && e.preventDefault) e.preventDefault(); } catch (_) {}
+            doneErr(tx.error || e);
+          };
+          tx.onabort = function (e) {
+            doneErr(tx.error || e || new Error('IndexedDB settings transaction aborted'));
+          };
+          var req = store.put({ key: 'current', data: settingsObj, updatedAt: new Date().toISOString() });
+          if (req) {
+            req.onerror = function (e) {
+              try { if (e && e.preventDefault) e.preventDefault(); } catch (_) {}
+              doneErr(req.error || e);
+            };
+          }
+        } catch (e) {
+          doneErr(e);
+        }
+      });
+    } else if (typeof window !== 'undefined' && window.indexedDB) {
+      var openErr = new Error('IndexedDB settings store unavailable');
+      console.error('[DB] Failed to persist settings to IndexedDB:', openErr);
+      if (typeof window.showToast === 'function') {
+        window.showToast('Gagal menyimpan pengaturan ke database: penyimpanan penuh atau terkunci.', 'error');
       }
+      throw openErr;
     }
 
-    window.dispatchEvent(new CustomEvent('fish-db-settings-updated', { detail: settingsObj }));
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('fish-db-settings-updated', { detail: settingsObj }));
+    }
   }
 
   // --- Project CRUD Operations ---
@@ -592,6 +806,15 @@ window.FishDatabase = (function () {
     return getProjectsSync();
   }
 
+  function _toTimestampMs(val) {
+    if (typeof val === 'number' && isFinite(val)) return val;
+    if (typeof val === 'string' && val) {
+      var parsed = Date.parse(val);
+      return isNaN(parsed) ? 0 : parsed;
+    }
+    return 0;
+  }
+
   /**
    * Retrieves single project by ID
    * @param {string} id
@@ -606,63 +829,124 @@ window.FishDatabase = (function () {
       return diskProj ? stripDeadBlobUrls(diskProj) : null;
     }
 
-    function getLocalBackup(targetId) {
-      var found = getLocalProjects().find(function (p) { return p.id === targetId; });
-      if (!found) {
-        try {
-          var rawBackup = localStorage.getItem('oft_active_project_backup_' + targetId);
-          if (rawBackup) {
-            found = JSON.parse(rawBackup);
-          }
-        } catch (_) {}
-      }
-      return found || null;
+    function getActiveBackup(targetId) {
+      try {
+        var rawBackup = localStorage.getItem('oft_active_project_backup_' + targetId);
+        if (rawBackup) {
+          var parsed = JSON.parse(rawBackup);
+          if (parsed && typeof parsed === 'object') return parsed;
+        }
+      } catch (_) {}
+      return null;
     }
 
-    var localFound = getLocalBackup(id);
-    if (localFound) {
-      return stripDeadBlobUrls(localFound);
+    function getLocalBackup(targetId) {
+      var activeBk = getActiveBackup(targetId);
+      if (activeBk && Array.isArray(activeBk.layers)) {
+        return activeBk;
+      }
+      var found = getLocalProjects().find(function (p) { return p && p.id === targetId; });
+      // NEVER return a Stage-3 metadata-only stub (!Array.isArray(found.layers)) as a full project
+      if (found && Array.isArray(found.layers) && !found._metadataStub) {
+        return found;
+      }
+      return null;
+    }
+
+    function hasMetadataStub(targetId) {
+      var found = getLocalProjects().find(function (p) { return p && p.id === targetId; });
+      return Boolean(found && !Array.isArray(found.layers));
     }
 
     var db = await openDB();
     if (db) {
-      return new Promise(function (resolve) {
+      return new Promise(function (resolve, reject) {
+        var settled = false;
+        function doneOk(val) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(safetyTimer);
+          resolve(val);
+        }
+        function doneErr(err) {
+          if (settled) return;
+          settled = true;
+          clearTimeout(safetyTimer);
+          var fallback = getLocalBackup(id);
+          if (fallback) {
+            resolve(stripDeadBlobUrls(fallback));
+          } else {
+            reject(err || new Error('IndexedDB getProject failed'));
+          }
+        }
+
         var safetyTimer = setTimeout(function () {
-          var found = getLocalBackup(id);
-          resolve(found ? stripDeadBlobUrls(found) : null);
-        }, 250);
+          var fallback = getLocalBackup(id);
+          if (fallback) {
+            doneOk(stripDeadBlobUrls(fallback));
+          } else if (hasMetadataStub(id)) {
+            doneErr(new Error('IndexedDB getProject timed out after 4000ms'));
+          } else {
+            doneOk(null);
+          }
+        }, 4000);
 
         try {
           var tx = db.transaction('projects', 'readonly');
           var store = tx.objectStore('projects');
           var req = store.get(id);
           req.onsuccess = function () {
-            clearTimeout(safetyTimer);
             if (_deletedIds.has(id) || _deletedIds.has(String(id).trim())) {
-              resolve(null);
+              doneOk(null);
               return;
             }
-            if (req.result) {
-              resolve(stripDeadBlobUrls(req.result));
+            var idbProj = req.result || null;
+            if (idbProj) {
+              var activeBk = getActiveBackup(id);
+              if (
+                activeBk &&
+                Array.isArray(activeBk.layers) &&
+                _toTimestampMs(activeBk.updatedAt) > _toTimestampMs(idbProj.updatedAt)
+              ) {
+                doneOk(stripDeadBlobUrls(activeBk));
+                return;
+              }
+              if (!Array.isArray(idbProj.layers)) {
+                var lb = getLocalBackup(id);
+                if (lb && Array.isArray(lb.layers)) {
+                  doneOk(stripDeadBlobUrls(lb));
+                  return;
+                }
+              }
+              doneOk(stripDeadBlobUrls(idbProj));
             } else {
               var found = getLocalBackup(id);
-              resolve(found ? stripDeadBlobUrls(found) : null);
+              doneOk(found ? stripDeadBlobUrls(found) : null);
             }
           };
           req.onerror = function () {
-            clearTimeout(safetyTimer);
-            var found = getLocalBackup(id);
-            resolve(found ? stripDeadBlobUrls(found) : null);
+            doneErr(req.error || new Error('IndexedDB getProject request error'));
+          };
+          tx.onerror = function () {
+            doneErr(tx.error || new Error('IndexedDB getProject transaction error'));
+          };
+          tx.onabort = function () {
+            doneErr(tx.error || new Error('IndexedDB getProject transaction aborted'));
           };
         } catch (e) {
-          clearTimeout(safetyTimer);
-          var found = getLocalBackup(id);
-          resolve(found ? stripDeadBlobUrls(found) : null);
+          doneErr(e);
         }
       });
     }
-    var found = getLocalBackup(id);
-    return found ? stripDeadBlobUrls(found) : null;
+
+    var localFound = getLocalBackup(id);
+    if (localFound) {
+      return stripDeadBlobUrls(localFound);
+    }
+    if (typeof window !== 'undefined' && window.indexedDB && hasMetadataStub(id)) {
+      throw new Error('IndexedDB unavailable while loading existing project');
+    }
+    return null;
   }
 
   /**
@@ -682,31 +966,68 @@ window.FishDatabase = (function () {
     return formatted + ' ' + units[i];
   }
 
+  var _KEEP_LAYER_UNDERSCORE_KEYS = {
+    _userResized: true,
+    _userTrimmed: true,
+    _defaultEasing: true,
+    _defaultEasingConfig: true
+  };
+
+  function _isNonCloneableRuntimeValue(v) {
+    if (typeof v === 'function' || typeof v === 'symbol') return true;
+    if (!v || typeof v !== 'object') return false;
+    if (typeof Element !== 'undefined' && v instanceof Element) return true;
+    if (typeof Node !== 'undefined' && v instanceof Node) return true;
+    if (typeof Window !== 'undefined' && v instanceof Window) return true;
+    if (typeof OffscreenCanvas !== 'undefined' && v instanceof OffscreenCanvas) return true;
+    if (typeof CanvasRenderingContext2D !== 'undefined' && v instanceof CanvasRenderingContext2D) return true;
+    if (typeof WebGLRenderingContext !== 'undefined' && v instanceof WebGLRenderingContext) return true;
+    if (typeof WebGL2RenderingContext !== 'undefined' && v instanceof WebGL2RenderingContext) return true;
+    if (typeof ImageBitmap !== 'undefined' && v instanceof ImageBitmap) return true;
+    if (typeof VideoFrame !== 'undefined' && v instanceof VideoFrame) return true;
+    return false;
+  }
+
   function prepareProjectForStorage(p) {
     if (!p) return p;
-    var pClone = Object.assign({}, p);
-    delete pClone.cache;
-    delete pClone.previewCache;
-    delete pClone.renderedFrames;
+    var pClone = {};
+    var pKeys = Object.keys(p);
+    for (var pi = 0; pi < pKeys.length; pi++) {
+      var pk = pKeys[pi];
+      if (pk === 'cache' || pk === 'previewCache' || pk === 'renderedFrames') continue;
+      if (_isNonCloneableRuntimeValue(p[pk])) continue;
+      pClone[pk] = p[pk];
+    }
     if (pClone.previewUrl && typeof pClone.previewUrl === 'string' && pClone.previewUrl.startsWith('blob:')) pClone.previewUrl = '';
     if (pClone.thumbnail && typeof pClone.thumbnail === 'string' && pClone.thumbnail.startsWith('blob:')) pClone.thumbnail = '';
+
+    var visitedLayers = new Set();
+    function cleanLayerRecursive(l) {
+      if (!l || typeof l !== 'object') return null;
+      if (visitedLayers.has(l)) return null;
+      visitedLayers.add(l);
+
+      var lClone = {};
+      var lKeys = Object.keys(l);
+      for (var li = 0; li < lKeys.length; li++) {
+        var lk = lKeys[li];
+        if (lk === 'cache' || lk === 'previewCache' || lk === 'renderedFrames' || lk === 'videoFrames' || lk === 'extractedFrames') continue;
+        if (lk.startsWith('_') && !_KEEP_LAYER_UNDERSCORE_KEYS[lk]) continue;
+        var val = l[lk];
+        if (_isNonCloneableRuntimeValue(val)) continue;
+        lClone[lk] = val;
+      }
+      if (lClone.dataUrl && typeof lClone.dataUrl === 'string' && lClone.dataUrl.startsWith('blob:')) lClone.dataUrl = '';
+      if (lClone.thumbUrl && typeof lClone.thumbUrl === 'string' && lClone.thumbUrl.startsWith('blob:')) lClone.thumbUrl = '';
+      if (lClone.fillMediaUrl && typeof lClone.fillMediaUrl === 'string' && lClone.fillMediaUrl.startsWith('blob:')) lClone.fillMediaUrl = '';
+      if (Array.isArray(l.layers)) {
+        lClone.layers = l.layers.map(cleanLayerRecursive).filter(Boolean);
+      }
+      return lClone;
+    }
+
     if (Array.isArray(p.layers)) {
-      pClone.layers = p.layers.map(function (l) {
-        if (!l) return l;
-        var lClone = Object.assign({}, l);
-        if (lClone.dataUrl && typeof lClone.dataUrl === 'string' && lClone.dataUrl.startsWith('blob:')) lClone.dataUrl = '';
-        if (lClone.thumbUrl && typeof lClone.thumbUrl === 'string' && lClone.thumbUrl.startsWith('blob:')) lClone.thumbUrl = '';
-        if (lClone.fillMediaUrl && typeof lClone.fillMediaUrl === 'string' && lClone.fillMediaUrl.startsWith('blob:')) lClone.fillMediaUrl = '';
-        delete lClone._shapeBufferCanvas;
-        delete lClone._precompBufferCanvas;
-        delete lClone._fillBufferCanvas;
-        delete lClone._textBufferCanvas;
-        delete lClone._fillMediaImg;
-        delete lClone._alphaHitCanvas;
-        delete lClone._alphaHitCtx;
-        delete lClone._canvasBounds;
-        return lClone;
-      });
+      pClone.layers = p.layers.map(cleanLayerRecursive).filter(Boolean);
     }
     return pClone;
   }
@@ -740,7 +1061,15 @@ window.FishDatabase = (function () {
     // Native Disk Storage (Standalone): write directly to user's chosen folder, skip WebView IndexedDB
     var ns = getNativeStorage();
     if (ns && typeof ns.saveProject === 'function') {
-      await ns.saveProject(storageProject);
+      try {
+        await ns.saveProject(storageProject);
+      } catch (nsErr) {
+        console.error('[FishDatabase] Native saveProject error:', nsErr);
+        if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+          window.showToast('Gagal menyimpan proyek ke database: penyimpanan penuh atau terkunci.', 'error');
+        }
+        throw nsErr;
+      }
       window.dispatchEvent(new CustomEvent('fish-db-projects-updated', { detail: { action: 'save', project: project } }));
       return project;
     }
@@ -761,7 +1090,7 @@ window.FishDatabase = (function () {
     // 2. Sync to IndexedDB with persistence guarantee
     var db = await openDB();
     if (db) {
-      await new Promise(function (resolve) {
+      await new Promise(function (resolve, reject) {
         var isDone = false;
         function finish() {
           if (isDone) return;
@@ -770,28 +1099,48 @@ window.FishDatabase = (function () {
           window.dispatchEvent(new CustomEvent('fish-db-projects-updated', { detail: { action: 'save', project: project } }));
           resolve(project);
         }
-        var safetyTimer = setTimeout(finish, 1500);
+        function fail(err) {
+          if (isDone) return;
+          isDone = true;
+          clearTimeout(safetyTimer);
+          console.error('[FishDatabase] saveProject IndexedDB error:', err);
+          if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+            window.showToast('Gagal menyimpan proyek ke database: penyimpanan penuh atau terkunci.', 'error');
+          }
+          reject(err || new Error('Failed to save project to IndexedDB'));
+        }
+        var safetyTimer = setTimeout(function () {
+          fail(new Error('IndexedDB saveProject timed out after 5000ms'));
+        }, 5000);
         try {
           var tx = db.transaction('projects', 'readwrite');
           var store = tx.objectStore('projects');
-          var req = store.put(storageProject);
-          if (req) {
-            req.onsuccess = finish;
-            req.onerror = function (e) {
-              try { e.preventDefault(); } catch (_) {}
-              finish();
-            };
-          }
           tx.oncomplete = finish;
           tx.onerror = function (e) {
-            try { e.preventDefault(); } catch (_) {}
-            finish();
+            try { if (e && e.preventDefault) e.preventDefault(); } catch (_) {}
+            fail(tx.error || (req && req.error) || e);
           };
-          tx.onabort = finish;
+          tx.onabort = function (e) {
+            fail(tx.error || (req && req.error) || e || new Error('IndexedDB saveProject transaction aborted'));
+          };
+          var req = store.put(storageProject);
+          if (req) {
+            req.onerror = function (e) {
+              try { if (e && e.preventDefault) e.preventDefault(); } catch (_) {}
+              fail(req.error || e);
+            };
+          }
         } catch (e) {
-          finish();
+          fail(e);
         }
       });
+    } else if (typeof window !== 'undefined' && window.indexedDB) {
+      var dbOpenErr = new Error('IndexedDB unavailable for saveProject');
+      console.error('[FishDatabase] saveProject error:', dbOpenErr);
+      if (typeof window.showToast === 'function') {
+        window.showToast('Gagal menyimpan proyek ke database: penyimpanan penuh atau terkunci.', 'error');
+      }
+      throw dbOpenErr;
     } else {
       window.dispatchEvent(new CustomEvent('fish-db-projects-updated', { detail: { action: 'save', project: project } }));
     }
@@ -883,7 +1232,12 @@ window.FishDatabase = (function () {
     };
     if (!projectId) return emptyResult;
 
-    var project = await getProject(projectId);
+    var project = null;
+    try {
+      project = await getProject(projectId);
+    } catch (_) {
+      return emptyResult;
+    }
     if (!project) return emptyResult;
 
     // 1. Base Project JSON footprint
@@ -1291,13 +1645,21 @@ window.FishDatabase = (function () {
     if (!list || !Array.isArray(list)) return;
     try {
       var sanitized = list.map(function (m) {
-        if (!m) return m;
+        if (!m) return null;
         var clone = Object.assign({}, m);
-        if (clone.dataUrl && (clone.dataUrl.startsWith('data:') || clone.dataUrl.length > 200)) {
+        delete clone.blob;
+        delete clone.thumbBlob;
+        delete clone.buffer;
+        delete clone.thumbBuffer;
+        delete clone.modelData;
+        if (clone.dataUrl && (clone.dataUrl.startsWith('data:') || clone.dataUrl.startsWith('blob:') || clone.dataUrl.length > 200)) {
           clone.dataUrl = ''; // Keep binary data strictly in IndexedDB
         }
+        if (clone.thumbUrl && (clone.thumbUrl.startsWith('data:') || clone.thumbUrl.startsWith('blob:') || clone.thumbUrl.length > 200)) {
+          clone.thumbUrl = '';
+        }
         return clone;
-      });
+      }).filter(Boolean);
       localStorage.setItem(MEDIA_KEY, JSON.stringify(sanitized));
     } catch (e) {
       try {
@@ -1386,28 +1748,52 @@ window.FishDatabase = (function () {
       } catch (_) {}
     }
 
-    // Always persist metadata to localStorage immediately so project media list is never empty on reload
-    saveMetaToLocal(mediaItem);
-
     var db = await openDB();
+
+    function cleanupPartialMediaRecord(targetId, projId) {
+      try {
+        var list = getLocalMedia().filter(function (m) { return m && m.id !== targetId; });
+        saveLocalMedia(list);
+      } catch (_) {}
+      _invalidateProjectMediaCache(projId);
+      if (db && db.objectStoreNames.contains('media')) {
+        try {
+          var cleanTx = db.transaction('media', 'readwrite');
+          cleanTx.objectStore('media').delete(targetId);
+        } catch (_) {}
+      }
+    }
+
     if (db && db.objectStoreNames.contains('media')) {
-      return new Promise(function (resolve) {
+      return new Promise(function (resolve, reject) {
         var isDone = false;
         var saveTimer = setTimeout(function () {
           if (isDone) return;
           isDone = true;
-          console.warn('[FishDatabase] ⚠️ saveMedia still committing large media in background for:', mediaItem.name);
+          console.warn('[FishDatabase] saveMedia still committing large media in background for:', mediaItem.name);
           // CRITICAL: Never call activeTx.abort() here! Large 60fps video files (90MB+) can take >4s
           // to commit to disk; aborting the transaction destroys the IndexedDB media record.
-          saveToLocalFull(mediaItem);
           resolve(mediaItem);
         }, 30000);
 
         function finish(item) {
+          saveMetaToLocal(item);
+          _invalidateProjectMediaCache(item.projectId);
           if (isDone) return;
           isDone = true;
           clearTimeout(saveTimer);
           resolve(item);
+        }
+
+        function failMediaSave(err) {
+          cleanupPartialMediaRecord(mediaItem.id, mediaItem.projectId);
+          if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+            window.showToast('Gagal menyimpan media "' + (mediaItem && mediaItem.name ? mediaItem.name : '') + '": ruang penyimpanan tidak cukup.', 'error');
+          }
+          if (isDone) return;
+          isDone = true;
+          clearTimeout(saveTimer);
+          reject(err || new Error('Gagal menyimpan media ke database'));
         }
 
         try {
@@ -1451,18 +1837,16 @@ window.FishDatabase = (function () {
 
           // Attach transaction completion handlers BEFORE issuing store request
           tx.oncomplete = function () {
-            _invalidateProjectMediaCache(mediaItem.projectId);
             finish(mediaItem);
           };
           tx.onerror = function (err) {
-            console.warn('[FishDatabase] ⚠️ saveMedia tx.onerror for:', mediaItem.name, err);
+            console.error('[FishDatabase] saveMedia tx.onerror for:', mediaItem.name, err);
             try { if (err && err.preventDefault) err.preventDefault(); } catch (_) {}
-            saveToLocalFull(mediaItem);
-            finish(mediaItem);
+            failMediaSave(tx.error || (req && req.error) || err);
           };
-          tx.onabort = function () {
-            saveToLocalFull(mediaItem);
-            finish(mediaItem);
+          tx.onabort = function (err) {
+            console.error('[FishDatabase] saveMedia tx.onabort for:', mediaItem.name, tx.error || err);
+            failMediaSave(tx.error || (req && req.error) || err || new Error('IndexedDB saveMedia transaction aborted'));
           };
 
           var req = store.put(itemToStore);
@@ -1471,22 +1855,23 @@ window.FishDatabase = (function () {
               _invalidateProjectMediaCache(mediaItem.projectId);
             };
             req.onerror = function (err) {
-              console.warn('[FishDatabase] ⚠️ saveMedia req.onerror for:', mediaItem.name, err);
+              console.error('[FishDatabase] saveMedia req.onerror for:', mediaItem.name, err);
               try { if (err && err.preventDefault) err.preventDefault(); } catch (_) {}
-              saveToLocalFull(mediaItem);
-              finish(mediaItem);
+              failMediaSave(req.error || err);
             };
           }
         } catch (e) {
-          console.warn('[FishDatabase] ⚠️ saveMedia exception for:', mediaItem.name, e);
-          saveToLocalFull(mediaItem);
-          finish(mediaItem);
+          console.error('[FishDatabase] saveMedia exception for:', mediaItem.name, e);
+          failMediaSave(e);
         }
       });
     }
 
-    saveToLocalFull(mediaItem);
-    return mediaItem;
+    cleanupPartialMediaRecord(mediaItem.id, mediaItem.projectId);
+    if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+      window.showToast('Gagal menyimpan media "' + (mediaItem && mediaItem.name ? mediaItem.name : '') + '": ruang penyimpanan tidak cukup.', 'error');
+    }
+    throw new Error('IndexedDB media store unavailable');
 
     function saveMetaToLocal(item) {
       try {
@@ -1506,10 +1891,6 @@ window.FishDatabase = (function () {
         else list.push(clone);
         saveLocalMedia(list);
       } catch (_) {}
-    }
-
-    function saveToLocalFull(item) {
-      saveMetaToLocal(item);
     }
   }
 
@@ -2054,25 +2435,41 @@ window.FishDatabase = (function () {
   }
 
   /**
-   * Helper: converts data URL string to Blob
+   * Helper: converts data URL string to Blob (throws on malformed base64 or empty payload)
    */
   function dataUrlToBlob(dataUrl) {
     if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) {
-      return new Blob([]);
+      throw new Error('Invalid data URL format');
     }
-    try {
-      var parts = dataUrl.split(',');
-      var mime = parts[0].match(/:(.*?);/)[1] || 'application/octet-stream';
-      var bstr = atob(parts[1]);
+    var commaIdx = dataUrl.indexOf(',');
+    if (commaIdx < 0) {
+      throw new Error('Malformed data URL: missing payload delimiter');
+    }
+    var header = dataUrl.substring(0, commaIdx);
+    var payload = dataUrl.substring(commaIdx + 1);
+    if (!payload) {
+      throw new Error('Malformed data URL: empty payload');
+    }
+    var mimeMatch = header.match(/:(.*?)(?:;|$)/);
+    var mime = (mimeMatch && mimeMatch[1]) ? mimeMatch[1] : 'application/octet-stream';
+    var isBase64 = /;base64/i.test(header);
+    if (isBase64) {
+      var bstr = atob(payload.replace(/\s+/g, ''));
       var n = bstr.length;
+      if (n === 0) {
+        throw new Error('Malformed data URL: decoded 0 bytes');
+      }
       var u8arr = new Uint8Array(n);
       while (n--) {
         u8arr[n] = bstr.charCodeAt(n);
       }
       return new Blob([u8arr], { type: mime });
-    } catch (_) {
-      return new Blob([]);
     }
+    var decoded = decodeURIComponent(payload);
+    if (!decoded.length) {
+      throw new Error('Malformed data URL: decoded 0 bytes');
+    }
+    return new Blob([decoded], { type: mime });
   }
 
   /**
@@ -2122,7 +2519,7 @@ window.FishDatabase = (function () {
       var keys = Object.keys(val);
       for (var k = 0; k < keys.length; k++) {
         var key = keys[k];
-        if (key.startsWith('_') && key !== '_userResized' && key !== '_defaultEasing') continue;
+        if (key.startsWith('_') && key !== '_userResized' && key !== '_userTrimmed' && key !== '_defaultEasing' && key !== '_defaultEasingConfig') continue;
         var pVal = safeCloneObj(val[key], seen);
         if (pVal !== undefined) out[key] = pVal;
       }
@@ -2190,7 +2587,7 @@ window.FishDatabase = (function () {
 
       // 2. Strip transient _... properties
       Object.keys(l).forEach(function (k) {
-        if (k.startsWith('_') && k !== '_userResized') delete l[k];
+        if (k.startsWith('_') && k !== '_userResized' && k !== '_userTrimmed' && k !== '_defaultEasing' && k !== '_defaultEasingConfig') delete l[k];
       });
 
       // 3. Thumbnails are transient - strip them to avoid base64 bloat
@@ -2203,24 +2600,27 @@ window.FishDatabase = (function () {
       } else if (l.dataUrl && (l.dataUrl.startsWith('data:') || l.dataUrl.startsWith('blob:'))) {
         if (l.dataUrl.startsWith('data:')) {
           // Embedded base64 asset without mediaId: extract into project media package so project.json stays tiny
-          var newId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
-          var blob = dataUrlToBlob(l.dataUrl);
-          var ext = l.type === 'video' ? 'mp4' : l.type === 'audio' ? 'mp3' : 'png';
-          var safeName = (l.name || 'embedded_layer').replace(/[^a-zA-Z0-9._-]/g, '_') + '.' + ext;
-          var extractedItem = {
-            id: newId,
-            projectId: project.id,
-            name: safeName,
-            type: l.type || 'image',
-            mimeType: blob.type || (l.type === 'video' ? 'video/mp4' : 'image/png'),
-            size: blob.size || 0,
-            blob: blob,
-            dataUrl: '',
-            createdAt: new Date().toISOString()
-          };
-          mediaItems.push(extractedItem);
-          mediaMap.set(newId, extractedItem);
-          l.mediaId = newId;
+          var blob = null;
+          try { blob = dataUrlToBlob(l.dataUrl); } catch (_) { blob = null; }
+          if (blob && blob.size > 0) {
+            var newId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+            var ext = l.type === 'video' ? 'mp4' : l.type === 'audio' ? 'mp3' : 'png';
+            var safeName = (l.name || 'embedded_layer').replace(/[^a-zA-Z0-9._-]/g, '_') + '.' + ext;
+            var extractedItem = {
+              id: newId,
+              projectId: project.id,
+              name: safeName,
+              type: l.type || 'image',
+              mimeType: blob.type || (l.type === 'video' ? 'video/mp4' : 'image/png'),
+              size: blob.size || 0,
+              blob: blob,
+              dataUrl: '',
+              createdAt: new Date().toISOString()
+            };
+            mediaItems.push(extractedItem);
+            mediaMap.set(newId, extractedItem);
+            l.mediaId = newId;
+          }
         }
         l.dataUrl = '';
       }
@@ -2230,23 +2630,26 @@ window.FishDatabase = (function () {
         l.fillMediaUrl = '';
       } else if (l.fillMediaUrl && (l.fillMediaUrl.startsWith('data:') || l.fillMediaUrl.startsWith('blob:'))) {
         if (l.fillMediaUrl.startsWith('data:')) {
-          var fillId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
-          var fillBlob = dataUrlToBlob(l.fillMediaUrl);
-          var fillName = (l.fillMediaName || 'fill_media').replace(/[^a-zA-Z0-9._-]/g, '_') + '.png';
-          var fillItem = {
-            id: fillId,
-            projectId: project.id,
-            name: fillName,
-            type: 'image',
-            mimeType: fillBlob.type || 'image/png',
-            size: fillBlob.size || 0,
-            blob: fillBlob,
-            dataUrl: '',
-            createdAt: new Date().toISOString()
-          };
-          mediaItems.push(fillItem);
-          mediaMap.set(fillId, fillItem);
-          l.fillMediaId = fillId;
+          var fillBlob = null;
+          try { fillBlob = dataUrlToBlob(l.fillMediaUrl); } catch (_) { fillBlob = null; }
+          if (fillBlob && fillBlob.size > 0) {
+            var fillId = 'media_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+            var fillName = (l.fillMediaName || 'fill_media').replace(/[^a-zA-Z0-9._-]/g, '_') + '.png';
+            var fillItem = {
+              id: fillId,
+              projectId: project.id,
+              name: fillName,
+              type: 'image',
+              mimeType: fillBlob.type || 'image/png',
+              size: fillBlob.size || 0,
+              blob: fillBlob,
+              dataUrl: '',
+              createdAt: new Date().toISOString()
+            };
+            mediaItems.push(fillItem);
+            mediaMap.set(fillId, fillItem);
+            l.fillMediaId = fillId;
+          }
         }
         l.fillMediaUrl = '';
       }
@@ -2315,6 +2718,7 @@ window.FishDatabase = (function () {
       collectLayers(project.layers);
     }
 
+    var missingReferencedIds = new Set();
     var ensureReferencedMedia = async function (targetMediaId) {
       if (!targetMediaId || mediaMap.has(targetMediaId)) return;
       if (String(targetMediaId).startsWith('mtex_') || String(targetMediaId).startsWith('builtin_env:')) return;
@@ -2323,8 +2727,10 @@ window.FishDatabase = (function () {
         if (directMedia) {
           mediaItems.push(directMedia);
           mediaMap.set(targetMediaId, directMedia);
+          return;
         }
       } catch (_) {}
+      missingReferencedIds.add(String(targetMediaId));
     };
 
     if (project && project.environmentMediaId) {
@@ -2352,6 +2758,22 @@ window.FishDatabase = (function () {
     // Assign safe, collision-free filenames for the media archive and manifest
     projectData.media = mediaItems.map(function (m, idx) {
       var safeName = (m.name || ('media_' + (m.id || idx))).replace(/[^a-zA-Z0-9._-]/g, '_');
+      if (m.type === 'precomp') {
+        return {
+          id: m.id,
+          name: m.name,
+          type: 'precomp',
+          groupType: m.groupType || 'normal',
+          precompId: m.precompId || undefined,
+          width: m.width || null,
+          height: m.height || null,
+          duration: m.duration || null,
+          is3D: m.is3D !== undefined ? Boolean(m.is3D) : undefined,
+          collapseTransformations: m.collapseTransformations !== undefined ? Boolean(m.collapseTransformations) : undefined,
+          layers: Array.isArray(m.layers) ? m.layers : undefined,
+          createdAt: m.createdAt
+        };
+      }
       var uniqueFilename = (m.type === '3d_model')
         ? ('media_' + m.id + '_' + safeName + '.fish3d.json')
         : ('media_' + m.id + '_' + safeName);
@@ -2374,7 +2796,9 @@ window.FishDatabase = (function () {
     return {
       folderName: (project.name || 'Project').replace(/[^a-zA-Z0-9._-]/g, '_'),
       projectJson: jsonStr,
-      mediaItems: mediaItems
+      mediaItems: mediaItems,
+      project: project,
+      missingReferencedCount: missingReferencedIds.size
     };
   }
 
@@ -2647,18 +3071,32 @@ window.FishDatabase = (function () {
       });
 
       // Pack HD thumbnail into archive root (already JPEG/WebP compressed -> STORE)
-      if (options && options.thumbnailBlob) {
+      if (options && options.thumbnailBlob && options.thumbnailBlob.size > 0) {
         zip.file("thumbnail.jpg", options.thumbnailBlob, { compression: "STORE" });
       } else if (pkg.project && pkg.project.thumbnail && pkg.project.thumbnail.startsWith('data:image/')) {
-        var tBlob = dataUrlToBlob(pkg.project.thumbnail);
-        if (tBlob) zip.file("thumbnail.jpg", tBlob, { compression: "STORE" });
+        try {
+          var tBlob = dataUrlToBlob(pkg.project.thumbnail);
+          if (tBlob && tBlob.size > 0) zip.file("thumbnail.jpg", tBlob, { compression: "STORE" });
+        } catch (_) {}
       }
+
+      var missingMediaCount = pkg.missingReferencedCount || 0;
+      function _binaryPayloadByteLength(payload) {
+        if (!payload) return 0;
+        if (payload instanceof Blob) return payload.size || 0;
+        if (payload instanceof ArrayBuffer) return payload.byteLength || 0;
+        if (ArrayBuffer.isView(payload)) return payload.byteLength || 0;
+        if (typeof payload === 'string') return payload.length;
+        return 0;
+      }
+
       if (pkg.mediaItems && pkg.mediaItems.length > 0) {
         var mediaFolder = zip.folder("media");
         var total = pkg.mediaItems.length;
 
         for (var i = 0; i < total; i++) {
           var item = pkg.mediaItems[i];
+          if (!item || item.type === 'precomp') continue;
           var packPct = Math.min(25, 12 + Math.round((i / total) * 13));
           reportProgress(packPct, 'Packing media (' + (i + 1) + '/' + total + '): ' + (item.name || 'asset'));
 
@@ -2679,7 +3117,7 @@ window.FishDatabase = (function () {
             }
             if (modelRec && modelRec.modelData) {
               var serialized3d = _serialize3DModelPayload(modelRec);
-              if (serialized3d) {
+              if (serialized3d && serialized3d.length > 0) {
                 binaryData = new Blob([serialized3d], { type: 'application/json' });
               }
             }
@@ -2690,7 +3128,7 @@ window.FishDatabase = (function () {
             binaryData = item.blob;
           }
           // 2. Direct ArrayBuffer / TypedArray
-          else if (item.buffer && (item.buffer instanceof ArrayBuffer || ArrayBuffer.isView(item.buffer))) {
+          else if (!binaryData && item.buffer && (item.buffer instanceof ArrayBuffer || ArrayBuffer.isView(item.buffer)) && item.buffer.byteLength > 0) {
             binaryData = item.buffer;
           }
 
@@ -2700,15 +3138,16 @@ window.FishDatabase = (function () {
             if (active) {
               if (active.blob instanceof Blob && active.blob.size > 0) {
                 binaryData = active.blob;
-              } else if (active.buffer && (active.buffer instanceof ArrayBuffer || ArrayBuffer.isView(active.buffer))) {
+              } else if (active.buffer && (active.buffer instanceof ArrayBuffer || ArrayBuffer.isView(active.buffer)) && active.buffer.byteLength > 0) {
                 binaryData = active.buffer;
               } else if (active.dataUrl && typeof active.dataUrl === 'string') {
                 if (active.dataUrl.startsWith('data:')) {
-                  binaryData = dataUrlToBlob(active.dataUrl);
+                  try { binaryData = dataUrlToBlob(active.dataUrl); } catch (_) { binaryData = null; }
                 } else if (active.dataUrl.startsWith('blob:')) {
                   try {
                     var r = await fetch(active.dataUrl);
-                    binaryData = await r.blob();
+                    var rBlob = await r.blob();
+                    if (rBlob && rBlob.size > 0) binaryData = rBlob;
                   } catch (_) {}
                 }
               }
@@ -2722,15 +3161,16 @@ window.FishDatabase = (function () {
               if (rec) {
                 if (rec.blob instanceof Blob && rec.blob.size > 0) {
                   binaryData = rec.blob;
-                } else if (rec.buffer && (rec.buffer instanceof ArrayBuffer || ArrayBuffer.isView(rec.buffer))) {
+                } else if (rec.buffer && (rec.buffer instanceof ArrayBuffer || ArrayBuffer.isView(rec.buffer)) && rec.buffer.byteLength > 0) {
                   binaryData = rec.buffer;
                 } else if (rec.dataUrl && typeof rec.dataUrl === 'string') {
                   if (rec.dataUrl.startsWith('data:')) {
-                    binaryData = dataUrlToBlob(rec.dataUrl);
+                    try { binaryData = dataUrlToBlob(rec.dataUrl); } catch (_) { binaryData = null; }
                   } else if (rec.dataUrl.startsWith('blob:')) {
                     try {
                       var r2 = await fetch(rec.dataUrl);
-                      binaryData = await r2.blob();
+                      var r2Blob = await r2.blob();
+                      if (r2Blob && r2Blob.size > 0) binaryData = r2Blob;
                     } catch (_) {}
                   }
                 }
@@ -2741,16 +3181,17 @@ window.FishDatabase = (function () {
           // 5. Check item.dataUrl
           if (!binaryData && item.dataUrl && typeof item.dataUrl === 'string') {
             if (item.dataUrl.startsWith('data:')) {
-              binaryData = dataUrlToBlob(item.dataUrl);
+              try { binaryData = dataUrlToBlob(item.dataUrl); } catch (_) { binaryData = null; }
             } else if (item.dataUrl.startsWith('blob:')) {
               try {
                 var r3 = await fetch(item.dataUrl);
-                binaryData = await r3.blob();
+                var r3Blob = await r3.blob();
+                if (r3Blob && r3Blob.size > 0) binaryData = r3Blob;
               } catch (_) {}
             }
           }
 
-          if (binaryData) {
+          if (binaryData && _binaryPayloadByteLength(binaryData) > 0) {
             var targetName = item.archiveFilename || ('media_' + item.id + '_' + (item.name || 'asset').replace(/[^a-zA-Z0-9._-]/g, '_'));
             var lowerTarget = targetName.toLowerCase();
             var isTextLike = item.type === '3d_model' ||
@@ -2764,7 +3205,8 @@ window.FishDatabase = (function () {
                 : { compression: "STORE" }
             );
           } else {
-            console.warn('[FishDatabase] Could not find binary payload for media item:', item.name, item.id);
+            missingMediaCount++;
+            console.warn('[FishDatabase] Missing or 0-byte binary payload for media item:', item.name, item.id);
           }
         }
       }
@@ -2781,8 +3223,12 @@ window.FishDatabase = (function () {
         reportProgress(pct, 'Packing (' + Math.round(metadata.percent || 0) + '%)...');
       });
 
+      if (missingMediaCount > 0 && typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Peringatan: ' + missingMediaCount + ' aset media hilang atau berukuran 0 byte dan tidak disertakan dalam file .ofts.', 'warn');
+      }
+
       if (!isShareMode) {
-        reportProgress(100, 'Complete!');
+        reportProgress(100, missingMediaCount > 0 ? ('Completed (' + missingMediaCount + ' missing media)') : 'Complete!');
         if (!options || !options.skipDownload) {
           var oftsName = (pkg.folderName || 'Project') + '.ofts';
           if (window.OFTSNative && typeof window.OFTSNative.saveBlobStreamed === 'function') {
@@ -2818,26 +3264,80 @@ window.FishDatabase = (function () {
       await window.ensureJSZip();
     }
     if (!window.JSZip) throw new Error("JSZip not loaded");
-    if (!file || !file.name.endsWith('.ofts')) return null;
+    if (!file || !file.name || !/\.ofts$/i.test(file.name)) {
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Format file tidak didukung: harap pilih file .ofts.', 'error');
+      }
+      return null;
+    }
 
     if (typeof onProgress === 'function') {
       try { onProgress('Reading project package...'); } catch (_) {}
     }
 
-    var zip = await JSZip.loadAsync(file);
-    var jsonFile = zip.file("project.json");
-    if (!jsonFile) throw new Error("project.json not found in .ofts");
+    var savedMediaIds = [];
+    var createdProjectId = null;
 
-    var text = await jsonFile.async("string");
+    async function cleanupRollbackMediaAndProject() {
+      for (var mi = 0; mi < savedMediaIds.length; mi++) {
+        var mid = savedMediaIds[mi];
+        if (!mid) continue;
+        try {
+          if (typeof window !== 'undefined' && window._activeMediaMap) {
+            window._activeMediaMap.delete(mid);
+          }
+          await deleteMedia(mid);
+        } catch (_) {}
+      }
+      if (createdProjectId) {
+        try {
+          await deleteProject(createdProjectId);
+        } catch (_) {}
+      }
+    }
+
+    var zip = null;
+    try {
+      zip = await JSZip.loadAsync(file);
+    } catch (zipErr) {
+      await cleanupRollbackMediaAndProject();
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Gagal mengimpor .ofts: file rusak atau project.json tidak valid.', 'error');
+      }
+      throw new Error('File .ofts rusak atau project.json tidak valid');
+    }
+
+    var jsonFile = zip ? zip.file("project.json") : null;
+    if (!jsonFile) {
+      await cleanupRollbackMediaAndProject();
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Gagal mengimpor .ofts: file rusak atau project.json tidak valid.', 'error');
+      }
+      throw new Error('File .ofts rusak atau project.json tidak valid');
+    }
+
     var projectData = null;
     try {
+      var text = await jsonFile.async("string");
       projectData = JSON.parse(text);
-    } catch (_) {}
+    } catch (parseErr) {
+      projectData = null;
+    }
+
+    if (!projectData || typeof projectData !== 'object' || Array.isArray(projectData)) {
+      await cleanupRollbackMediaAndProject();
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Gagal mengimpor .ofts: file rusak atau project.json tidak valid.', 'error');
+      }
+      throw new Error('File .ofts rusak atau project.json tidak valid');
+    }
 
     var fallbackName = file.name.replace(/\.[^/.]+$/, '');
-    if (!projectData || typeof projectData !== 'object') {
-      projectData = { name: fallbackName, aspectRatio: '16:9', resolution: '1080p', fps: 60, bgColor: 'transparent' };
-    }
+    if (!projectData.name) projectData.name = fallbackName || 'Imported_Project';
+    if (!projectData.aspectRatio) projectData.aspectRatio = '16:9';
+    if (!projectData.resolution) projectData.resolution = '1080p';
+    if (!projectData.fps) projectData.fps = 60;
+    if (!projectData.bgColor) projectData.bgColor = 'transparent';
 
     // Clean any legacy caches if present in imported project.json
     projectData.previewUrl = '';
@@ -2892,9 +3392,9 @@ window.FishDatabase = (function () {
       delete l._extractProgress;
       delete l._previewCache;
 
-      // Strip all internal transient _... keys
+      // Strip all internal transient _... keys (preserving persisted underscore flags)
       Object.keys(l).forEach(function (k) {
-        if (k.startsWith('_') && k !== '_userResized') delete l[k];
+        if (k.startsWith('_') && k !== '_userResized' && k !== '_userTrimmed' && k !== '_defaultEasing' && k !== '_defaultEasingConfig') delete l[k];
       });
 
       // Clean invalid blob URLs from previous session
@@ -2921,6 +3421,7 @@ window.FishDatabase = (function () {
 
     // Assign a fresh, unique project ID and mark as customizable template
     projectData.id = 'prj_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
+    createdProjectId = projectData.id;
     projectData.isTemplate = true;
     projectData.updatedAt = new Date().toISOString();
     projectData.createdAt = projectData.createdAt || new Date().toISOString();
@@ -2933,6 +3434,32 @@ window.FishDatabase = (function () {
     var savedProject = await saveProject(projectData);
 
     var declaredMedia = Array.isArray(projectData.media) ? projectData.media : [];
+    for (var pi = 0; pi < declaredMedia.length; pi++) {
+      var pm = declaredMedia[pi];
+      if (pm && pm.type === 'precomp' && pm.id && Array.isArray(pm.layers)) {
+        try {
+          var precompPoolItem = {
+            id: pm.id,
+            projectId: savedProject.id,
+            name: pm.name || 'Pre-comp',
+            type: 'precomp',
+            groupType: pm.groupType || 'normal',
+            precompId: pm.precompId || undefined,
+            width: pm.width || null,
+            height: pm.height || null,
+            duration: pm.duration || null,
+            is3D: pm.is3D !== undefined ? Boolean(pm.is3D) : undefined,
+            collapseTransformations: pm.collapseTransformations !== undefined ? Boolean(pm.collapseTransformations) : undefined,
+            layers: pm.layers.map(sanitizeImportedLayer).filter(Boolean),
+            createdAt: pm.createdAt || new Date().toISOString()
+          };
+          await saveMedia(precompPoolItem);
+          savedMediaIds.push(pm.id);
+        } catch (_) {}
+      }
+    }
+
+    var failedAssetCount = 0;
     var mediaFolder = zip.folder("media");
 
     if (mediaFolder) {
@@ -2977,7 +3504,7 @@ window.FishDatabase = (function () {
           ''
         );
         var type = matchDesc.type || (
-          rawFileName.endsWith('.fish3d.json') ? '3d_model' :
+          /\.fish3d\.json$/i.test(rawFileName) ? '3d_model' :
           ['mp4', 'mov', 'webm', 'mkv'].includes(ext) || (mime && mime.startsWith('video/')) ? 'video' :
           ['mp3', 'wav', 'ogg', 'm4a', 'aac', 'flac'].includes(ext) || (mime && mime.startsWith('audio/')) ? 'audio' : 'image'
         );
@@ -2988,32 +3515,35 @@ window.FishDatabase = (function () {
           } catch (_) {}
         }
 
-        if (type === '3d_model' || rawFileName.endsWith('.fish3d.json')) {
+        if (type === '3d_model' || /\.fish3d\.json$/i.test(rawFileName)) {
           try {
             var modelJsonText = await zipEntry.async("string");
             var hydrated3d = _deserialize3DModelPayload(modelJsonText);
-            if (hydrated3d && hydrated3d.modelData) {
-              var modelMediaItem = {
-                id: mediaId,
-                projectId: savedProject.id,
-                name: displayName || hydrated3d.name || '3D Model',
-                type: '3d_model',
-                size: modelJsonText.length,
-                thumbUrl: hydrated3d.thumbUrl || '',
-                modelData: hydrated3d.modelData,
-                createdAt: new Date().toISOString()
-              };
-              if (typeof window !== 'undefined') {
-                window._activeMediaMap = window._activeMediaMap || new Map();
-                window._activeMediaMap.set(mediaId, modelMediaItem);
-                if (window.Fish3DLoader && typeof window.Fish3DLoader.registerBundle === 'function') {
-                  var md3 = hydrated3d.modelData;
-                  window.Fish3DLoader.registerBundle(Object.assign({ id: mediaId, name: modelMediaItem.name }, md3));
-                }
+            if (!hydrated3d || !hydrated3d.modelData) {
+              throw new Error('Invalid 3D model payload');
+            }
+            var modelMediaItem = {
+              id: mediaId,
+              projectId: savedProject.id,
+              name: displayName || hydrated3d.name || '3D Model',
+              type: '3d_model',
+              size: modelJsonText.length,
+              thumbUrl: hydrated3d.thumbUrl || '',
+              modelData: hydrated3d.modelData,
+              createdAt: new Date().toISOString()
+            };
+            await saveMedia(modelMediaItem);
+            savedMediaIds.push(mediaId);
+            if (typeof window !== 'undefined') {
+              window._activeMediaMap = window._activeMediaMap || new Map();
+              window._activeMediaMap.set(mediaId, modelMediaItem);
+              if (window.Fish3DLoader && typeof window.Fish3DLoader.registerBundle === 'function') {
+                var md3 = hydrated3d.modelData;
+                window.Fish3DLoader.registerBundle(Object.assign({ id: mediaId, name: modelMediaItem.name }, md3));
               }
-              await saveMedia(modelMediaItem);
             }
           } catch (e3d) {
+            failedAssetCount++;
             console.warn('[FishDatabase] Failed to restore 3D model from .ofts:', displayName, e3d);
           }
           continue;
@@ -3023,20 +3553,28 @@ window.FishDatabase = (function () {
         var blob = null;
         try {
           var rawBlob = await zipEntry.async("blob");
-          if (rawBlob) {
+          if (rawBlob && rawBlob.size > 0) {
             blob = (mime && rawBlob.type !== mime) ? new Blob([rawBlob], { type: mime }) : rawBlob;
           }
-        } catch (_) {}
+        } catch (blobErr) {
+          console.warn('[FishDatabase] Failed to extract binary asset from .ofts:', displayName, blobErr);
+          blob = null;
+        }
+
+        // Never save a broken/empty zombie mediaItem (blob: null, dataUrl: '') to DB!
+        if (!blob || !(blob.size > 0)) {
+          failedAssetCount++;
+          console.warn('[FishDatabase] Skipping broken or 0-byte media entry in .ofts:', displayName);
+          continue;
+        }
 
         var blobUrl = '';
-        if (blob) {
-          try {
-            var rawUrl = URL.createObjectURL(blob);
-            blobUrl = (typeof window !== 'undefined' && typeof window.trackStudioObjectUrl === 'function')
-              ? window.trackStudioObjectUrl(rawUrl)
-              : rawUrl;
-          } catch (_) {}
-        }
+        try {
+          var rawUrl = URL.createObjectURL(blob);
+          blobUrl = (typeof window !== 'undefined' && typeof window.trackStudioObjectUrl === 'function')
+            ? window.trackStudioObjectUrl(rawUrl)
+            : rawUrl;
+        } catch (_) {}
 
         var mediaItem = {
           id: mediaId,
@@ -3044,7 +3582,7 @@ window.FishDatabase = (function () {
           name: displayName,
           type: type,
           mimeType: mime || (blob && blob.type) || '',
-          size: (blob && blob.size) || matchDesc.size || 0,
+          size: blob.size || matchDesc.size || 0,
           width: matchDesc.width || null,
           height: matchDesc.height || null,
           duration: matchDesc.duration || null,
@@ -3055,31 +3593,41 @@ window.FishDatabase = (function () {
           createdAt: new Date().toISOString()
         };
 
-        if (typeof window !== 'undefined') {
-          window._activeMediaMap = window._activeMediaMap || new Map();
-          window._activeMediaMap.set(mediaId, mediaItem);
-          if (type === 'video' && blob && typeof window.inspectVideoMetadata === 'function') {
-            (function (targetItem, targetBlob, targetUrl) {
-              setTimeout(function () {
-                window.inspectVideoMetadata(targetBlob, targetUrl).then(function (meta) {
-                  if (meta && meta.thumbUrl && !targetItem.thumbUrl) {
-                    targetItem.thumbUrl = meta.thumbUrl;
-                    if (!targetItem.width && meta.width > 0) targetItem.width = meta.width;
-                    if (!targetItem.height && meta.height > 0) targetItem.height = meta.height;
-                    if (!targetItem.duration && meta.duration > 0) targetItem.duration = meta.duration;
-                    saveMedia(targetItem).catch(function () {});
-                    if (typeof window.renderMediaGrid === 'function') window.renderMediaGrid(true);
-                  }
-                }).catch(function () {});
-              }, 120);
-            })(mediaItem, blob, blobUrl);
+        try {
+          await saveMedia(mediaItem);
+          savedMediaIds.push(mediaId);
+          if (typeof window !== 'undefined') {
+            window._activeMediaMap = window._activeMediaMap || new Map();
+            window._activeMediaMap.set(mediaId, mediaItem);
+            if (type === 'video' && blob && typeof window.inspectVideoMetadata === 'function') {
+              (function (targetItem, targetBlob, targetUrl) {
+                setTimeout(function () {
+                  window.inspectVideoMetadata(targetBlob, targetUrl).then(function (meta) {
+                    if (meta && meta.thumbUrl && !targetItem.thumbUrl) {
+                      targetItem.thumbUrl = meta.thumbUrl;
+                      if (!targetItem.width && meta.width > 0) targetItem.width = meta.width;
+                      if (!targetItem.height && meta.height > 0) targetItem.height = meta.height;
+                      if (!targetItem.duration && meta.duration > 0) targetItem.duration = meta.duration;
+                      saveMedia(targetItem).catch(function () {});
+                      if (typeof window.renderMediaGrid === 'function') window.renderMediaGrid(true);
+                    }
+                  }).catch(function () {});
+                }, 120);
+              })(mediaItem, blob, blobUrl);
+            }
           }
+        } catch (mediaSaveErr) {
+          failedAssetCount++;
+          console.warn('[FishDatabase] Failed to save extracted media from .ofts:', displayName, mediaSaveErr);
         }
 
-        await saveMedia(mediaItem);
         blob = null;
         mediaItem = null;
       }
+    }
+
+    if (failedAssetCount > 0 && typeof window !== 'undefined' && typeof window.showToast === 'function') {
+      window.showToast('Peringatan: ' + failedAssetCount + ' aset media gagal diekstrak dari file .ofts.', 'warn');
     }
 
     if (file && file.size) {
@@ -3117,13 +3665,22 @@ window.FishDatabase = (function () {
   }
 
   async function saveCustomEasingPresets(list) {
-    if (!Array.isArray(list)) return;
+    if (!Array.isArray(list)) return false;
     try {
-      localStorage.setItem('fishtool_custom_easing_presets', JSON.stringify(list));
-      const s = await getSettings();
+      try {
+        localStorage.setItem('fishtool_custom_easing_presets', JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
       s.customEasingPresets = list;
       await saveSettings(s);
-    } catch (_) {}
+      return true;
+    } catch (err) {
+      console.warn('[DB] saveCustomEasingPresets error:', err);
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Gagal menyimpan preset kurva easing.', 'error');
+      }
+      return false;
+    }
   }
 
   // --- Effect Presets Library API ---
@@ -3159,8 +3716,10 @@ window.FishDatabase = (function () {
       } else {
         list.unshift(p);
       }
-      localStorage.setItem(EFFECT_PRESETS_KEY, JSON.stringify(list));
-      const s = await getSettings();
+      try {
+        localStorage.setItem(EFFECT_PRESETS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
       s.effectPresets = list;
       await saveSettings(s);
       if (typeof window !== 'undefined') {
@@ -3169,6 +3728,9 @@ window.FishDatabase = (function () {
       return p;
     } catch (err) {
       console.warn('[DB] saveEffectPreset error:', err);
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Gagal menyimpan preset efek.', 'error');
+      }
       return null;
     }
   }
@@ -3177,8 +3739,10 @@ window.FishDatabase = (function () {
     try {
       let list = await getEffectPresets();
       list = list.filter(item => String(item.id) !== String(id));
-      localStorage.setItem(EFFECT_PRESETS_KEY, JSON.stringify(list));
-      const s = await getSettings();
+      try {
+        localStorage.setItem(EFFECT_PRESETS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
       s.effectPresets = list;
       await saveSettings(s);
       if (typeof window !== 'undefined') {
@@ -3230,8 +3794,10 @@ window.FishDatabase = (function () {
       } else {
         list.unshift(elem);
       }
-      localStorage.setItem(SAVED_ELEMENTS_KEY, JSON.stringify(list));
-      const s = await getSettings();
+      try {
+        localStorage.setItem(SAVED_ELEMENTS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
       s.savedElements = list;
       await saveSettings(s);
       if (typeof window !== 'undefined') {
@@ -3240,6 +3806,9 @@ window.FishDatabase = (function () {
       return elem;
     } catch (err) {
       console.warn('[DB] saveSavedElement error:', err);
+      if (typeof window !== 'undefined' && typeof window.showToast === 'function') {
+        window.showToast('Gagal menyimpan elemen ke pustaka.', 'error');
+      }
       return null;
     }
   }
@@ -3248,8 +3817,10 @@ window.FishDatabase = (function () {
     try {
       let list = await getSavedElements();
       list = list.filter(item => String(item.id) !== String(id));
-      localStorage.setItem(SAVED_ELEMENTS_KEY, JSON.stringify(list));
-      const s = await getSettings();
+      try {
+        localStorage.setItem(SAVED_ELEMENTS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
       s.savedElements = list;
       await saveSettings(s);
       if (typeof window !== 'undefined') {
@@ -3258,6 +3829,77 @@ window.FishDatabase = (function () {
       return true;
     } catch (err) {
       console.warn('[DB] deleteSavedElement error:', err);
+      return false;
+    }
+  }
+
+  var SAVED_TEXT_PRESETS_KEY = 'oft_saved_text_presets';
+
+  async function getSavedTextPresets() {
+    try {
+      const s = await getSettings();
+      if (s && Array.isArray(s.savedTextPresets) && s.savedTextPresets.length > 0) {
+        return s.savedTextPresets;
+      }
+      const raw = localStorage.getItem(SAVED_TEXT_PRESETS_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function saveSavedTextPreset(preset) {
+    if (!preset || !preset.layerData) return null;
+    try {
+      const list = await getSavedTextPresets();
+      const item = {
+        id: preset.id || ('user_text_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7)),
+        name: String(preset.name || 'Saved Text').trim() || 'Saved Text',
+        desc: String(preset.desc || 'Saved text layer preset'),
+        isUserSaved: true,
+        advance3D: Boolean(preset.advance3D),
+        createdAt: preset.createdAt || Date.now(),
+        props: preset.props ? JSON.parse(JSON.stringify(preset.props)) : {},
+        layerData: JSON.parse(JSON.stringify(preset.layerData))
+      };
+      const existingIdx = list.findIndex(entry => String(entry.id) === String(item.id));
+      if (existingIdx >= 0) {
+        list[existingIdx] = item;
+      } else {
+        list.push(item);
+      }
+      try {
+        localStorage.setItem(SAVED_TEXT_PRESETS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
+      s.savedTextPresets = list;
+      await saveSettings(s);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fish-db-saved-text-presets-updated', { detail: list }));
+      }
+      return item;
+    } catch (err) {
+      console.warn('[DB] saveSavedTextPreset error:', err);
+      return null;
+    }
+  }
+
+  async function deleteSavedTextPreset(id) {
+    try {
+      let list = await getSavedTextPresets();
+      list = list.filter(entry => String(entry.id) !== String(id));
+      try {
+        localStorage.setItem(SAVED_TEXT_PRESETS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      const s = (await getSettings()) || getDefaultSettings();
+      s.savedTextPresets = list;
+      await saveSettings(s);
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('fish-db-saved-text-presets-updated', { detail: list }));
+      }
+      return true;
+    } catch (err) {
+      console.warn('[DB] deleteSavedTextPreset error:', err);
       return false;
     }
   }
@@ -3505,6 +4147,9 @@ window.FishDatabase = (function () {
     getSavedElements: getSavedElements,
     saveSavedElement: saveSavedElement,
     deleteSavedElement: deleteSavedElement,
+    getSavedTextPresets: getSavedTextPresets,
+    saveSavedTextPreset: saveSavedTextPreset,
+    deleteSavedTextPreset: deleteSavedTextPreset,
     showOFTSProgressModal: showOFTSProgressModal,
     updateOFTSProgress: updateOFTSProgress,
     hideOFTSProgressModal: hideOFTSProgressModal,
