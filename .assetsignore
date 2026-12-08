@@ -1,8 +1,8 @@
-node_modules
-scripts
-storage
-functions
-tools
+/node_modules
+/scripts
+/storage
+/functions
+/tools
 _worker.js
 server.js
 package.json
