@@ -2252,6 +2252,13 @@
       });
       if (hasExpanding) {
         let maxRad = 80;
+        const hasMovement = activeFx.some(f => {
+          const d = (window.FishEffectsRegistry && window.FishEffectsRegistry.get) ? window.FishEffectsRegistry.get(f.type) : null;
+          return (d && d.category === 'movement') || f.type === 'shake' || f.type === 'oscillate' || f.type === 'swing' || f.type === 'transform';
+        });
+        if (hasMovement) {
+          maxRad = Math.max(maxRad, Math.min(640, Math.max(240, Math.round(Math.max(w, h) * 0.35))));
+        }
         const dg = activeFx.find(f => f.type === 'deep-glow' && (f.outLayer === 1 || f.outLayer === true || f.outLayer === '1' || f.outLayer === 'true' || f.outLayer === 'on'));
         if (dg && dg.radius !== undefined) maxRad = Math.max(maxRad, Number(dg.radius) || 80);
         for (let fi = 0; fi < activeFx.length; fi++) {

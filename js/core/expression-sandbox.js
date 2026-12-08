@@ -159,7 +159,7 @@
    * Tokenizes and validates an expression string.
    * Rejects dangerous globals, unicode identifier escapes, `with`, and forbidden property names.
    */
-  function tokenizeAndValidate(source) {
+  function tokenizeAndValidate(source, allowInternal) {
     if (typeof source !== 'string') {
       return { ok: false, reason: 'Expression must be a string' };
     }
@@ -337,7 +337,7 @@
         if (ident === 'with' && !isAfterDot) {
           return { ok: false, reason: 'with statement is not allowed in expressions' };
         }
-        if (ident.indexOf('__idx') === 0) {
+        if (!allowInternal && ident.indexOf('__idx') === 0) {
           return { ok: false, reason: 'Reserved sandbox identifier: ' + ident };
         }
         if (isAfterDot) {
@@ -579,21 +579,32 @@
    * Injects `return (...)` onto the final top-level expression statement when no explicit
    * top-level `return` is present, matching After Effects expression semantics without eval().
    */
-  function buildMultiStatementBody(rewrittenCode, implicitVars) {
-    var prefix = '"use strict";\n';
-    if (implicitVars && implicitVars.length > 0) {
-      prefix += 'let ' + implicitVars.join(', ') + ';\n';
-    }
-
-    var scan = tokenizeAndValidate(rewrittenCode);
-    if (!scan.ok) return prefix + rewrittenCode;
+  function injectCompletionReturn(codeStr) {
+    var scan = tokenizeAndValidate(codeStr, true);
+    if (!scan.ok) return codeStr;
     var toks = scan.tokens;
 
+    // Split top-level statements by finding token ranges [start, end)
+    var stmts = [];
     var depthParen = 0;
     var depthBrack = 0;
     var depthBrace = 0;
+    var curStart = 0;
     var hasTopLevelReturn = false;
-    var lastSplitTokenIdx = -1;
+
+    function nextNonWsIdx(from) {
+      for (var k = from; k < toks.length; k++) {
+        if (toks[k].type !== 'ws') return k;
+      }
+      return -1;
+    }
+
+    function prevNonWsIdx(from) {
+      for (var k = from; k >= 0; k--) {
+        if (toks[k].type !== 'ws') return k;
+      }
+      return -1;
+    }
 
     for (var i = 0; i < toks.length; i++) {
       var t = toks[i];
@@ -606,30 +617,27 @@
         else if (t.value === '}') {
           depthBrace = Math.max(0, depthBrace - 1);
           if (depthParen === 0 && depthBrack === 0 && depthBrace === 0) {
-            lastSplitTokenIdx = i;
-          }
-        } else if (t.value === ';' && depthParen === 0 && depthBrack === 0 && depthBrace === 0) {
-          // Ignore trailing semicolons with nothing meaningful after them
-          var hasMore = false;
-          for (var m = i + 1; m < toks.length; m++) {
-            if (toks[m].type !== 'ws' && !(toks[m].type === 'punct' && toks[m].value === ';')) {
-              hasMore = true;
-              break;
+            var nxt = nextNonWsIdx(i + 1);
+            var continuesIfElse = (nxt !== -1 && toks[nxt].type === 'ident' && toks[nxt].value === 'else');
+            if (!continuesIfElse) {
+              stmts.push({ start: curStart, end: i + 1 });
+              curStart = i + 1;
             }
           }
-          if (hasMore) lastSplitTokenIdx = i;
+        } else if (t.value === ';' && depthParen === 0 && depthBrack === 0 && depthBrace === 0) {
+          var nxtSemi = nextNonWsIdx(i + 1);
+          var semiContinuesElse = (nxtSemi !== -1 && toks[nxtSemi].type === 'ident' && toks[nxtSemi].value === 'else');
+          if (!semiContinuesElse) {
+            stmts.push({ start: curStart, end: i + 1 });
+            curStart = i + 1;
+          }
         }
       } else if (t.type === 'ws' && t.hasNewline && depthParen === 0 && depthBrack === 0 && depthBrace === 0) {
-        // Check if newline acts as ASI boundary between statements
-        var prevNonWs = null;
-        for (var p = i - 1; p >= 0; p--) {
-          if (toks[p].type !== 'ws') { prevNonWs = toks[p]; break; }
-        }
-        var nextNonWs = null;
-        for (var q = i + 1; q < toks.length; q++) {
-          if (toks[q].type !== 'ws') { nextNonWs = toks[q]; break; }
-        }
-        if (prevNonWs && nextNonWs) {
+        var prevIdx = prevNonWsIdx(i - 1);
+        var nextIdx = nextNonWsIdx(i + 1);
+        if (prevIdx !== -1 && nextIdx !== -1) {
+          var prevNonWs = toks[prevIdx];
+          var nextNonWs = toks[nextIdx];
           var prevEndsExpr = (
             prevNonWs.type === 'ident' || prevNonWs.type === 'number' ||
             prevNonWs.type === 'string' || prevNonWs.type === 'template' || prevNonWs.type === 'regex' ||
@@ -647,40 +655,154 @@
             ))
           );
           if (prevEndsExpr && !nextContinuesExpr) {
-            lastSplitTokenIdx = i;
+            stmts.push({ start: curStart, end: i + 1 });
+            curStart = i + 1;
           }
         }
       } else if (t.type === 'ident' && !t.afterDot && t.value === 'return' && depthParen === 0 && depthBrack === 0 && depthBrace === 0) {
         hasTopLevelReturn = true;
       }
     }
-
-    if (hasTopLevelReturn) {
-      return prefix + rewrittenCode;
+    if (curStart < toks.length) {
+      stmts.push({ start: curStart, end: toks.length });
     }
+    if (hasTopLevelReturn) return codeStr;
 
-    // Find first significant token of the final statement
-    var tailStartIdx = lastSplitTokenIdx + 1;
-    var firstTailSig = null;
-    for (var s = tailStartIdx; s < toks.length; s++) {
-      if (toks[s].type !== 'ws') { firstTailSig = toks[s]; break; }
+    // Find last non-empty statement
+    var lastStmtIdx = -1;
+    for (var s = stmts.length - 1; s >= 0; s--) {
+      for (var k = stmts[s].start; k < stmts[s].end; k++) {
+        if (toks[k].type !== 'ws' && !(toks[k].type === 'punct' && toks[k].value === ';')) {
+          lastStmtIdx = s;
+          break;
+        }
+      }
+      if (lastStmtIdx !== -1) break;
     }
-    if (!firstTailSig || (firstTailSig.type === 'ident' && NON_EXPR_STMT_LEADERS.has(firstTailSig.value))) {
-      return prefix + rewrittenCode;
-    }
+    if (lastStmtIdx === -1) return codeStr;
 
+    var lastStmt = stmts[lastStmtIdx];
     var headStr = '';
-    for (var h = 0; h <= lastSplitTokenIdx; h++) headStr += toks[h].value;
-    if (lastSplitTokenIdx >= 0 && toks[lastSplitTokenIdx].type === 'ws') {
-      headStr += ';';
+    for (var h = 0; h < lastStmt.start; h++) headStr += toks[h].value;
+    var tailPostStr = '';
+    for (var tp = lastStmt.end; tp < toks.length; tp++) tailPostStr += toks[tp].value;
+
+    var firstSig = -1;
+    for (var f = lastStmt.start; f < lastStmt.end; f++) {
+      if (toks[f].type !== 'ws') { firstSig = f; break; }
+    }
+    if (firstSig === -1) return codeStr;
+
+    // Helper: slice token string
+    function sliceToks(a, b) {
+      var out = '';
+      for (var x = a; x < b; x++) out += toks[x].value;
+      return out;
     }
 
-    var tailStr = '';
-    for (var tl = tailStartIdx; tl < toks.length; tl++) tailStr += toks[tl].value;
-    tailStr = tailStr.trim().replace(/;+\s*$/, '');
-    if (!tailStr) return prefix + rewrittenCode;
+    // Helper: find matching closing bracket/paren/brace from openIdx
+    function findMatching(openIdx, openCh, closeCh, limit) {
+      var d = 0;
+      for (var x = openIdx; x < limit; x++) {
+        if (toks[x].type === 'punct') {
+          if (toks[x].value === openCh) d++;
+          else if (toks[x].value === closeCh) {
+            d--;
+            if (d === 0) return x;
+          }
+        }
+      }
+      return -1;
+    }
 
-    return prefix + headStr + '\nreturn (' + tailStr + ');';
+    // Case 1: if (...) <consequent> [else <alternate>]
+    if (toks[firstSig].type === 'ident' && toks[firstSig].value === 'if') {
+      var openP = nextNonWsIdx(firstSig + 1);
+      if (openP === -1 || openP >= lastStmt.end || toks[openP].value !== '(') return codeStr;
+      var closeP = findMatching(openP, '(', ')', lastStmt.end);
+      if (closeP === -1) return codeStr;
+
+      var consStart = nextNonWsIdx(closeP + 1);
+      if (consStart === -1 || consStart >= lastStmt.end) return codeStr;
+
+      var consEnd = -1;
+      var consRewritten = '';
+      if (toks[consStart].type === 'punct' && toks[consStart].value === '{') {
+        var consClose = findMatching(consStart, '{', '}', lastStmt.end);
+        if (consClose === -1) return codeStr;
+        consEnd = consClose + 1;
+        consRewritten = '{' + injectCompletionReturn(sliceToks(consStart + 1, consClose)) + '}';
+      } else {
+        // Single statement consequent up to top-level else or end
+        var dp = 0, db = 0, dc = 0;
+        consEnd = lastStmt.end;
+        for (var x = consStart; x < lastStmt.end; x++) {
+          var tk = toks[x];
+          if (tk.type === 'punct') {
+            if (tk.value === '(') dp++;
+            else if (tk.value === ')') dp = Math.max(0, dp - 1);
+            else if (tk.value === '[') db++;
+            else if (tk.value === ']') db = Math.max(0, db - 1);
+            else if (tk.value === '{') dc++;
+            else if (tk.value === '}') dc = Math.max(0, dc - 1);
+            else if (tk.value === ';' && dp === 0 && db === 0 && dc === 0) {
+              consEnd = x + 1;
+              break;
+            }
+          } else if (tk.type === 'ident' && tk.value === 'else' && dp === 0 && db === 0 && dc === 0) {
+            consEnd = x;
+            break;
+          }
+        }
+        consRewritten = injectCompletionReturn(sliceToks(consStart, consEnd));
+      }
+
+      var ifPrefix = sliceToks(lastStmt.start, consStart);
+      var afterCons = nextNonWsIdx(consEnd);
+      if (afterCons !== -1 && afterCons < lastStmt.end && toks[afterCons].type === 'ident' && toks[afterCons].value === 'else') {
+        var altStart = nextNonWsIdx(afterCons + 1);
+        if (altStart === -1 || altStart >= lastStmt.end) return codeStr;
+        var elsePrefix = sliceToks(consEnd, altStart);
+        var altRewritten = '';
+        if (toks[altStart].type === 'punct' && toks[altStart].value === '{') {
+          var altClose = findMatching(altStart, '{', '}', lastStmt.end);
+          if (altClose === -1) return codeStr;
+          altRewritten = '{' + injectCompletionReturn(sliceToks(altStart + 1, altClose)) + '}' + sliceToks(altClose + 1, lastStmt.end);
+        } else {
+          altRewritten = injectCompletionReturn(sliceToks(altStart, lastStmt.end));
+        }
+        return headStr + ifPrefix + consRewritten + elsePrefix + altRewritten + tailPostStr;
+      }
+
+      return headStr + ifPrefix + consRewritten + sliceToks(consEnd, lastStmt.end) + tailPostStr;
+    }
+
+    // Case 2: bare block { ... }
+    if (toks[firstSig].type === 'punct' && toks[firstSig].value === '{') {
+      var blkClose = findMatching(firstSig, '{', '}', lastStmt.end);
+      if (blkClose !== -1) {
+        return headStr + sliceToks(lastStmt.start, firstSig) + '{' + injectCompletionReturn(sliceToks(firstSig + 1, blkClose)) + '}' + sliceToks(blkClose + 1, lastStmt.end) + tailPostStr;
+      }
+      return codeStr;
+    }
+
+    // Case 3: non-expression statement leader (for, while, switch, var/let/const, etc.)
+    if (toks[firstSig].type === 'ident' && NON_EXPR_STMT_LEADERS.has(toks[firstSig].value)) {
+      return codeStr;
+    }
+
+    // Case 4: plain expression statement → return (expr);
+    var tailStr = sliceToks(lastStmt.start, lastStmt.end).trim().replace(/;+\s*$/, '');
+    if (!tailStr) return codeStr;
+    return headStr + '\nreturn (' + tailStr + ');' + tailPostStr;
+  }
+
+  function buildMultiStatementBody(rewrittenCode, implicitVars) {
+    var prefix = '"use strict";\n';
+    if (implicitVars && implicitVars.length > 0) {
+      prefix += 'let ' + implicitVars.join(', ') + ';\n';
+    }
+    return prefix + injectCompletionReturn(rewrittenCode);
   }
 
   var _compiledCache = new Map();

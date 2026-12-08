@@ -1311,6 +1311,23 @@
           offX = Math.round((pipeW - bw) / 2);
           offY = Math.round((pipeH - bh) / 2);
         }
+
+        // Add overscan padding when an expanding effect (e.g. Tile) is combined with
+        // movement effects (Shake, Oscillate, Swing, Transform) so shifting/rotating
+        // the tiled buffer never exposes empty edges ("tile bocor").
+        const hasMovementFx = renderEffects.some(f => {
+          const d = FishEffectsRegistry.get(f.type);
+          return (d && d.category === 'movement') || f.type === 'shake' || f.type === 'oscillate' || f.type === 'swing' || f.type === 'transform';
+        });
+        if (hasMovementFx) {
+          const desiredPad = Math.min(640, Math.max(240, Math.round(Math.max(pipeW, pipeH) * 0.35)));
+          const extraX = Math.max(0, Math.min(desiredPad, Math.floor((maxDim - pipeW) / 2)));
+          const extraY = Math.max(0, Math.min(desiredPad, Math.floor((maxDim - pipeH) / 2)));
+          pipeW += extraX * 2;
+          pipeH += extraY * 2;
+          offX += extraX;
+          offY += extraY;
+        }
       }
 
       const lastIdx = renderEffects.length - 1;
@@ -1351,7 +1368,7 @@
               }
               const cbuf = this._getPipelineCanvas(j % 2, pipeW, pipeH);
               cbuf.ctx.clearRect(0, 0, pipeW, pipeH);
-              if (hasExpandingFx && j > 0) {
+              if (hasExpandingFx) {
                 cbuf.ctx.drawImage(r.canvas, 0, r.oy, r.rw, r.rh, 0, 0, pipeW, pipeH);
               } else {
                 cbuf.ctx.drawImage(r.canvas, 0, r.oy, r.rw, r.rh, offX, offY, bw, bh);
