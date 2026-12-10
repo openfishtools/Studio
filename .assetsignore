@@ -3,6 +3,8 @@
 /storage
 /functions
 /tools
+/mcp
+/.agents
 _worker.js
 server.js
 package.json

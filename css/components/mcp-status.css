@@ -1,0 +1,178 @@
+/* ==========================================================================
+   MCP-STATUS.CSS - Lightweight Studio MCP Status Indicator & Control Popover
+   100% Flat Theme Token Binding (Zero Blur, Zero Box-Shadow)
+   ========================================================================== */
+
+.mcp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  height: 2rem;
+  padding: 0 0.55rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background-color: var(--bg-panel, #1b2019);
+  color: var(--text-secondary, #c2cfba);
+  font-family: var(--font-brand, 'Cal Sans', sans-serif);
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.35px;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.14s ease, color 0.14s ease, background-color 0.14s ease;
+}
+
+.mcp-status-pill:hover {
+  border-color: var(--color-primary, #c3dd9b);
+  color: var(--text-primary, #eaf4dc);
+}
+
+.mcp-status-dot {
+  width: 0.45rem;
+  height: 0.45rem;
+  border-radius: 50%;
+  background-color: var(--text-muted, #7f8c76);
+  flex-shrink: 0;
+}
+
+.mcp-status-pill.is-connected .mcp-status-dot {
+  background-color: #4ade80;
+}
+
+.mcp-status-pill.is-connected {
+  color: var(--text-primary, #eaf4dc);
+}
+
+.mcp-status-pill.is-busy .mcp-status-dot {
+  background-color: var(--color-primary, #c3dd9b);
+}
+
+.mcp-status-pill.is-paused .mcp-status-dot {
+  background-color: #f59e0b;
+}
+
+.mcp-status-popover {
+  position: fixed;
+  top: 3.5rem;
+  right: 1rem;
+  width: 17.5rem;
+  max-width: calc(100vw - 1.5rem);
+  background-color: var(--bg-panel, #1b2019);
+  border: 1px solid var(--border-panel, rgba(255, 255, 255, 0.14));
+  border-radius: 0.75rem;
+  padding: 0.65rem;
+  display: none;
+  flex-direction: column;
+  gap: 0.55rem;
+  z-index: 1000030;
+  color: var(--text-primary, #eaf4dc);
+  font-family: var(--font-brand, 'Cal Sans', sans-serif);
+  box-sizing: border-box;
+}
+
+.mcp-status-popover.is-open {
+  display: flex;
+}
+
+.mcp-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-bottom: 0.4rem;
+  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.1));
+}
+
+.mcp-pop-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.mcp-pop-state {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted, #8a9682);
+}
+
+.mcp-pop-meta {
+  font-size: 0.7rem;
+  color: var(--text-muted, #8a9682);
+  word-break: break-all;
+  line-height: 1.35;
+}
+
+.mcp-pop-actions {
+  display: flex;
+  gap: 0.4rem;
+}
+
+.mcp-pop-btn {
+  flex: 1;
+  height: 1.9rem;
+  border-radius: 0.45rem;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background-color: var(--bg-panel-inner, #131712);
+  color: var(--text-primary, #eaf4dc);
+  font-family: inherit;
+  font-size: 0.72rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.mcp-pop-btn:hover {
+  border-color: var(--color-primary, #c3dd9b);
+  color: var(--color-primary, #c3dd9b);
+}
+
+.mcp-pop-btn.is-accent {
+  background-color: var(--color-primary, #c3dd9b);
+  color: var(--bg-canvas, #10140f);
+  border-color: var(--color-primary, #c3dd9b);
+}
+
+.mcp-pop-log-title {
+  font-size: 0.68rem;
+  font-weight: 700;
+  color: var(--text-muted, #8a9682);
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.mcp-pop-log-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-height: 8rem;
+  overflow-y: auto;
+}
+
+.mcp-pop-log-item {
+  font-size: 0.7rem;
+  padding: 0.25rem 0.4rem;
+  border-radius: 0.35rem;
+  background-color: var(--bg-panel-inner, #131712);
+  color: var(--text-secondary, #c2cfba);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem;
+}
+
+.mcp-pop-log-item .is-err {
+  color: #f87171;
+}
+
+.mcp-pop-log-time {
+  font-size: 0.64rem;
+  color: var(--text-muted, #7f8c76);
+  flex-shrink: 0;
+}
+
+
+.mcp-ai-target-flash {
+  outline: 2px solid var(--color-primary, #c3dd9b) !important;
+  outline-offset: 2px;
+}

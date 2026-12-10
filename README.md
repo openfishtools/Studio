@@ -6,7 +6,7 @@
 
   **Browser-based motion graphics and video editing application.**
 
-  [![Version: 0.9.1](https://img.shields.io/badge/version-0.9.1-9DFF00.svg)](version.json)
+  [![Version: 0.9.3](https://img.shields.io/badge/version-0.9.3-9DFF00.svg)](version.json)
   [![Category: Web App](https://img.shields.io/badge/category-Web_App-blue.svg)](#)
   [![License: AGPL-3.0](https://img.shields.io/badge/License-AGPL%203.0-blue.svg)](LICENSE)
   [![Node.js](https://img.shields.io/badge/node-%3E%3D18.0.0-blue.svg)](https://nodejs.org/)

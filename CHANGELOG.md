@@ -5,6 +5,19 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] - 2026-12-10
+
+### Added
+- **3D PNG Extrude & Bevel**: Dukungan extrude, multi-bevel, pilihan side color, dan 4-mode slot fill untuk layer gambar PNG.
+- **Text Randomize & Custom Fonts**: Opsi randomize (position, rotation, displace) pada animasi teks In/Mid/Out serta import custom font global yang ikut tersimpan di project.
+- **MCP Client Bridge**: Bridge client di Studio untuk integrasi MCP dengan aplikasi Standalone desktop.
+
+### Improved
+- **Shared UI Modules**: Modul Template Editor, Project Settings, dan Export kini dibagikan bersama antara `editor.html` dan `desktop.html`.
+
+### Fixed
+- **Tile & Expressions**: Perbaikan kebocoran tepi Tile saat digabung efek movement, perbaikan return pada ekspresi `if/else`, dan konfigurasi `.assetsignore` untuk `js/storage/db.js`.
+
 ## [0.9.2] - 2026-12-06
 
 ### Added

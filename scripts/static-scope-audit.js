@@ -26,7 +26,7 @@ const BUILTIN_GLOBALS = new Set([
   'URLSearchParams', 'btoa', 'atob', 'encodeURI', 'decodeURI', 'encodeURIComponent',
   'decodeURIComponent', 'parseInt', 'parseFloat', 'isNaN', 'isFinite', 'escape',
   'unescape', 'crypto', 'indexedDB', 'IDBKeyRange', 'XMLHttpRequest', 'WebSocket',
-  'Worker', 'OffscreenCanvas', 'CSS', 'getComputedStyle', 'matchMedia',
+  'Worker', 'OffscreenCanvas', 'CSS', 'FontFace', 'getComputedStyle', 'matchMedia',
   'WebGLRenderingContext', 'WebGL2RenderingContext', 'createImageBitmap',
   'queueMicrotask', 'structuredClone', 'self', 'globalThis', 'top', 'parent',
   'frames', 'screen', 'event', 'screenX', 'screenY', 'innerWidth', 'innerHeight',

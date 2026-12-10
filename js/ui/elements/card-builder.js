@@ -1836,6 +1836,18 @@
     getCard: (id) => _cardRegistry.get(id) || null,
     getCardSource: (id) => _cardSourceMap.get(id) || null,
     hasTool: (toolName) => _toolRegistry.has(String(toolName)),
+    listTools() {
+      const out = [];
+      _toolRegistry.forEach((entry, toolName) => {
+        const def = _cardRegistry.get(entry.cardId);
+        out.push({
+          name: toolName,
+          cardId: entry.cardId || 'global',
+          title: (def && (def.title || def.name)) || entry.cardId || toolName
+        });
+      });
+      return out;
+    },
     runTool(toolName, ...args) {
       const entry = _toolRegistry.get(String(toolName));
       if (!entry || typeof entry.fn !== 'function') return undefined;

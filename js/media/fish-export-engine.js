@@ -1287,6 +1287,11 @@
 
   // ── Download Helper ────────────────────────────────────────────────────────────
   function triggerDownload(blob, filename) {
+    if (typeof window._mcpExportBlobInterceptor === 'function') {
+      try {
+        if (window._mcpExportBlobInterceptor(blob, filename) === true) return;
+      } catch (_) {}
+    }
     if (window.OFTSNative && typeof window.OFTSNative.saveBlobStreamed === 'function') {
       window.OFTSNative.saveBlobStreamed(blob, filename);
       return;

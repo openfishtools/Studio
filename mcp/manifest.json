@@ -1,0 +1,1252 @@
+{
+  "version": "0.9.2",
+  "tools": [
+    {
+      "name": "list_sessions",
+      "description": "List all currently connected OpenFishTools Studio browser tabs (editor, desktop, home) and show which tab is the active MCP target.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "select_session",
+      "description": "Pin a specific Studio browser tab sessionId as the active target for subsequent MCP calls (pass empty sessionId to revert to automatic active-tab routing).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Target sessionId from list_sessions, or empty string to unpin."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_project_state",
+      "description": "Get full summary of the currently open Studio project: canvas dimensions, fps, duration, background color, 3D engine (classic/advance), current playhead time, selection, exact 2D/3D/Camera coordinateSystem specification, and layer overview.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_projects",
+      "description": "List all projects saved in Studio IndexedDB (id, name, aspectRatio, resolution, fps, updatedAt).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          }
+        }
+      }
+    },
+    {
+      "name": "create_project",
+      "description": "Create a new OpenFishTools Studio project in IndexedDB and optionally navigate the active tab into the editor.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Project name (default: \"AI Project\")."
+          },
+          "aspectRatio": {
+            "type": "string",
+            "enum": [
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:5",
+              "4:3",
+              "21:9"
+            ],
+            "description": "Canvas aspect ratio (default: \"16:9\")."
+          },
+          "resolution": {
+            "type": "string",
+            "enum": [
+              "480p",
+              "720p",
+              "1080p",
+              "1440p",
+              "4k"
+            ],
+            "description": "Resolution preset (default: \"1080p\")."
+          },
+          "fps": {
+            "type": "number",
+            "description": "Frames per second (24, 30, 60). Default: 60."
+          },
+          "duration": {
+            "type": "number",
+            "description": "Initial duration in seconds (default: 5)."
+          },
+          "bgColor": {
+            "type": "string",
+            "description": "Hex background color or \"transparent\" (default: \"#000000\")."
+          },
+          "threeDEngine": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "advance"
+            ],
+            "description": "3D rendering engine (default: \"advance\")."
+          },
+          "openInEditor": {
+            "type": "boolean",
+            "description": "Navigate active tab to open this project immediately (default: true)."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "editor",
+              "desktop"
+            ],
+            "description": "Target editor layout when opening (default: keeps current layout)."
+          }
+        }
+      }
+    },
+    {
+      "name": "open_project",
+      "description": "Open an existing project by ID in the Studio editor.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "projectId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "projectId": {
+            "type": "string",
+            "description": "Project ID from list_projects."
+          },
+          "view": {
+            "type": "string",
+            "enum": [
+              "editor",
+              "desktop"
+            ],
+            "description": "Editor view to open (defaults to current page)."
+          }
+        }
+      }
+    },
+    {
+      "name": "update_project_settings",
+      "description": "Update current project settings: name, aspectRatio, resolution, fps, duration, bgColor, threeDEngine (\"classic\"|\"advance\"), enableReflection, aoMode, or environmentMediaId.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "name": {
+            "type": "string"
+          },
+          "aspectRatio": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string"
+          },
+          "fps": {
+            "type": "number"
+          },
+          "duration": {
+            "type": "number"
+          },
+          "bgColor": {
+            "type": "string"
+          },
+          "threeDEngine": {
+            "type": "string",
+            "enum": [
+              "classic",
+              "advance"
+            ]
+          },
+          "enableReflection": {
+            "type": "boolean"
+          },
+          "aoMode": {
+            "type": "string",
+            "enum": [
+              "off",
+              "fast",
+              "high"
+            ]
+          },
+          "environmentMediaId": {
+            "type": "string",
+            "description": "Media ID or built-in preset ID (e.g. \"env_studio_soft\") or empty to clear."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_layers",
+      "description": "List all layers in the active composition (with id, name, type, timing, visibility, 3D status, parentId, effects count, keyframes keys, and nested precomp children).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "includeNested": {
+            "type": "boolean",
+            "description": "Include layers inside precomps (default: true)."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_layer",
+      "description": "Inspect complete detailed state of a specific layer (transform, textProps, shapeProps, 3D extrude/materials, effects, keyframes, expressions).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string",
+            "description": "Target layer ID."
+          }
+        }
+      }
+    },
+    {
+      "name": "select_layers",
+      "description": "Select one or more layers in the timeline/inspector (pass empty array to deselect all).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerIds"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Array of layer IDs to select."
+          }
+        }
+      }
+    },
+    {
+      "name": "create_layer",
+      "description": "Create a new layer (text, shape, 3d_shape, null, camera, light, or image/video/audio from an existing mediaId) with optional initial transform, timing, textProps, 3D extrude/materials, effects, and keyframes in a single call.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "text",
+              "shape",
+              "null",
+              "camera",
+              "light",
+              "image",
+              "video",
+              "audio"
+            ],
+            "description": "Layer type to create."
+          },
+          "name": {
+            "type": "string",
+            "description": "Optional display name."
+          },
+          "startSec": {
+            "type": "number",
+            "description": "Start time in seconds (default: current playhead or 0)."
+          },
+          "durationSec": {
+            "type": "number",
+            "description": "Duration in seconds (default: 4)."
+          },
+          "is3D": {
+            "type": "boolean",
+            "description": "Enable 3D layer transform."
+          },
+          "shapeType": {
+            "type": "string",
+            "description": "For type=\"shape\": rectangle, circle, triangle, star, polygon, capsule, heart, 3d_box, 3d_sphere, 3d_pyramid, 3d_cone, 3d_cylinder, 3d_torus."
+          },
+          "lightType": {
+            "type": "string",
+            "enum": [
+              "point",
+              "spot",
+              "directional",
+              "ambient"
+            ],
+            "description": "For type=\"light\"."
+          },
+          "lightIntensity": {
+            "type": "number",
+            "description": "Light intensity (default: 100)."
+          },
+          "mediaId": {
+            "type": "string",
+            "description": "For type=\"image\"|\"video\"|\"audio\": existing Media Pool item ID."
+          },
+          "fillType": {
+            "type": "string",
+            "enum": [
+              "none",
+              "color",
+              "gradient",
+              "media"
+            ]
+          },
+          "fillColor": {
+            "type": "string",
+            "description": "Hex color (e.g. \"#FFFFFF\")."
+          },
+          "x": {
+            "type": "number",
+            "description": "Horizontal offset in pixels from canvas center (0 = center; +X right). For cameras, posX=0 is composition center."
+          },
+          "y": {
+            "type": "number",
+            "description": "Vertical offset in pixels from canvas center (0 = center; +Y down). For cameras, posY=0 is composition center."
+          },
+          "z": {
+            "type": "number",
+            "description": "Z position in 3D space (-Z is deeper/farther into scene, +Z is closer to viewer). For cameras, eye sits at world Z = posZ + 1000*(cameraLens/50), so +posZ pulls camera BACK (wider) and -posZ pushes FORWARD."
+          },
+          "posX": {
+            "type": "number",
+            "description": "Direct posX (absolute canvas coord 0..width for visual/light layers; offset from center for camera layers)."
+          },
+          "posY": {
+            "type": "number",
+            "description": "Direct posY (absolute canvas coord 0..height for visual/light layers; offset from center for camera layers)."
+          },
+          "posZ": {
+            "type": "number",
+            "description": "Direct posZ (-Z deeper into scene, +Z closer to viewer)."
+          },
+          "scaleW": {
+            "type": "number",
+            "description": "Width in pixels (for camera, defaults to composition width to avoid aspect stretch)."
+          },
+          "scaleH": {
+            "type": "number",
+            "description": "Height in pixels (for camera, defaults to composition height to avoid aspect stretch)."
+          },
+          "scaleZ": {
+            "type": "number",
+            "description": "3D depth/scaleZ in pixels for volumetric 3D primitives."
+          },
+          "rotation": {
+            "type": "number",
+            "description": "2D / Z rotation in degrees."
+          },
+          "rotationX": {
+            "type": "number",
+            "description": "3D X rotation in degrees (for camera: negative tilts DOWN, positive tilts UP)."
+          },
+          "rotationY": {
+            "type": "number",
+            "description": "3D Y rotation in degrees (for camera: positive pans RIGHT, negative pans LEFT)."
+          },
+          "cameraLens": {
+            "type": "number",
+            "description": "For type=\"camera\": focal length in mm (default 50; 28-42 = wide angle, 85 = telephoto)."
+          },
+          "cameraZoom": {
+            "type": "number",
+            "description": "For type=\"camera\": zoom percentage (default 100)."
+          },
+          "opacity": {
+            "type": "number",
+            "description": "Opacity 0..1 (or 0..100, auto-normalized)."
+          },
+          "blendMode": {
+            "type": "string",
+            "description": "Blend mode (normal, screen, multiply, add, overlay, etc.)."
+          },
+          "parentId": {
+            "type": "string",
+            "description": "Optional parent layer ID."
+          },
+          "text": {
+            "type": "string",
+            "description": "Shorthand text content for type=\"text\"."
+          },
+          "textProps": {
+            "type": "object",
+            "description": "Full FishTextEngine textProps patch (text, fontFamily, fontSize, fillColor, bevelDepth, bevelCopies, animInType, animInRandPos, etc.)."
+          },
+          "image3DExtrude": {
+            "type": "boolean",
+            "description": "For type=\"image\": enable 3D PNG extrude & bevel."
+          },
+          "image3DSideMode": {
+            "type": "string",
+            "enum": [
+              "stretch",
+              "white",
+              "custom"
+            ]
+          },
+          "image3DSideColor": {
+            "type": "string"
+          },
+          "effects": {
+            "type": "array",
+            "description": "Optional initial effects to attach: [{ type: \"glow\", params: { ... } }].",
+            "items": {
+              "type": "object"
+            }
+          },
+          "keyframes": {
+            "type": "object",
+            "description": "Optional initial keyframes map: { x: [{ time: 0, value: -200, ease: \"easeOut\" }, { time: 1, value: 0 }] }."
+          },
+          "insertIndex": {
+            "type": "number",
+            "description": "Optional stack index in layers array (0 = top)."
+          }
+        }
+      }
+    },
+    {
+      "name": "update_layer",
+      "description": "Update properties of an existing layer: name, timing, transform (x/y/z or posX/posY/posZ, scaleW/scaleH/scaleZ, rotX/rotY/rotZ, opacity), visibility, lock, is3D, blendMode, parentId, fill, textProps, shapeProps, cameraLens/cameraZoom, light color/intensity/radius, or image3DExtrude. Note: -Z is deeper into scene, +Z is closer; camera posX/posY/posZ are offsets from (0,0,0).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId",
+          "patch"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string",
+            "description": "Target layer ID."
+          },
+          "patch": {
+            "type": "object",
+            "description": "Partial object of layer properties to merge (deep-merges textProps, shapeProps, lightProps, cameraProps)."
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_layers",
+      "description": "Delete one or more layers by ID from the active composition.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerIds"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "duplicate_layers",
+      "description": "Duplicate one or more layers by ID and return the newly created layer IDs.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerIds"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "reorder_layer",
+      "description": "Move a layer to a new z-index position in the active composition stack (0 = topmost rendered layer).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId",
+          "newIndex"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string"
+          },
+          "newIndex": {
+            "type": "number",
+            "description": "Zero-based target index in layers array."
+          }
+        }
+      }
+    },
+    {
+      "name": "group_layers",
+      "description": "Group / pre-compose multiple layers into a single precomp layer.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerIds"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "name": {
+            "type": "string",
+            "description": "Name for the new group/precomp."
+          }
+        }
+      }
+    },
+    {
+      "name": "set_keyframes",
+      "description": "Add or update keyframes on any layer property (x, y, z, scaleW, scaleH, scaleX, scaleY, rotation, rotationX, rotationY, opacity, anchorX, anchorY, or effect param key) with easing curves (linear, easeIn, easeOut, easeInOut, expoOut, backOut, or custom [x1,y1,x2,y2]).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId",
+          "property",
+          "keyframes"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string",
+            "description": "Property key (e.g. \"x\", \"y\", \"z\", \"scaleW\", \"rotation\", \"rotationY\", \"opacity\", or \"fx_<effectId>_<paramKey>\")."
+          },
+          "keyframes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "time",
+                "value"
+              ],
+              "properties": {
+                "time": {
+                  "type": "number",
+                  "description": "Time in seconds (composition timeline time)."
+                },
+                "value": {
+                  "type": "number",
+                  "description": "Numeric property value."
+                },
+                "ease": {
+                  "type": "string",
+                  "description": "Named easing preset: linear, easeIn, easeOut, easeInOut, expoOut, expoInOut, backOut."
+                },
+                "bezier": {
+                  "type": "array",
+                  "items": {
+                    "type": "number"
+                  },
+                  "description": "Optional 4-number cubic bezier [x1, y1, x2, y2]."
+                }
+              }
+            }
+          },
+          "replaceExisting": {
+            "type": "boolean",
+            "description": "If true, replaces all existing keyframes on this property (default: false, merges by time)."
+          }
+        }
+      }
+    },
+    {
+      "name": "delete_keyframes",
+      "description": "Delete specific keyframes (by time) or clear all keyframes on a layer property.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId",
+          "property"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string"
+          },
+          "times": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Optional array of keyframe timestamps (seconds) to delete. Omit to clear all keyframes on this property."
+          }
+        }
+      }
+    },
+    {
+      "name": "set_expression",
+      "description": "Attach or clear an After Effects-style JavaScript expression on a layer property (evaluated by Studio expression-sandbox.js, e.g. wiggle(4, 30), Math.sin(time*5)*100, effect(\"Slider\")(\"Slider\")).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId",
+          "property"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string"
+          },
+          "property": {
+            "type": "string",
+            "description": "Property name (e.g. \"x\", \"y\", \"rotation\", \"opacity\", \"scaleW\")."
+          },
+          "expression": {
+            "type": "string",
+            "description": "JavaScript expression code. Pass empty string or null to remove expression."
+          }
+        }
+      }
+    },
+    {
+      "name": "list_effects",
+      "description": "List all available Studio effects from FishEffectsRegistry with their exact type IDs, categories, labels, and parameter schemas (optionally filter by search query or category).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "query": {
+            "type": "string",
+            "description": "Optional search filter (e.g. \"blur\", \"glow\", \"shake\", \"tile\")."
+          },
+          "category": {
+            "type": "string",
+            "description": "Optional category filter."
+          }
+        }
+      }
+    },
+    {
+      "name": "manage_layer_effects",
+      "description": "Add, update, toggle (enable/disable), reorder, or remove effects on a layer.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId",
+          "action"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "add",
+              "update",
+              "remove",
+              "toggle",
+              "reorder",
+              "clear"
+            ]
+          },
+          "effectType": {
+            "type": "string",
+            "description": "For action=\"add\": effect type ID from list_effects (e.g. \"glow\", \"tiles\", \"shake\", \"gaussian_blur\")."
+          },
+          "effectId": {
+            "type": "string",
+            "description": "For update/remove/toggle/reorder: target effect ID on the layer."
+          },
+          "effectIndex": {
+            "type": "number",
+            "description": "Alternative to effectId: 0-based index in layer.effects."
+          },
+          "params": {
+            "type": "object",
+            "description": "Effect parameter key/value overrides."
+          },
+          "disabled": {
+            "type": "boolean",
+            "description": "For action=\"toggle\" or \"update\"."
+          },
+          "newIndex": {
+            "type": "number",
+            "description": "For action=\"reorder\"."
+          }
+        }
+      }
+    },
+    {
+      "name": "update_3d_material",
+      "description": "Configure Advance 3D PBR materials on a 3D Text, 3D Extruded PNG Image, 3D Shape, or 3D Model layer (split faces, surfaceMode: inherit|none|solid|gradient|media, color, gradient, mediaId, acceptsLights, glossy, metallic, roughness, diffuse, specular, envReflection).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "layerId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string"
+          },
+          "splitFaces": {
+            "type": "boolean",
+            "description": "Enable or disable per-face material slots (Front/Bevel/Side/Back)."
+          },
+          "slotId": {
+            "type": "string",
+            "description": "Optional target slot ID (e.g. \"surface\", \"front\", \"bevel\", \"side\", \"back\", \"bevel_copy_1\"). Defaults to all slots if omitted and slotIndex omitted."
+          },
+          "slotIndex": {
+            "type": "number",
+            "description": "Optional 0-based slot index."
+          },
+          "material": {
+            "type": "object",
+            "description": "Material properties patch: { surfaceMode, color, gradient: { type, angle, stops }, mediaId, acceptsLights, glossy, metallic, roughness, diffuse, specular, envReflection }."
+          }
+        }
+      }
+    },
+    {
+      "name": "run_extension_tool",
+      "description": "List or run registered Studio Extension tools (Studio/Extension/*.js via CardBuilder: Align, Anchor Point, Auto Mark, Beat Effects, Velocity, Cut/Trim, 3D Generators, etc.).",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "listOnly": {
+            "type": "boolean",
+            "description": "If true, returns all registered extension tool names without executing anything."
+          },
+          "toolName": {
+            "type": "string",
+            "description": "Registered tool name to execute (e.g. \"ANCHOR_POINT\", \"ALIGN_CENTER\", \"GEN_3D_BOX\", \"AUTO_MARK\", \"OSCILLATE\", \"PANNING_MIX_PR\")."
+          },
+          "args": {
+            "type": "array",
+            "description": "Optional positional arguments array passed to the tool."
+          },
+          "selectLayerIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional layer IDs to select before invoking the extension tool."
+          }
+        }
+      }
+    },
+    {
+      "name": "manage_beatmarks",
+      "description": "Read, set, add, remove (by timestamps or minSec/maxSec range), or clear timeline beatmarks (layer.markers) on an audio or visual layer. If layerId is omitted, targets the first audio layer in the active composition.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "layerId": {
+            "type": "string",
+            "description": "Target layer ID (optional; defaults to first audio layer in active composition)."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "get",
+              "set",
+              "add",
+              "remove",
+              "clear"
+            ]
+          },
+          "markers": {
+            "type": "array",
+            "items": {
+              "type": "number"
+            },
+            "description": "Array of beatmark timestamps in seconds (used by set/add/remove)."
+          },
+          "minSec": {
+            "type": "number",
+            "description": "For action=\"remove\": optional start of time range (seconds) to remove markers within."
+          },
+          "maxSec": {
+            "type": "number",
+            "description": "For action=\"remove\": optional end of time range (seconds) to remove markers within."
+          }
+        }
+      }
+    },
+    {
+      "name": "read_studio_skill",
+      "description": "List or read Studio project workflow skills stored in .agents/skills/*/SKILL.md (such as \"jedag-jedug-3d\") and their optional references/ files. Call with no skillName to list all available Studio skills.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "skillName": {
+            "type": "string",
+            "description": "Skill folder name (e.g. \"jedag-jedug-3d\"). Omit to list all available skills."
+          },
+          "referencePath": {
+            "type": "string",
+            "description": "Optional relative path inside the skill folder (e.g. \"references/beat_extensions.md\"). Defaults to \"SKILL.md\"."
+          }
+        }
+      }
+    },
+    {
+      "name": "import_media",
+      "description": "Import an image, video, audio, or 3D model into Studio Media Pool from a local filePath (loopback only, allowlisted extensions <= 150MB) or a base64 dataUrl, and optionally add it directly as a layer on the timeline.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "filePath": {
+            "type": "string",
+            "description": "Absolute local file path (allowlisted media/3D extensions)."
+          },
+          "dataUrl": {
+            "type": "string",
+            "description": "Alternative to filePath: base64 data URL (compatible with future Remote Relay)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Optional filename override."
+          },
+          "addToTimeline": {
+            "type": "boolean",
+            "description": "If true, also adds the imported media as a new layer on the timeline (default: true)."
+          },
+          "layerOptions": {
+            "type": "object",
+            "description": "Optional initial layer properties when addToTimeline is true (startSec, durationSec, is3D, image3DExtrude, x, y, scaleW, scaleH)."
+          }
+        }
+      }
+    },
+    {
+      "name": "import_font",
+      "description": "Import a custom font (.ttf, .otf, .woff, .woff2) into Studio Global Custom Fonts (persisted in IndexedDB & auto-bundled on export/share) from a local filePath or base64 dataUrl.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "filePath": {
+            "type": "string",
+            "description": "Absolute local path to .ttf/.otf/.woff/.woff2 font file."
+          },
+          "dataUrl": {
+            "type": "string",
+            "description": "Alternative to filePath: base64 data URL."
+          },
+          "familyName": {
+            "type": "string",
+            "description": "Optional custom font family name (defaults to filename stem)."
+          }
+        }
+      }
+    },
+    {
+      "name": "control_playback",
+      "description": "Control Studio timeline playback: seek to a timestamp, play, or pause.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "seek",
+              "play",
+              "pause"
+            ]
+          },
+          "timeSec": {
+            "type": "number",
+            "description": "Target timestamp in seconds (required for action=\"seek\")."
+          }
+        }
+      }
+    },
+    {
+      "name": "capture_frame",
+      "description": "Render the Studio composition at a given timestamp (or current playhead) and return the live visual canvas as an MCP PNG image so the AI can visually inspect and verify its edits.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "timeSec": {
+            "type": "number",
+            "description": "Optional timestamp in seconds to render (defaults to current playhead)."
+          },
+          "maxDimension": {
+            "type": "number",
+            "description": "Max width/height in pixels for returned preview PNG (default: 960, max: 2160)."
+          }
+        }
+      }
+    },
+    {
+      "name": "batch_operations",
+      "description": "Execute multiple Studio MCP tool operations sequentially under a single atomic Undo snapshot (ideal for building multi-layer scenes, keyframes, and effects in one fast call).",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "operations"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "operations": {
+            "type": "array",
+            "description": "Ordered list of { tool, args } objects. Supports variable interpolation \"$prev.layerId\" or \"$op0.layerId\" referencing prior operation outputs.",
+            "items": {
+              "type": "object",
+              "required": [
+                "tool"
+              ],
+              "properties": {
+                "tool": {
+                  "type": "string"
+                },
+                "args": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "stopOnError": {
+            "type": "boolean",
+            "description": "Abort remaining steps if an operation throws (default: true)."
+          }
+        }
+      }
+    },
+    {
+      "name": "undo_redo",
+      "description": "Trigger Undo or Redo in Studio using UndoRedoManager.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "redo"
+            ]
+          },
+          "steps": {
+            "type": "number",
+            "description": "Number of undo/redo steps (default: 1)."
+          }
+        }
+      }
+    },
+    {
+      "name": "template_replace_slot",
+      "description": "Inspect or replace replaceable slots (text or media) using Studio Template Editor logic across all linked clip occurrences.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "action"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "replace_text",
+              "replace_media"
+            ]
+          },
+          "slotIndex": {
+            "type": "number",
+            "description": "0-based slot index from action=\"list\"."
+          },
+          "text": {
+            "type": "string",
+            "description": "For action=\"replace_text\"."
+          },
+          "mediaId": {
+            "type": "string",
+            "description": "For action=\"replace_media\": Media Pool ID to apply."
+          }
+        }
+      }
+    },
+    {
+      "name": "export_project",
+      "description": "Export the active Studio composition as a PNG frame, MP4 video, or .ofts project package. Triggers browser download by default, or saves directly to disk when saveToDisk=true or outputPath is provided.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "format"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "format": {
+            "type": "string",
+            "enum": [
+              "png",
+              "mp4",
+              "ofts"
+            ],
+            "description": "Export output format."
+          },
+          "timeSec": {
+            "type": "number",
+            "description": "For format=\"png\": timestamp in seconds (defaults to current playhead)."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Optional output filename."
+          },
+          "fps": {
+            "type": "number",
+            "description": "For format=\"mp4\": target FPS (defaults to project FPS)."
+          },
+          "resolution": {
+            "type": "string",
+            "description": "For format=\"mp4\": resolution preset (e.g. \"1080p\", \"720p\")."
+          },
+          "saveToDisk": {
+            "type": "boolean",
+            "description": "Save rendered file to local disk (default exports/ or outputPath) via loopback server instead of browser download."
+          },
+          "outputPath": {
+            "type": "string",
+            "description": "Optional local disk path to save the exported file (implies saveToDisk=true)."
+          }
+        }
+      }
+    }
+  ],
+  "resources": [
+    {
+      "uri": "studio://sessions",
+      "name": "Connected Studio Sessions",
+      "description": "Live list of connected OpenFishTools Studio browser tabs and active target session.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://project/current",
+      "name": "Current Studio Project State",
+      "description": "Metadata, dimensions, FPS, 3D engine settings, playhead, and selection of the active Studio project.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://project/layers",
+      "name": "Active Composition Layers",
+      "description": "Hierarchical layer list with timing, transform summary, effects, and keyframe properties.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://registry/effects",
+      "name": "Studio Effects Registry",
+      "description": "Complete catalog of all 80+ registered Studio effects and their parameter definitions.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://registry/extensions",
+      "name": "Studio Extensions Registry",
+      "description": "All registered modular extension tools (Extension/*.js) callable via run_extension_tool.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://registry/fonts",
+      "name": "Available Fonts (Built-in + Global Custom Fonts)",
+      "description": "Built-in Studio fonts and user-imported global custom fonts stored in FishCustomFontsDB.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://skills",
+      "name": "Studio Project Workflow Skills",
+      "description": "Index of workflow skills stored in .agents/skills/*/SKILL.md (e.g. jedag-jedug-3d).",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://skills/jedag-jedug-3d",
+      "name": "Skill: Jedag Jedug 3D (JJ 3D)",
+      "description": "Complete workflow for building 3D Jedag Jedug edits (BeatMarks, Deep 3D Room, Hero Outline Pop, Y-Axis Swing + Pulse, and Beat Extensions).",
+      "mimeType": "text/markdown"
+    }
+  ],
+  "prompts": [
+    {
+      "name": "create_3d_title",
+      "description": "Step-by-step workflow to create an Advance 3D beveled title with lighting, keyframes, and visual verification.",
+      "arguments": [
+        {
+          "name": "text",
+          "description": "Title text to render",
+          "required": true
+        },
+        {
+          "name": "style",
+          "description": "Visual theme (e.g. gold, chrome, neon)",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "create_3d_png_logo",
+      "description": "Workflow to import a transparent PNG logo, enable 3D Extrude + Multi-Copy Bevel + PBR reflection, animate rotation, and visually inspect.",
+      "arguments": [
+        {
+          "name": "filePath",
+          "description": "Local path to PNG logo file",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "beat_synced_edit",
+      "description": "Workflow to detect audio beats (Auto Mark), apply beat-reactive effects, and verify timing.",
+      "arguments": [
+        {
+          "name": "intensity",
+          "description": "Effect intensity (subtle, medium, hard)",
+          "required": false
+        }
+      ]
+    },
+    {
+      "name": "create_jedag_jedug_3d",
+      "description": "Follow the Studio Jedag Jedug 3D skill (studio://skills/jedag-jedug-3d) to create a complete 3D Room JJ edit with Hero Outline Pop, Y-axis Swing + Pulse, and Beat Extensions.",
+      "arguments": [
+        {
+          "name": "theme",
+          "description": "Visual theme (e.g. Y2K pink kawaii, neon cyber, dark chrome)",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

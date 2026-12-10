@@ -11,7 +11,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.9.2</span>
+          <span class="welcome-badge">v0.9.3</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -47,11 +47,54 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.9.3 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.9.3</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 10, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">3D PNG Extrude &amp; Bevel</span>
+                  <span class="changelog-item-desc">Dukungan extrude, multi-bevel, pilihan side color, dan 4-mode slot fill untuk layer gambar PNG.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Text Randomize &amp; Custom Fonts</span>
+                  <span class="changelog-item-desc">Opsi randomize (position, rotation, displace) pada animasi teks In/Mid/Out serta import custom font global yang ikut tersimpan di project.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">MCP Client Bridge</span>
+                  <span class="changelog-item-desc">Bridge client di Studio untuk integrasi MCP dengan aplikasi Standalone desktop.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Shared UI Modules</span>
+                  <span class="changelog-item-desc">Modul Template Editor, Project Settings, dan Export kini dibagikan bersama antara \`editor.html\` dan \`desktop.html\`.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Tile &amp; Expressions</span>
+                  <span class="changelog-item-desc">Perbaikan kebocoran tepi Tile saat digabung efek movement, perbaikan return pada ekspresi \`if/else\`, dan konfigurasi \`.assetsignore\` untuk \`js/storage/db.js\`.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.9.2 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.9.2</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 6, 2026</span>
               </div>
               <div class="welcome-changelog-item">

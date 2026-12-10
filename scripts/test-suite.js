@@ -93,8 +93,8 @@ try {
 console.log('\n[4/5] HTML & Shared UI Module Integrity Check...');
 const expectedHtmlFiles = [
   { file: 'index.html', minLines: 1100 },
-  { file: 'editor.html', minLines: 4500 },
-  { file: 'desktop.html', minLines: 4500 },
+  { file: 'editor.html', minLines: 3000 },
+  { file: 'desktop.html', minLines: 3000 },
   { file: 'extension-builder.html', minLines: 120 },
   { file: 'tools/effect-thumb-generator.html', minLines: 120 }
 ];
@@ -122,6 +122,10 @@ for (const item of expectedHtmlFiles) {
 const requiredSharedModules = [
   { file: 'js/ui/welcome-modal.js', minLines: 3200, label: 'shared changelog module' },
   { file: 'js/ui/progress-modals.js', minLines: 50, label: 'shared progress modals module' },
+  { file: 'js/ui/modules/editor-modals.js', minLines: 150, label: 'shared editor modals module' },
+  { file: 'js/ui/modules/editor-popovers.js', minLines: 400, label: 'shared editor popovers module' },
+  { file: 'js/ui/modules/export-ui.js', minLines: 400, label: 'shared export UI module' },
+  { file: 'js/ui/modules/project-settings-modal.js', minLines: 300, label: 'shared project settings module' },
   { file: 'js/core/vendor-loader.js', minLines: 80, label: 'on-demand vendor loader' },
   { file: 'js/core/expression-sandbox.js', minLines: 400, label: 'safe expression sandbox' }
 ];
