@@ -2225,19 +2225,34 @@
       if (rowIdle) rowIdle.classList.toggle('settings-precomp-hidden', isPrecomp);
       if (btnSaveOfts) btnSaveOfts.classList.toggle('settings-precomp-hidden', isPrecomp);
 
+      const isLegacyPrecomp3D = isPrecomp && !currentActivePrecomp.threeDEngine;
       const targetState = isPrecomp ? {
         aspectRatio: currentActivePrecomp.aspectRatio || currentProjectState.aspectRatio || '16:9',
         resolution: currentActivePrecomp.resolution || currentProjectState.resolution || '1080p',
         fps: currentActivePrecomp.fps || currentProjectState.fps || 60,
         defaultDuration: currentActivePrecomp.durationSec || currentProjectState.defaultDuration || 5,
         bgColor: currentActivePrecomp.bgColor || 'transparent',
-        motionBlur: (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object') ? currentActivePrecomp.motionBlur : { enabled: false, shutterAngle: 180, shutterPhase: 0, samples: 16 },
-        threeDEngine: currentActivePrecomp.threeDEngine || 'classic',
-        ambientOcclusion: currentActivePrecomp.ambientOcclusion || 'disabled',
-        shadowQuality: currentActivePrecomp.shadowQuality || 'disabled',
-        enableReflection: Boolean(currentActivePrecomp.enableReflection),
-        environmentMediaId: currentActivePrecomp.environmentMediaId || null,
-        environmentName: currentActivePrecomp.environmentName || ''
+        motionBlur: (currentActivePrecomp.motionBlur && typeof currentActivePrecomp.motionBlur === 'object')
+          ? currentActivePrecomp.motionBlur
+          : ((isLegacyPrecomp3D && currentProjectState.motionBlur && typeof currentProjectState.motionBlur === 'object')
+              ? { ...currentProjectState.motionBlur }
+              : { enabled: false, shutterAngle: 180, shutterPhase: 0, samples: 16 }),
+        threeDEngine: currentActivePrecomp.threeDEngine || currentProjectState.threeDEngine || 'classic',
+        ambientOcclusion: isLegacyPrecomp3D
+          ? (currentActivePrecomp.ambientOcclusion || currentProjectState.ambientOcclusion || 'disabled')
+          : (currentActivePrecomp.ambientOcclusion || 'disabled'),
+        shadowQuality: isLegacyPrecomp3D
+          ? (currentActivePrecomp.shadowQuality || currentProjectState.shadowQuality || 'disabled')
+          : (currentActivePrecomp.shadowQuality || 'disabled'),
+        enableReflection: isLegacyPrecomp3D
+          ? (currentActivePrecomp.enableReflection !== undefined ? Boolean(currentActivePrecomp.enableReflection) : Boolean(currentProjectState.enableReflection))
+          : Boolean(currentActivePrecomp.enableReflection),
+        environmentMediaId: isLegacyPrecomp3D
+          ? (currentActivePrecomp.environmentMediaId !== undefined ? currentActivePrecomp.environmentMediaId : (currentProjectState.environmentMediaId || null))
+          : (currentActivePrecomp.environmentMediaId || null),
+        environmentName: isLegacyPrecomp3D
+          ? (currentActivePrecomp.environmentName !== undefined ? currentActivePrecomp.environmentName : (currentProjectState.environmentName || ''))
+          : (currentActivePrecomp.environmentName || '')
       } : currentProjectState;
 
       // 1. Sync Aspect Ratio Frame selection
@@ -3618,24 +3633,37 @@
         });
       };
       hydrateLayerTrims(currentProjectState.layers);
-      const hydratePrecompLayers = (layerList, allLayers = layerList) => {
+      // Build a recursive mediaId -> layers index across the entire layer tree so nested precomp copies
+      // (e.g. Pre-comp 1 copies inside Pre-comp 4) always hydrate from their populated sibling.
+      const precompLayersByMediaId = new Map();
+      const indexPopulatedPrecomps = (layerList) => {
+        if (!Array.isArray(layerList)) return;
+        layerList.forEach(l => {
+          if (!l) return;
+          if (l.type === 'precomp' && l.mediaId && Array.isArray(l.layers) && l.layers.length > 0 && !precompLayersByMediaId.has(l.mediaId)) {
+            precompLayersByMediaId.set(l.mediaId, l.layers);
+          }
+          if (Array.isArray(l.layers)) indexPopulatedPrecomps(l.layers);
+        });
+      };
+      indexPopulatedPrecomps(currentProjectState.layers);
+      if (currentProject && Array.isArray(currentProject.media)) {
+        currentProject.media.forEach(m => {
+          if (m && m.id && Array.isArray(m.layers) && m.layers.length > 0 && !precompLayersByMediaId.has(m.id)) {
+            precompLayersByMediaId.set(m.id, m.layers);
+          }
+        });
+      }
+      const hydratePrecompLayers = (layerList) => {
         if (!Array.isArray(layerList)) return;
         layerList.forEach(l => {
           if (!l) return;
           if (l.type === 'precomp' && (!Array.isArray(l.layers) || l.layers.length === 0)) {
-            if (l.mediaId) {
-              const sibling = allLayers.find(s => s && s !== l && s.mediaId === l.mediaId && Array.isArray(s.layers) && s.layers.length > 0);
-              if (sibling) {
-                l.layers = sibling.layers;
-              } else if (currentProject && Array.isArray(currentProject.media)) {
-                const mediaItem = currentProject.media.find(m => m && m.id === l.mediaId && Array.isArray(m.layers) && m.layers.length > 0);
-                if (mediaItem) {
-                  l.layers = mediaItem.layers;
-                }
-              }
+            if (l.mediaId && precompLayersByMediaId.has(l.mediaId)) {
+              l.layers = precompLayersByMediaId.get(l.mediaId);
             }
           }
-          if (Array.isArray(l.layers)) hydratePrecompLayers(l.layers, allLayers);
+          if (Array.isArray(l.layers)) hydratePrecompLayers(l.layers);
         });
       };
       hydratePrecompLayers(currentProjectState.layers);
@@ -3665,6 +3693,15 @@
       currentProjectState.enableReflection = Boolean(currentProject && currentProject.enableReflection);
       currentProjectState.environmentMediaId = (currentProject && currentProject.environmentMediaId) || null;
       currentProjectState.environmentName = (currentProject && currentProject.environmentName) || '';
+      // Auto-convert legacy precomps (pre-v0.8.6) on project load so existing imported .ofts files
+      // immediately recover Advance 3D, Ambient Occlusion, Environment Map, and Motion Blur inside Pre-comps.
+      if (window.FishDatabase && typeof window.FishDatabase.migrateLegacyPrecompSettings === 'function') {
+        const migratedPrecomps = window.FishDatabase.migrateLegacyPrecompSettings(currentProjectState);
+        if (migratedPrecomps > 0 && currentProject && typeof window.FishDatabase.saveProject === 'function') {
+          currentProject.layers = currentProjectState.layers;
+          window.FishDatabase.saveProject(currentProject).catch(() => {});
+        }
+      }
       if (currentProject && typeof currentProject.previewCacheEnabled === 'boolean') {
         currentProjectState.previewCacheEnabled = currentProject.previewCacheEnabled;
       } else {

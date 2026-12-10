@@ -283,9 +283,9 @@
     }
 
     function getActiveLightsAtPlayhead(sec, layerPool = null) {
-      const activeComp = (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp)
-        ? currentActivePrecomp
-        : (typeof currentProjectState !== 'undefined' ? currentProjectState : null);
+      const preComp = (typeof currentActivePrecomp !== 'undefined' && currentActivePrecomp) ? currentActivePrecomp : null;
+      const rootComp = (typeof currentProjectState !== 'undefined') ? currentProjectState : null;
+      const activeComp = (preComp && preComp.threeDEngine) ? preComp : (rootComp || preComp);
       const isAdvance = Boolean(activeComp && activeComp.threeDEngine === 'advance');
       if (!isAdvance) {
         _scratchLightingParams.numLights = 0;
@@ -1226,8 +1226,8 @@
       const prevEngineLighting = (window.FishToolEngine && window.FishToolEngine._lightingData) ? window.FishToolEngine._lightingData : null;
       const prevActivePrecomp = window.currentActivePrecomp;
       const prevRenderSec = window._currentRenderSec;
-      const prevCompEnvId = (prevActivePrecomp || currentProjectState)?.environmentMediaId || null;
-      const nextCompEnvId = precompLayer.environmentMediaId || null;
+      const prevCompEnvId = ((prevActivePrecomp && prevActivePrecomp.threeDEngine) ? prevActivePrecomp : currentProjectState)?.environmentMediaId || null;
+      const nextCompEnvId = (precompLayer.threeDEngine ? precompLayer : currentProjectState)?.environmentMediaId || null;
       window.currentActivePrecomp = precompLayer;
       window._currentRenderSec = innerSec;
       if (nextCompEnvId !== prevCompEnvId && typeof window.syncProjectEnvironmentTexture === 'function') {
@@ -2077,7 +2077,9 @@
       // Defer RAM preview caching until 3D models, material slot textures, and environment map finish loading
       if (!isExport && !isTemplate) {
         const missingSet = window._missing3DMediaIds;
-        const activeCompRdy = currentActivePrecomp || currentProjectState;
+        const activeCompRdy = (currentActivePrecomp && currentActivePrecomp.threeDEngine)
+          ? currentActivePrecomp
+          : (currentProjectState || currentActivePrecomp);
         if (activeCompRdy && activeCompRdy.threeDEngine === 'advance' && activeCompRdy.environmentMediaId) {
           const envMissing = missingSet && missingSet.has(activeCompRdy.environmentMediaId);
           if (!envMissing && (!window.FishToolEngine || !window.FishToolEngine._hasEnvMap)) {

@@ -508,8 +508,14 @@
     }
   }
 
+  function _getActive3DCompState() {
+    const pre = window.currentActivePrecomp;
+    const root = window.currentProjectState || null;
+    return (pre && pre.threeDEngine) ? pre : (root || pre || null);
+  }
+
   function syncProjectEnvironmentTexture() {
-    const activeComp = window.currentActivePrecomp || window.currentProjectState;
+    const activeComp = _getActive3DCompState();
     const envId = activeComp ? (activeComp.environmentMediaId || null) : null;
     if (!envId) {
       applyDecodedEnvironmentImage(null);
@@ -524,13 +530,13 @@
     if (builtin) {
       return new Promise(resolve => {
         decodeAndCacheMediaImage(builtin.id, builtin.url, (img) => {
-          const curComp = window.currentActivePrecomp || window.currentProjectState;
+          const curComp = _getActive3DCompState();
           if (curComp && curComp.environmentMediaId === envId) {
             applyDecodedEnvironmentImage(img);
           }
           resolve();
         }, () => {
-          const curComp = window.currentActivePrecomp || window.currentProjectState;
+          const curComp = _getActive3DCompState();
           if (curComp && curComp.environmentMediaId === envId) {
             _notifyEnvMapError(envId, 'Preset environment "' + builtin.name + '" gagal dimuat.');
           }
@@ -543,13 +549,13 @@
       if (found && (found.dataUrl || found.thumbUrl)) {
         return new Promise(resolve => {
           decodeAndCacheMediaImage(envId, found.dataUrl || found.thumbUrl, (img) => {
-            const curComp = window.currentActivePrecomp || window.currentProjectState;
+            const curComp = _getActive3DCompState();
             if (curComp && curComp.environmentMediaId === envId) {
               applyDecodedEnvironmentImage(img);
             }
             resolve();
           }, () => {
-            const curComp = window.currentActivePrecomp || window.currentProjectState;
+            const curComp = _getActive3DCompState();
             if (curComp && curComp.environmentMediaId === envId) {
               _notifyEnvMapError(envId, 'Tekstur environment 3D rusak atau gagal dimuat.');
             }
@@ -1436,7 +1442,7 @@
   }
 
   function syncImageExtrudePaneUI(layer) {
-    const ps = window.currentActivePrecomp || window.currentProjectState;
+    const ps = _getActive3DCompState();
     const isAdv = Boolean(ps && ps.threeDEngine === 'advance');
     const isImg3D = Boolean(layer && layer.type === 'image' && layer.is3D && isAdv);
     const sec = document.getElementById('shape-section-img3d-extrude');

@@ -1341,6 +1341,15 @@
       return (layer && layer.materialOptions) || {};
     }
 
+    _getActive3DComp() {
+      if (typeof window === 'undefined') return null;
+      const pre = window.currentActivePrecomp;
+      const root = window.currentProjectState || null;
+      // Legacy precomps (pre-v0.8.6) have no explicit threeDEngine field — inherit from root project
+      if (pre && pre.threeDEngine) return pre;
+      return root || pre || null;
+    }
+
     applyMaterialSlot(gl, layer, slot, fallbackEl, finalOpacity, baseColorRgb, baseHasTex) {
       const loc = this.locations;
       if (!gl || !loc) return false;
@@ -1349,7 +1358,7 @@
         gl.vertexAttrib4f(loc.color, 1.0, 1.0, 1.0, 1.0);
         return false;
       }
-      const ps = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
+      const ps = this._getActive3DComp();
       const isAdvance = Boolean(ps && ps.threeDEngine === 'advance');
       const mat = slot || this._getSlotMaterial(layer, null);
 
@@ -1452,7 +1461,7 @@
         if (loc.materialParams) gl.uniform4f(loc.materialParams, 0.0, 1.0, 0.5, 0.5);
         return;
       }
-      const ps = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
+      const ps = this._getActive3DComp();
       const isAdvance = Boolean(ps && ps.threeDEngine === 'advance');
       const mat = this._getSlotMaterial(layer, slotOverride);
       const acceptsLights = mat.acceptsLights !== false;
@@ -3400,9 +3409,7 @@
       if (!tex) return;
 
       const isThumbRender = !!(layer && typeof layer.id === 'string' && layer.id.startsWith('_thumb_'));
-      const psLayer = (!isThumbRender && typeof window !== 'undefined')
-        ? (window.currentActivePrecomp || window.currentProjectState || null)
-        : null;
+      const psLayer = !isThumbRender ? this._getActive3DComp() : null;
       const aoModeLayer = (psLayer && psLayer.threeDEngine === 'advance' && (psLayer.ambientOcclusion === 'low' || psLayer.ambientOcclusion === 'medium' || psLayer.ambientOcclusion === 'high'))
         ? psLayer.ambientOcclusion
         : 'disabled';
@@ -5026,7 +5033,7 @@
         || null;
 
       const is3DMesh = !!(boxFx || extrudeFx || pyramidFx || sphereFx || coneFx || cylinderFx || torusFx || modelFx || text3dFx);
-      const psMb = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
+      const psMb = this._getActive3DComp();
       const aoModeMb = (psMb && psMb.threeDEngine === 'advance' && (psMb.ambientOcclusion === 'low' || psMb.ambientOcclusion === 'medium' || psMb.ambientOcclusion === 'high'))
         ? psMb.ambientOcclusion
         : 'disabled';
@@ -5346,7 +5353,7 @@
       this._activeVw = vw;
       this._activeVh = vh;
 
-      const psSceneMb = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
+      const psSceneMb = this._getActive3DComp();
       const aoModeSceneMb = (psSceneMb && psSceneMb.threeDEngine === 'advance' && (psSceneMb.ambientOcclusion === 'low' || psSceneMb.ambientOcclusion === 'medium' || psSceneMb.ambientOcclusion === 'high'))
         ? psSceneMb.ambientOcclusion
         : 'disabled';
@@ -6112,7 +6119,7 @@
       this._activeVh = vh;
 
       // Single buffer clear for all layers in 3D batch
-      const ps = (typeof window !== 'undefined') ? (window.currentActivePrecomp || window.currentProjectState || null) : null;
+      const ps = this._getActive3DComp();
       const aoMode = (ps && ps.threeDEngine === 'advance' && (ps.ambientOcclusion === 'low' || ps.ambientOcclusion === 'medium' || ps.ambientOcclusion === 'high'))
         ? ps.ambientOcclusion
         : 'disabled';

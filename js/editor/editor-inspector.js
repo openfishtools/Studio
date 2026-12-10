@@ -356,7 +356,9 @@
       const btnEditVector = document.getElementById('btn-layer-edit-vector');
       const btnEditText = document.getElementById('btn-layer-edit-text');
 
-      const activeCompLight = window.currentActivePrecomp || currentProjectState;
+      const activeCompLight = (window.currentActivePrecomp && window.currentActivePrecomp.threeDEngine)
+        ? window.currentActivePrecomp
+        : (currentProjectState || window.currentActivePrecomp);
       const isAdvance = Boolean(activeCompLight && activeCompLight.threeDEngine === 'advance');
       if (btnEditLight) {
         const showLight = Boolean(isLight && isAdvance);
@@ -406,7 +408,9 @@
         return true;
       }
       if (layer.type === 'image' && layer.is3D) {
-        const activeComp3d = window.currentActivePrecomp || window.currentProjectState;
+        const activeComp3d = (window.currentActivePrecomp && window.currentActivePrecomp.threeDEngine)
+          ? window.currentActivePrecomp
+          : (window.currentProjectState || window.currentActivePrecomp);
         if (activeComp3d && activeComp3d.threeDEngine === 'advance') return true;
       }
       const meshShapeTypes = ['3d_box', '3d_cone', '3d_cylinder', '3d_torus', '3d_pyramid', '3d_sphere', '3d_triangle', '3d_model'];
@@ -426,7 +430,9 @@
     window.is3DMeshLayer = is3DMeshLayer;
 
     function syncEdit3DInspector(layer) {
-      const activeComp3d = window.currentActivePrecomp || window.currentProjectState;
+      const activeComp3d = (window.currentActivePrecomp && window.currentActivePrecomp.threeDEngine)
+        ? window.currentActivePrecomp
+        : (window.currentProjectState || window.currentActivePrecomp);
       const isAdvance = Boolean(activeComp3d && activeComp3d.threeDEngine === 'advance');
       const isMesh = Boolean(layer && is3DMeshLayer(layer));
       const showTexture3D = Boolean(isAdvance && isMesh);

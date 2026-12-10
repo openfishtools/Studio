@@ -967,6 +967,74 @@ console.log('✓ Algoritma 5: Temporal Occupancy Partitioning, Virtual Void Cach
   console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, AudioContext clock, rate continuity, seek, stop).');
 }
 
+// Test: Legacy pre-v0.8.6 precomp 3D/AO/Environment/MotionBlur auto-migration (FishDatabase.migrateLegacyPrecompSettings)
+{
+  require(path.join(__dirname, '../js/storage/db.js'));
+  assert(
+    window.FishDatabase && typeof window.FishDatabase.migrateLegacyPrecompSettings === 'function',
+    'FishDatabase.migrateLegacyPrecompSettings must be exported'
+  );
+  const legacyProject = {
+    id: 'prj_legacy_3d',
+    threeDEngine: 'advance',
+    ambientOcclusion: 'high',
+    shadowQuality: 'disabled',
+    enableReflection: false,
+    environmentMediaId: 'builtin_env_01',
+    environmentName: 'Basic 01',
+    motionBlur: { enabled: true, shutterAngle: 180, shutterPhase: 0, samples: 16 },
+    layers: [
+      {
+        id: 'pc_outer_legacy',
+        type: 'precomp',
+        collapseTransformations: true,
+        motionBlur: false,
+        layers: [
+          {
+            id: 'pc_inner_legacy',
+            type: 'precomp',
+            collapseTransformations: false,
+            motionBlur: false,
+            layers: [{ id: 'mdl_1', type: 'shape', shapeType: '3d_model', is3D: true }]
+          },
+          {
+            // Modern v0.8.6+ precomp that explicitly opted out of Advance 3D / AO / Env
+            id: 'pc_modern_explicit',
+            type: 'precomp',
+            threeDEngine: 'classic',
+            ambientOcclusion: 'disabled',
+            shadowQuality: 'disabled',
+            enableReflection: false,
+            environmentMediaId: null,
+            motionBlur: { enabled: false, shutterAngle: 180, shutterPhase: 0, samples: 16 },
+            layers: []
+          }
+        ]
+      }
+    ]
+  };
+  const migrated = window.FishDatabase.migrateLegacyPrecompSettings(legacyProject);
+  assert.strictEqual(migrated, 2, 'Exactly 2 legacy precomps should be migrated (modern explicit precomp untouched)');
+  const outer = legacyProject.layers[0];
+  const inner = outer.layers[0];
+  const modern = outer.layers[1];
+  assert.strictEqual(outer.threeDEngine, 'advance', 'Outer legacy precomp must inherit threeDEngine');
+  assert.strictEqual(outer.ambientOcclusion, 'high', 'Outer legacy precomp must inherit ambientOcclusion');
+  assert.strictEqual(outer.environmentMediaId, 'builtin_env_01', 'Outer legacy precomp must inherit environmentMediaId');
+  assert.strictEqual(outer.motionBlur.enabled, true, 'Outer legacy precomp must inherit motionBlur object');
+  assert.strictEqual(inner.threeDEngine, 'advance', 'Nested legacy precomp must inherit threeDEngine');
+  assert.strictEqual(inner.ambientOcclusion, 'high', 'Nested legacy precomp must inherit ambientOcclusion');
+  assert.strictEqual(inner.environmentMediaId, 'builtin_env_01', 'Nested legacy precomp must inherit environmentMediaId');
+  assert.strictEqual(inner.motionBlur.enabled, true, 'Nested legacy precomp must inherit motionBlur object');
+  assert.strictEqual(modern.threeDEngine, 'classic', 'Modern precomp explicit classic engine must NEVER be overwritten');
+  assert.strictEqual(modern.ambientOcclusion, 'disabled', 'Modern precomp explicit disabled AO must NEVER be overwritten');
+  assert.strictEqual(modern.environmentMediaId, null, 'Modern precomp explicit null env must NEVER be overwritten');
+  assert.strictEqual(modern.motionBlur.enabled, false, 'Modern precomp explicit motionBlur must NEVER be overwritten');
+  // Idempotent on second run
+  assert.strictEqual(window.FishDatabase.migrateLegacyPrecompSettings(legacyProject), 0, 'Migration must be idempotent');
+  console.log('✓ Legacy pre-v0.8.6 precomp 3D/AO/Environment/MotionBlur auto-migration verified.');
+}
+
 console.log('✓ VideoStreamManager verified (WebCodecs sliding-window GOP decode, zero-copy _streamKey tagging, 65% lookahead prefetch, export proxy bypass, bounded LRU .close() disposal, and releaseMedia cleanup).');
 
 console.log('\n========================================');

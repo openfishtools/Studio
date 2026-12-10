@@ -3265,6 +3265,86 @@ window.FishDatabase = (function () {
   }
 
   /**
+   * Auto-migrate legacy precompositions (created before v0.8.6 per-Precomp settings)
+   * whose per-composition 3D Engine / Ambient Occlusion / Environment / Motion Blur fields
+   * are missing (undefined or legacy boolean motionBlur).
+   * Walks recursively top-down so nested precomps inherit from their parent comp / root project,
+   * while modern v0.8.6+ precomps with explicit settings are never overwritten.
+   */
+  function migrateLegacyPrecompSettings(projectObj) {
+    if (!projectObj || typeof projectObj !== 'object') return 0;
+
+    function cloneMb(mb) {
+      if (!mb || typeof mb !== 'object') return undefined;
+      return {
+        enabled: Boolean(mb.enabled),
+        shutterAngle: mb.shutterAngle !== undefined ? Number(mb.shutterAngle) : 180,
+        shutterPhase: mb.shutterPhase !== undefined ? Number(mb.shutterPhase) : 0,
+        samples: mb.samples !== undefined ? Number(mb.samples) : 16
+      };
+    }
+
+    var rootParent = {
+      threeDEngine: projectObj.threeDEngine || 'classic',
+      ambientOcclusion: projectObj.ambientOcclusion || 'disabled',
+      shadowQuality: projectObj.shadowQuality || 'disabled',
+      enableReflection: Boolean(projectObj.enableReflection),
+      environmentMediaId: projectObj.environmentMediaId || null,
+      environmentName: projectObj.environmentName || '',
+      motionBlur: cloneMb(projectObj.motionBlur) || null
+    };
+    var migratedCount = 0;
+
+    function walkLayers(list, parentSettings) {
+      if (!Array.isArray(list)) return;
+      for (var i = 0; i < list.length; i++) {
+        var l = list[i];
+        if (!l || typeof l !== 'object') continue;
+        if (l.type === 'precomp') {
+          var isLegacy3D = !l.threeDEngine;
+          var changed = false;
+          if (isLegacy3D) {
+            l.threeDEngine = parentSettings.threeDEngine || 'classic';
+            if (l.ambientOcclusion === undefined) l.ambientOcclusion = parentSettings.ambientOcclusion || 'disabled';
+            if (l.shadowQuality === undefined) l.shadowQuality = parentSettings.shadowQuality || 'disabled';
+            if (l.enableReflection === undefined) l.enableReflection = Boolean(parentSettings.enableReflection);
+            if (l.environmentMediaId === undefined) l.environmentMediaId = parentSettings.environmentMediaId || null;
+            if (l.environmentName === undefined) l.environmentName = parentSettings.environmentName || '';
+            changed = true;
+          }
+          if ((!l.motionBlur || typeof l.motionBlur !== 'object') && parentSettings.motionBlur) {
+            l.motionBlur = cloneMb(parentSettings.motionBlur);
+            changed = true;
+          }
+          if (changed) migratedCount++;
+          var nextParent = {
+            threeDEngine: l.threeDEngine || parentSettings.threeDEngine || 'classic',
+            ambientOcclusion: l.ambientOcclusion !== undefined ? l.ambientOcclusion : (parentSettings.ambientOcclusion || 'disabled'),
+            shadowQuality: l.shadowQuality !== undefined ? l.shadowQuality : (parentSettings.shadowQuality || 'disabled'),
+            enableReflection: l.enableReflection !== undefined ? Boolean(l.enableReflection) : Boolean(parentSettings.enableReflection),
+            environmentMediaId: l.environmentMediaId !== undefined ? l.environmentMediaId : (parentSettings.environmentMediaId || null),
+            environmentName: l.environmentName !== undefined ? l.environmentName : (parentSettings.environmentName || ''),
+            motionBlur: (l.motionBlur && typeof l.motionBlur === 'object') ? l.motionBlur : parentSettings.motionBlur
+          };
+          if (Array.isArray(l.layers)) {
+            walkLayers(l.layers, nextParent);
+          }
+        } else if (Array.isArray(l.layers)) {
+          walkLayers(l.layers, parentSettings);
+        }
+      }
+    }
+
+    if (Array.isArray(projectObj.layers)) {
+      walkLayers(projectObj.layers, rootParent);
+    }
+    if (Array.isArray(projectObj.media)) {
+      walkLayers(projectObj.media, rootParent);
+    }
+    return migratedCount;
+  }
+
+  /**
    * Imports a project from an .ofts zip file
    * @param {File} file
    * @returns {Promise<Object>} The imported project record
@@ -3438,6 +3518,9 @@ window.FishDatabase = (function () {
       projectData.layers = projectData.layers.map(sanitizeImportedLayer).filter(Boolean);
     }
 
+    // Auto-convert legacy precomps (pre-v0.8.6) so nested 3D Engine / AO / Environment / Motion Blur stay intact
+    migrateLegacyPrecompSettings(projectData);
+
     // Assign a fresh, unique project ID and mark as customizable template
     projectData.id = 'prj_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6);
     createdProjectId = projectData.id;
@@ -3469,6 +3552,17 @@ window.FishDatabase = (function () {
             duration: pm.duration || null,
             is3D: pm.is3D !== undefined ? Boolean(pm.is3D) : undefined,
             collapseTransformations: pm.collapseTransformations !== undefined ? Boolean(pm.collapseTransformations) : undefined,
+            aspectRatio: pm.aspectRatio || undefined,
+            resolution: pm.resolution || undefined,
+            fps: pm.fps || undefined,
+            bgColor: pm.bgColor || undefined,
+            motionBlur: (pm.motionBlur && typeof pm.motionBlur === 'object') ? pm.motionBlur : undefined,
+            threeDEngine: pm.threeDEngine || undefined,
+            ambientOcclusion: pm.ambientOcclusion || undefined,
+            shadowQuality: pm.shadowQuality || undefined,
+            enableReflection: pm.enableReflection !== undefined ? Boolean(pm.enableReflection) : undefined,
+            environmentMediaId: pm.environmentMediaId || undefined,
+            environmentName: pm.environmentName || undefined,
             layers: pm.layers.map(sanitizeImportedLayer).filter(Boolean),
             createdAt: pm.createdAt || new Date().toISOString()
           };
@@ -4148,6 +4242,7 @@ window.FishDatabase = (function () {
     exportProjectPackage: exportProjectPackage,
     exportProjectToOFTS: exportProjectToOFTS,
     importOFTSPackage: importOFTSPackage,
+    migrateLegacyPrecompSettings: migrateLegacyPrecompSettings,
     formatBytes: formatBytes,
     getProjectTotalSize: getProjectTotalSize,
     updateProjectSize: updateProjectSize,
