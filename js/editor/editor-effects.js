@@ -41,6 +41,9 @@
       if (window.FishEffectsRegistry && typeof window.FishEffectsRegistry.get === 'function' && typeof window.FishEffectsRegistry.getAll === 'function' && window.FishEffectsRegistry.getAll().length > 0) {
         layer.effects = layer.effects.filter(fx => {
           if (!fx || !fx.type) return false;
+          if (fx.type === 'slider-control' || fx.type === 'slider' || fx.type === 'angle-control' || fx.type === 'point-control' || fx.type === 'color-control' || fx.type === 'checkbox-control') {
+            return true;
+          }
           return !!window.FishEffectsRegistry.get(fx.type);
         });
       }

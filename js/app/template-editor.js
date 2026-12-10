@@ -102,10 +102,6 @@
                     </div>
                   </div>
                 </div>
-                <div class="template-time-labels">
-                  <span id="template-time-current">00:00:00</span>
-                  <span id="template-time-total">00:05:00</span>
-                </div>
               </div>
             </section>
 
@@ -149,6 +145,7 @@
             <div class="popover-menu-divider"></div>
             <!-- 2. Export (triggers export popup drawer) -->
             <button type="button" class="popover-menu-item" id="btn-template-export" title="Export">
+              <i class='fticon fticon-export' aria-hidden='true'></i>
               <span>Export</span>
             </button>
           </div>
@@ -172,8 +169,6 @@
         scrubberFill: overlay.querySelector('#template-scrubber-fill'),
         scrubberThumb: overlay.querySelector('#template-scrubber-thumb'),
         timeBubble: overlay.querySelector('#template-time-bubble'),
-        timeCurrent: overlay.querySelector('#template-time-current'),
-        timeTotal: overlay.querySelector('#template-time-total'),
         replaceCount: overlay.querySelector('#template-replace-count'),
         mediaGrid: overlay.querySelector('#template-media-grid'),
         textEditorPanel: overlay.querySelector('#template-text-editor-panel'),
@@ -522,6 +517,11 @@
           this._handleTextReplacement(el.textEditorInput.value, true);
         });
       }
+
+      // Keep scrubber bubble & thumb cleanly clamped when viewport resizes
+      window.addEventListener('resize', () => {
+        if (this.isOpen) this._updateScrubberUI();
+      });
     },
 
     async open() {
@@ -549,15 +549,19 @@
 
       this._updatePreviewBoxAspect();
       this._renderMediaGrid();
-      if (this.slots.length > 0) {
-        this.selectSlot(0, false);
-      } else {
-        this._updateScrubberUI();
-      }
-      this.renderFrame();
 
+      document.body.classList.add('is-template-editor-open');
       el.overlay.classList.add('is-open');
       this.isOpen = true;
+
+      if (this.slots.length > 0) {
+        this.selectSlot(0, false, true);
+      } else {
+        this._syncTextEditorPanel(null, false);
+        this._updateScrubberUI();
+        this.renderFrame();
+      }
+      requestAnimationFrame(() => this._updateScrubberUI());
     },
 
     close(fromPopstate = false) {
@@ -570,6 +574,7 @@
       }
       const el = this._elements;
       el.overlay.classList.remove('is-open');
+      document.body.classList.remove('is-template-editor-open');
       this.isOpen = false;
 
       // Sync back to editor timeline
@@ -585,25 +590,26 @@
       const el = this._elements;
       const state = window.currentProjectState || {};
       const aspect = state.aspectRatio || '16:9';
-      let canvasW = 1280;
-      let canvasH = 720;
-
-      if (aspect === '9:16') {
-        canvasW = 720;
-        canvasH = 1280;
-      } else if (aspect === '1:1') {
-        canvasW = 1080;
-        canvasH = 1080;
-      } else if (aspect === '4:5') {
-        canvasW = 864;
-        canvasH = 1080;
-      } else if (aspect === '4:3') {
-        canvasW = 1280;
-        canvasH = 960;
+      let baseW = state._baseW || state.canvasWidth || 0;
+      let baseH = state._baseH || state.canvasHeight || 0;
+      if ((!baseW || !baseH) && typeof window.getProjectDimensions === 'function') {
+        const dims = window.getProjectDimensions(state.resolution || '1080p', aspect);
+        if (dims && dims[0] > 0 && dims[1] > 0) {
+          baseW = dims[0];
+          baseH = dims[1];
+        }
       }
-
-      el.canvas.width = canvasW;
-      el.canvas.height = canvasH;
+      if (!baseW || !baseH) {
+        if (aspect === '9:16') { baseW = 720; baseH = 1280; }
+        else if (aspect === '1:1') { baseW = 1080; baseH = 1080; }
+        else if (aspect === '4:5') { baseW = 864; baseH = 1080; }
+        else if (aspect === '4:3') { baseW = 1280; baseH = 960; }
+        else { baseW = 1280; baseH = 720; }
+      }
+      const maxDim = 1280;
+      const scale = Math.min(1, maxDim / Math.max(baseW, baseH));
+      el.canvas.width = Math.max(64, Math.round(baseW * scale));
+      el.canvas.height = Math.max(64, Math.round(baseH * scale));
     },
 
     _syncDuration() {
@@ -977,10 +983,7 @@
 
       if (this.slots.length === 0) {
         grid.innerHTML = '<div class="template-media-empty">No replaceable media, 3D, or text layers found in this project.</div>';
-        if (this._elements.textEditorPanel) {
-          this._elements.textEditorPanel.classList.remove('is-visible');
-          this._elements.textEditorPanel.setAttribute('aria-hidden', 'true');
-        }
+        this._syncTextEditorPanel(null, false);
         return;
       }
 
@@ -991,15 +994,19 @@
         .replace(/"/g, '&quot;');
 
       this.slots.forEach((slot, idx) => {
-        const card = document.createElement('div');
-        card.className = 'template-media-card' + (idx === this.activeSlotIndex ? ' is-active' : '');
-        card.setAttribute('role', 'button');
-        card.setAttribute('tabindex', '0');
-        card.setAttribute('aria-label', (slot.type === 'text' ? 'Edit ' : 'Replace ') + slot.name);
-
         const isVideo = slot.type === 'video';
         const is3D = slot.type === '3d_model';
         const isText = slot.type === 'text';
+
+        const card = document.createElement('div');
+        card.className = 'template-media-card'
+          + (idx === this.activeSlotIndex ? ' is-active' : '')
+          + (isText ? ' is-text-card' : '');
+        card.dataset.slotIndex = String(idx);
+        card.setAttribute('role', 'button');
+        card.setAttribute('tabindex', '0');
+        card.setAttribute('aria-label', (isText ? 'Edit ' : 'Replace ') + slot.name);
+
         const typeIcon = is3D
           ? '<span class="template-card-badge-label">3D</span>'
           : (isText
@@ -1029,7 +1036,7 @@
         card.innerHTML = thumbHtml +
           '<div class="template-card-badge-type">' + typeIcon + '</div>' +
           countBadge +
-          '<div class="template-card-replace-icon" role="button" tabindex="0" title="' + actionTitle + '" aria-label="' + actionTitle + '">' + replaceSvg + '</div>' +
+          (isText ? '' : '<div class="template-card-replace-icon" role="button" tabindex="0" title="' + actionTitle + '" aria-label="' + actionTitle + '">' + replaceSvg + '</div>') +
           '<div class="template-card-duration">' + formatTimeCS(slot.durationSec) + '</div>';
 
         const replaceBtn = card.querySelector('.template-card-replace-icon');
@@ -1049,9 +1056,13 @@
 
         card.addEventListener('click', () => {
           if (this.activeSlotIndex === idx) {
-            this.openMediaPicker(idx);
+            if (isText) {
+              this._syncTextEditorPanel(slot, true);
+            } else {
+              this.openMediaPicker(idx);
+            }
           } else {
-            this.selectSlot(idx, false);
+            this.selectSlot(idx, false, true);
           }
         });
 
@@ -1059,9 +1070,10 @@
           if (e.key === 'Enter' || e.key === ' ') {
             e.preventDefault();
             if (this.activeSlotIndex === idx) {
-              this.openMediaPicker(idx);
+              if (isText) this._syncTextEditorPanel(slot, true);
+              else this.openMediaPicker(idx);
             } else {
-              this.selectSlot(idx, false);
+              this.selectSlot(idx, false, true);
             }
           }
         });
@@ -1113,18 +1125,37 @@
       }
     },
 
-    selectSlot(idx, triggerPicker = false) {
+    _seekToSlotPreviewTime(slot, forceSeek = false) {
+      if (!slot) return;
+      const occurrences = (Array.isArray(slot.occurrences) && slot.occurrences.length > 0)
+        ? slot.occurrences
+        : [{ startSec: slot.startSec || 0, durationSec: slot.durationSec || 1 }];
+      const cur = this.currentTime;
+      const isInside = occurrences.some(o => {
+        const st = Math.max(0, o.startSec || 0);
+        const en = st + Math.max(0.05, o.durationSec || 0.5);
+        return cur >= st + 0.01 && cur <= en - 0.01;
+      });
+      if (!forceSeek && isInside) return;
+      const first = occurrences[0];
+      const st = Math.max(0, first.startSec || 0);
+      const dur = Math.max(0.05, first.durationSec || 0.5);
+      const target = Math.min(this.duration, st + Math.min(dur * 0.35, 0.35));
+      this.seek(target);
+    },
+
+    selectSlot(idx, triggerPicker = false, autoSeek = true) {
       if (idx < 0 || idx >= this.slots.length) return;
       this.activeSlotIndex = idx;
 
-      // Update active border on slot cards (only active card shows replace icon)
       const cards = this._elements.mediaGrid.querySelectorAll('.template-media-card');
-      cards.forEach((c, i) => c.classList.toggle('is-active', i === idx));
+      cards.forEach((c) => {
+        c.classList.toggle('is-active', Number(c.dataset.slotIndex) === idx);
+      });
 
       const slot = this.slots[idx];
       if (slot && this._elements.scrubberTrack && this.duration > 0) {
         const track = this._elements.scrubberTrack;
-        // Clean up previously created extra occurrence highlight bars
         track.querySelectorAll('.template-scrubber-media-range-extra').forEach(el => el.remove());
 
         const occurrences = (Array.isArray(slot.occurrences) && slot.occurrences.length > 0)
@@ -1153,7 +1184,12 @@
       }
 
       this._syncTextEditorPanel(slot, false);
-      this.renderFrame();
+
+      if (autoSeek && !this.isPlaying && slot) {
+        this._seekToSlotPreviewTime(slot, false);
+      } else {
+        this.renderFrame();
+      }
 
       if (triggerPicker) {
         this.openMediaPicker(idx);
@@ -1252,10 +1288,14 @@
               l.name = textVal.trim() || 'Text';
             }
             l._textDirty = true;
+            l._text3dInvalGen = (l._text3dInvalGen || 0) + 1;
             if (l._textBufferCanvas) {
               l._textBufferCanvas._lastRenderKey = null;
             }
             l._textMbCanvas = null;
+            if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+              window.Fish3DText.invalidateLayerMesh(l);
+            }
             if (window.FishTextEngine && typeof window.FishTextEngine.getNaturalSize === 'function') {
               const nat = window.FishTextEngine.getNaturalSize(l);
               const tx = (typeof l.transformScaleX === 'number' && !isNaN(l.transformScaleX) && l.transformScaleX > 0) ? l.transformScaleX : 1.0;
@@ -1285,7 +1325,7 @@
       slot.textContent = textVal;
       slot.name = textVal.trim() || 'Text';
 
-      const activeCard = this._elements.mediaGrid && this._elements.mediaGrid.children[this.activeSlotIndex];
+      const activeCard = this._elements.mediaGrid && this._elements.mediaGrid.querySelector(`.template-media-card[data-slot-index="${this.activeSlotIndex}"]`);
       if (activeCard) {
         const previewSpan = activeCard.querySelector('.template-card-text-preview span');
         if (previewSpan) previewSpan.textContent = textVal || 'Text';
@@ -1554,6 +1594,10 @@
         if (typeof window.invalidatePreviewCacheForLayer === 'function') {
           window.invalidatePreviewCacheForLayer(layer);
         }
+        layer._text3dInvalGen = (layer._text3dInvalGen || 0) + 1;
+        if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+          window.Fish3DText.invalidateLayerMesh(layer);
+        }
 
       });
 
@@ -1592,7 +1636,7 @@
         if (thumbUrl) slot.mediaUrls.add(thumbUrl);
       }
 
-      const activeCard = this._elements.mediaGrid.children[this.activeSlotIndex];
+      const activeCard = this._elements.mediaGrid && this._elements.mediaGrid.querySelector(`.template-media-card[data-slot-index="${this.activeSlotIndex}"]`);
       if (activeCard) {
         const isAudio = slot.type === 'audio';
         const isVideo = slot.type === 'video';
@@ -1714,17 +1758,26 @@
 
     _updateScrubberUI() {
       const el = this._elements;
-      const pct = this.duration > 0 ? (this.currentTime / this.duration) * 100 : 0;
-      el.scrubberFill.style.width = pct + '%';
-      el.scrubberThumb.style.left = pct + '%';
-      
-      // Clamp bubble within track range
-      const clampedPct = Math.max(7, Math.min(93, pct));
-      el.timeBubble.style.left = clampedPct + '%';
-
+      const pct = this.duration > 0 ? Math.max(0, Math.min(100, (this.currentTime / this.duration) * 100)) : 0;
       const timeStr = formatTimeCS(this.currentTime);
       el.timeBubble.textContent = timeStr;
-      el.timeCurrent.textContent = timeStr;
+      el.scrubberFill.style.width = pct + '%';
+
+      const trackW = el.scrubberTrack ? el.scrubberTrack.clientWidth : 0;
+      if (trackW > 20) {
+        const rawPx = (pct / 100) * trackW;
+        const halfThumb = Math.max(8, (el.scrubberThumb ? el.scrubberThumb.offsetWidth : 16) / 2);
+        const thumbPx = Math.max(halfThumb, Math.min(trackW - halfThumb, rawPx));
+        el.scrubberThumb.style.left = thumbPx + 'px';
+
+        const halfBubble = Math.max(36, (el.timeBubble ? el.timeBubble.offsetWidth : 74) / 2);
+        const bubblePx = Math.max(halfBubble, Math.min(trackW - halfBubble, rawPx));
+        el.timeBubble.style.left = bubblePx + 'px';
+      } else {
+        el.scrubberThumb.style.left = pct + '%';
+        const clampedPct = Math.max(12, Math.min(88, pct));
+        el.timeBubble.style.left = clampedPct + '%';
+      }
     },
 
     togglePlay() {

@@ -133,7 +133,10 @@
   }
 
   function isAdvance3DActive(layer) {
-    if (!layer || layer.type !== 'text' || !layer.is3D) return false;
+    if (!layer || !layer.is3D) return false;
+    const isText = layer.type === 'text';
+    const isExtrudedImage = (layer.type === 'image' && Boolean(layer.image3DExtrude));
+    if (!isText && !isExtrudedImage) return false;
     const w = typeof window !== 'undefined' ? window : global;
     if (layer._isCollapsedPrecompChild) {
       const mainPs = w.currentProjectState;
@@ -221,7 +224,7 @@
     const tz = (layer && typeof layer.transformScaleZ === 'number' && isFinite(layer.transformScaleZ) && layer.transformScaleZ > 0)
       ? layer.transformScaleZ
       : 1.0;
-    const hasExplicitScaleZ = (layer && typeof layer.scaleZ === 'number' && isFinite(layer.scaleZ) && layer.scaleZ > 0);
+    const hasExplicitScaleZ = (layer && layer.type !== 'image' && typeof layer.scaleZ === 'number' && isFinite(layer.scaleZ) && layer.scaleZ > 0);
     const totalDepth = hasExplicitScaleZ ? Math.max(1, layer.scaleZ) : Math.max(1, rawTotalZ * tz);
     return {
       bevelCopies,
@@ -1980,6 +1983,371 @@
     return geom;
   }
 
+  // =========================================================================
+  // 6B. PNG IMAGE 3D SDF EXTRUDE + BEVEL GEOMETRY BUILDER
+  // =========================================================================
+  function getOrBuildStaticImageGeometry(layer, el) {
+    if (!ensure2DContexts() || !layer || !el) return null;
+    const rawLayer = (layer && layer._rawLayer) || layer;
+    const tp = (rawLayer && rawLayer.textProps) || (layer && layer.textProps) || {};
+    const imgW = el.naturalWidth || el.videoWidth || el.width || 0;
+    const imgH = el.naturalHeight || el.videoHeight || el.height || 0;
+    if (imgW < 2 || imgH < 2) return null;
+
+    const params = getText3DParams(rawLayer);
+    const bCopies = params.bevelCopies;
+    const bevels = params.bevels;
+    const copySigParts = [];
+    for (let ck = 0; ck < bCopies; ck++) {
+      const bc = bevels[ck];
+      copySigParts.push(`${bc.extrude},${bc.bevelSize},${bc.expand},${bc.zOffset},${bc.segments},${bc.profile},${bc.side}`);
+    }
+    const cacheKey = [
+      rawLayer._text3dInvalGen || 0,
+      imgW, imgH,
+      el.src || '',
+      el._lastFitKey || '',
+      el._contentVersion || 0,
+      rawLayer.mediaId || '',
+      rawLayer.fillMediaId || '',
+      rawLayer.fillMediaFit || '',
+      bCopies,
+      copySigParts.join(';')
+    ].join('|');
+
+    const existing = _layerMeshCache.get(rawLayer);
+    if (existing && existing.isImage3D && existing.imgKey === cacheKey && existing.geom) {
+      return existing.geom;
+    }
+
+    // Rasterize PNG onto padded SDF canvas (max 256px inner + 28px border so expanded bevel copies fit cleanly)
+    const maxInner = 256;
+    const pad = 28;
+    const scaleToSdf = Math.min(1, maxInner / Math.max(imgW, imgH));
+    const innerW = Math.max(8, Math.round(imgW * scaleToSdf));
+    const innerH = Math.max(8, Math.round(imgH * scaleToSdf));
+    const W = innerW + pad * 2;
+    const H = innerH + pad * 2;
+
+    if (_rasterCanvas.width < W || _rasterCanvas.height < H) {
+      _rasterCanvas.width = Math.max(_rasterCanvas.width, W);
+      _rasterCanvas.height = Math.max(_rasterCanvas.height, H);
+    }
+    _rasterCtx.setTransform(1, 0, 0, 1, 0, 0);
+    _rasterCtx.clearRect(0, 0, W, H);
+    try {
+      _rasterCtx.drawImage(el, pad, pad, innerW, innerH);
+    } catch (_) {
+      return null;
+    }
+
+    const rgba = _rasterCtx.getImageData(0, 0, W, H).data;
+    // Compute average opaque RGB from the PNG for "Auto (Edge Color)" side fill
+    let sumR = 0, sumG = 0, sumB = 0, sumCnt = 0;
+    for (let pi = 0; pi < rgba.length; pi += 16) {
+      if (rgba[pi + 3] > 180) {
+        sumR += rgba[pi];
+        sumG += rgba[pi + 1];
+        sumB += rgba[pi + 2];
+        sumCnt++;
+      }
+    }
+    const autoEdgeColor = sumCnt > 0
+      ? { r: Math.round(sumR / sumCnt), g: Math.round(sumG / sumCnt), b: Math.round(sumB / sumCnt) }
+      : { r: 220, g: 220, b: 220 };
+    const sdf = computeSubpixelSdf(rgba, W, H);
+    let loops = extractClosedLoopsFromSdf(sdf, W, H);
+
+    if (!loops || loops.length === 0) {
+      const rectPts = [
+        { x: pad, y: pad },
+        { x: pad + innerW, y: pad },
+        { x: pad + innerW, y: pad + innerH },
+        { x: pad, y: pad + innerH }
+      ];
+      loops = [{ pts: rectPts, area: signedArea(rectPts) }];
+    }
+
+    const baseTrees = buildContourTrees(loops);
+    if (!baseTrees || baseTrees.length === 0) return null;
+
+    // Compute overall Z span across all bevel copies
+    const rawTotalZ = Math.max(1, params.totalDepth || 30);
+    const halfTotalZ = rawTotalZ * 0.5;
+    const cx = pad + innerW * 0.5;
+    const cy = pad + innerH * 0.5;
+    const invW = 1 / innerW;
+    const invH = 1 / innerH;
+    const invZ = 1 / rawTotalZ;
+    const pxToSdf = innerW / Math.max(120, Math.max(imgW, imgH));
+
+    const allPos = [];
+    const allNorm = [];
+    const allUv = [];
+    const copySlices = [];
+
+    function pushVert(pArr, nArr, uArr, sx, sy, sz, nx, ny, nz, ux, uy) {
+      const px = (sx - cx) * invW;
+      const py = (sy - cy) * invH;
+      pArr.push(px, py, sz * invZ);
+      nArr.push(nx, ny, nz);
+      const u = (ux !== undefined ? (ux - cx) * invW : px) + 0.5;
+      const v = (uy !== undefined ? (uy - cy) * invH : py) + 0.5;
+      uArr.push(Math.max(0.004, Math.min(0.996, u)), Math.max(0.004, Math.min(0.996, v)));
+    }
+
+    for (let ck = 0; ck < bCopies; ck++) {
+      const bc = bevels[ck];
+      const extrudeDepth = Math.max(0.5, Number(bc.extrude) || 20);
+      const bevelSizePx = Math.max(0, Number(bc.bevelSize) || 0);
+      const bevelSegs = Math.max(1, Math.min(8, Math.round(Number(bc.segments) || 3)));
+      const bevelProfile = bc.profile || 'round';
+      const dualBevel = bc.side !== 'front';
+      const hasBevel = bevelSizePx > 0.05;
+      const expandPx = Math.max(0, Number(bc.expand) || 0);
+      const zOff = Number(bc.zOffset) || 0;
+
+      // Extract contours at expanded SDF threshold if expand > 0, else reuse baseTrees
+      let copyTrees = baseTrees;
+      const expandSdf = expandPx > 0.05 ? Math.min(pad - 3, expandPx * pxToSdf * 1.4 + expandPx * 0.35) : 0;
+      if (expandSdf > 0.1) {
+        const expSdf = new Float32Array(sdf.length);
+        for (let si = 0; si < sdf.length; si++) expSdf[si] = sdf[si] - expandSdf;
+        const expLoops = extractClosedLoopsFromSdf(expSdf, W, H);
+        if (expLoops && expLoops.length > 0) {
+          const built = buildContourTrees(expLoops);
+          if (built && built.length > 0) copyTrees = built;
+        }
+      }
+
+      const bevelRefPx = hasBevel ? Math.min(Math.min(innerW, innerH) * 0.16, bevelSizePx * pxToSdf * 1.4 + bevelSizePx * 0.25) : 0;
+      const bevelSteps = hasBevel ? buildBevelProfileSteps(bevelSegs, bevelProfile) : [];
+      const bevelDepthZ = hasBevel ? bevelSizePx : 0;
+      const copySpanZ = Math.max(0.5, extrudeDepth + bevelDepthZ * (dualBevel ? 2 : 1));
+      const zFrontCap = Math.min(halfTotalZ, copySpanZ * 0.5 + zOff);
+      const zFrontShoulder = zFrontCap - bevelDepthZ;
+      const zBackShoulder = zFrontShoulder - extrudeDepth;
+      const zBackCap = dualBevel ? (zBackShoulder - bevelDepthZ) : zBackShoulder;
+
+      const frontPos = [], frontNorm = [], frontUv = [];
+      const bevelPos = [], bevelNorm = [], bevelUv = [];
+      const sidePos = [], sideNorm = [], sideUv = [];
+      const backPos = [], backNorm = [], backUv = [];
+
+      for (let ti = 0; ti < copyTrees.length; ti++) {
+        const tree = copyTrees[ti];
+        const outer = tree.outer;
+        const holes = tree.holes || [];
+        const allLoops = [outer].concat(holes);
+        const bases = allLoops.map(lp => hasBevel ? computeLoopBevelBasis(lp, sdf, W, H, bevelRefPx) : null);
+
+        const capOuter = (hasBevel && bases[0])
+          ? outer.map((pt, i) => ({ x: pt.x + bases[0].miterInX[i] * bases[0].safeInset[i], y: pt.y + bases[0].miterInY[i] * bases[0].safeInset[i] }))
+          : outer;
+        const capHoles = holes.map((hl, hi) => {
+          const b = bases[hi + 1];
+          return (hasBevel && b)
+            ? hl.map((pt, i) => ({ x: pt.x + b.miterInX[i] * b.safeInset[i], y: pt.y + b.miterInY[i] * b.safeInset[i] }))
+            : hl;
+        });
+
+        const capTriRes = triangulatePolygonWithHoles(capOuter, capHoles);
+        const flatPts = capTriRes && capTriRes.flatPts ? capTriRes.flatPts : [];
+        const triIndices = capTriRes && capTriRes.triIndices ? capTriRes.triIndices : [];
+        for (let t = 0; t < triIndices.length; t += 3) {
+          const a = flatPts[triIndices[t]];
+          const b = flatPts[triIndices[t + 1]];
+          const c = flatPts[triIndices[t + 2]];
+          if (!a || !b || !c) continue;
+          pushVert(frontPos, frontNorm, frontUv, a.x, a.y, zFrontCap, 0, 0, 1);
+          pushVert(frontPos, frontNorm, frontUv, b.x, b.y, zFrontCap, 0, 0, 1);
+          pushVert(frontPos, frontNorm, frontUv, c.x, c.y, zFrontCap, 0, 0, 1);
+
+          pushVert(backPos, backNorm, backUv, a.x, a.y, zBackCap, 0, 0, -1);
+          pushVert(backPos, backNorm, backUv, c.x, c.y, zBackCap, 0, 0, -1);
+          pushVert(backPos, backNorm, backUv, b.x, b.y, zBackCap, 0, 0, -1);
+        }
+
+        const uvInward = 2.0; // Nudge side/bevel UVs 2px inward into opaque PNG interior so Stretch never hits transparent anti-aliased edge
+        for (let li = 0; li < allLoops.length; li++) {
+          const lp = allLoops[li];
+          const basis = bases[li];
+          const n = lp.length;
+          if (n < 2) continue;
+
+          if (hasBevel && basis && bevelSteps.length > 0) {
+            for (let s = 0; s < bevelSteps.length; s++) {
+              const st = bevelSteps[s];
+              const nr0 = st.nr0 !== undefined ? st.nr0 : (st.nRadial !== undefined ? st.nRadial : 0.707);
+              const nz0 = st.nz0 !== undefined ? st.nz0 : (st.nZ !== undefined ? st.nZ : 0.707);
+              const nr1 = st.nr1 !== undefined ? st.nr1 : nr0;
+              const nz1 = st.nz1 !== undefined ? st.nz1 : nz0;
+
+              const fz0 = zFrontShoulder + st.z0 * bevelDepthZ;
+              const fz1 = zFrontShoulder + st.z1 * bevelDepthZ;
+              const bz0 = zBackShoulder - st.z0 * bevelDepthZ;
+              const bz1 = zBackShoulder - st.z1 * bevelDepthZ;
+
+              for (let i = 0; i < n; i++) {
+                const ni = (i + 1) % n;
+                const p0 = lp[i], p1 = lp[ni];
+                const m0x = basis.miterInX[i] * basis.safeInset[i];
+                const m0y = basis.miterInY[i] * basis.safeInset[i];
+                const m1x = basis.miterInX[ni] * basis.safeInset[ni];
+                const m1y = basis.miterInY[ni] * basis.safeInset[ni];
+
+                const ax = p0.x + m0x * st.u0, ay = p0.y + m0y * st.u0;
+                const bx = p1.x + m1x * st.u0, by = p1.y + m1y * st.u0;
+                const cx2 = p1.x + m1x * st.u1, cy2 = p1.y + m1y * st.u1;
+                const dx = p0.x + m0x * st.u1, dy = p0.y + m0y * st.u1;
+
+                const ox0 = basis.smoothOutNx[i], oy0 = basis.smoothOutNy[i];
+                const ox1 = basis.smoothOutNx[ni], oy1 = basis.smoothOutNy[ni];
+                const u0x = p0.x - ox0 * uvInward, u0y = p0.y - oy0 * uvInward;
+                const u1x = p1.x - ox1 * uvInward, u1y = p1.y - oy1 * uvInward;
+
+                pushVert(bevelPos, bevelNorm, bevelUv, ax, ay, fz0, ox0 * nr0, oy0 * nr0, nz0, u0x, u0y);
+                pushVert(bevelPos, bevelNorm, bevelUv, bx, by, fz0, ox1 * nr0, oy1 * nr0, nz0, u1x, u1y);
+                pushVert(bevelPos, bevelNorm, bevelUv, cx2, cy2, fz1, ox1 * nr1, oy1 * nr1, nz1, u1x, u1y);
+
+                pushVert(bevelPos, bevelNorm, bevelUv, ax, ay, fz0, ox0 * nr0, oy0 * nr0, nz0, u0x, u0y);
+                pushVert(bevelPos, bevelNorm, bevelUv, cx2, cy2, fz1, ox1 * nr1, oy1 * nr1, nz1, u1x, u1y);
+                pushVert(bevelPos, bevelNorm, bevelUv, dx, dy, fz1, ox0 * nr1, oy0 * nr1, nz1, u0x, u0y);
+
+                if (dualBevel) {
+                  pushVert(bevelPos, bevelNorm, bevelUv, ax, ay, bz0, ox0 * nr0, oy0 * nr0, -nz0, u0x, u0y);
+                  pushVert(bevelPos, bevelNorm, bevelUv, cx2, cy2, bz1, ox1 * nr1, oy1 * nr1, -nz1, u1x, u1y);
+                  pushVert(bevelPos, bevelNorm, bevelUv, bx, by, bz0, ox1 * nr0, oy1 * nr0, -nz0, u1x, u1y);
+
+                  pushVert(bevelPos, bevelNorm, bevelUv, ax, ay, bz0, ox0 * nr0, oy0 * nr0, -nz0, u0x, u0y);
+                  pushVert(bevelPos, bevelNorm, bevelUv, dx, dy, bz1, ox0 * nr1, oy0 * nr1, -nz1, u0x, u0y);
+                  pushVert(bevelPos, bevelNorm, bevelUv, cx2, cy2, bz1, ox1 * nr1, oy1 * nr1, -nz1, u1x, u1y);
+                }
+              }
+            }
+          }
+
+          for (let i = 0; i < n; i++) {
+            const ni = (i + 1) % n;
+            const p0 = lp[i], p1 = lp[ni];
+            const ex = p1.x - p0.x, ey = p1.y - p0.y;
+            const elen = Math.hypot(ex, ey) || 1;
+            const nx = ey / elen, ny = -ex / elen;
+            const inX = basis ? -basis.smoothOutNx[i] : -nx;
+            const inY = basis ? -basis.smoothOutNy[i] : -ny;
+            const inX1 = basis ? -basis.smoothOutNx[ni] : -nx;
+            const inY1 = basis ? -basis.smoothOutNy[ni] : -ny;
+            const u0x = p0.x + inX * uvInward, u0y = p0.y + inY * uvInward;
+            const u1x = p1.x + inX1 * uvInward, u1y = p1.y + inY1 * uvInward;
+
+            pushVert(sidePos, sideNorm, sideUv, p0.x, p0.y, zFrontShoulder, nx, ny, 0, u0x, u0y);
+            pushVert(sidePos, sideNorm, sideUv, p1.x, p1.y, zFrontShoulder, nx, ny, 0, u1x, u1y);
+            pushVert(sidePos, sideNorm, sideUv, p1.x, p1.y, zBackShoulder, nx, ny, 0, u1x, u1y);
+
+            pushVert(sidePos, sideNorm, sideUv, p0.x, p0.y, zFrontShoulder, nx, ny, 0, u0x, u0y);
+            pushVert(sidePos, sideNorm, sideUv, p1.x, p1.y, zBackShoulder, nx, ny, 0, u1x, u1y);
+            pushVert(sidePos, sideNorm, sideUv, p0.x, p0.y, zBackShoulder, nx, ny, 0, u0x, u0y);
+          }
+        }
+      }
+
+      const sliceStart = allPos.length / 3;
+      const groups = [
+        { p: frontPos, n: frontNorm, u: frontUv },
+        { p: bevelPos, n: bevelNorm, u: bevelUv },
+        { p: sidePos, n: sideNorm, u: sideUv },
+        { p: backPos, n: backNorm, u: backUv }
+      ];
+      const faceOffsets = [0, 0, 0, 0];
+      const faceCounts = [0, 0, 0, 0];
+      for (let gi = 0; gi < 4; gi++) {
+        faceOffsets[gi] = allPos.length / 3;
+        const gp = groups[gi].p;
+        const gn = groups[gi].n;
+        const gu = groups[gi].u;
+        faceCounts[gi] = gp.length / 3;
+        for (let k = 0; k < gp.length; k++) {
+          allPos.push(gp[k]);
+          allNorm.push(gn[k]);
+        }
+        for (let k = 0; k < gu.length; k++) {
+          allUv.push(gu[k]);
+        }
+      }
+      copySlices.push({
+        copyIndex: ck,
+        offset: sliceStart,
+        count: (allPos.length / 3) - sliceStart,
+        faceOffsets,
+        faceCounts
+      });
+    }
+
+    const totalVerts = allPos.length / 3;
+    if (totalVerts === 0) return null;
+
+    const positions = new Float32Array(allPos);
+    const normals = new Float32Array(allNorm);
+    const uvs = new Float32Array(allUv);
+
+    let minX = Infinity, maxX = -Infinity;
+    let minY = Infinity, maxY = -Infinity;
+    let minZ = Infinity, maxZ = -Infinity;
+    for (let i = 0; i < totalVerts; i++) {
+      const vx = positions[i * 3];
+      const vy = positions[i * 3 + 1];
+      const vz = positions[i * 3 + 2];
+      if (vx < minX) minX = vx;
+      if (vx > maxX) maxX = vx;
+      if (vy < minY) minY = vy;
+      if (vy > maxY) maxY = vy;
+      if (vz < minZ) minZ = vz;
+      if (vz > maxZ) maxZ = vz;
+    }
+    const localBounds = (minX < maxX && minY < maxY)
+      ? { minX, maxX, minY, maxY, minZ, maxZ }
+      : { minX: -0.5, maxX: 0.5, minY: -0.5, maxY: 0.5, minZ: -0.5, maxZ: 0.5 };
+
+    const singleGlyph = {
+      offset: 0,
+      count: totalVerts,
+      unitIdx: 0,
+      cx: 0, cy: 0, cz: 0,
+      curCx: 0, curCy: 0, curCz: 0,
+      vis: true, atRest: true, hasRot: false, alpha: 1,
+      mat: new Float32Array(16),
+      copySlices
+    };
+
+    const geom = {
+      positions,
+      normals,
+      uvs,
+      vertexCount: totalVerts,
+      glyphs: [singleGlyph],
+      rawTotalZ,
+      natW: imgW,
+      natH: imgH,
+      invNatW: 1 / imgW,
+      invNatH: 1 / imgH,
+      invRawZ: 1 / rawTotalZ,
+      totalUnits: 1,
+      baseFontSize: 64,
+      bevelCopies: bCopies,
+      autoEdgeColor,
+      localBounds
+    };
+
+    _layerMeshCache.set(rawLayer, {
+      isImage3D: true,
+      imgKey: cacheKey,
+      invalGen: rawLayer._text3dInvalGen || 0,
+      geom
+    });
+
+    return geom;
+  }
+
   function getOrBuildLayerTextBundle(layer) {
     return getOrBuildStaticTextGeometry(layer);
   }
@@ -2090,9 +2458,9 @@
     return slots[idx] || slots[faceIndex] || slots[0];
   }
 
-  function bindSlotOrBaseColor(gl, locations, engine, layer, slot, cBase) {
+  function bindSlotOrBaseColor(gl, locations, engine, layer, slot, cBase, fallbackEl, useBaseTex) {
     if (engine && typeof engine.applyMaterialSlot === 'function') {
-      engine.applyMaterialSlot(gl, layer, slot, null, 1.0, cBase, false);
+      engine.applyMaterialSlot(gl, layer, slot, fallbackEl || null, 1.0, cBase, Boolean(useBaseTex));
     } else {
       gl.uniform1i(locations.mode, 1);
       gl.vertexAttrib4f(locations.color, cBase.r / 255, cBase.g / 255, cBase.b / 255, 1.0);
@@ -2103,7 +2471,9 @@
     if (!gl || !locations || !mvp || !layer) return;
 
     const rawLayer = layer._rawLayer || layer;
-    const geom = getOrBuildStaticTextGeometry(layer);
+    const isImage3D = (layer.type === 'image');
+    const useImgTex = isImage3D && Boolean(el) && (rawLayer.image3DFrontTexture !== false);
+    const geom = isImage3D ? getOrBuildStaticImageGeometry(layer, el) : getOrBuildStaticTextGeometry(layer);
     if (!geom || geom.vertexCount === 0 || geom.glyphs.length === 0) return;
 
     const pps = (typeof global.currentPixelsPerSecond === 'number' && global.currentPixelsPerSecond > 0) ? global.currentPixelsPerSecond : 80;
@@ -2124,13 +2494,26 @@
     const tz = (typeof layer.transformScaleZ === 'number' && isFinite(layer.transformScaleZ) && layer.transformScaleZ > 0)
       ? layer.transformScaleZ
       : 1.0;
-    const hasExplicitScaleZ = (typeof layer.scaleZ === 'number' && isFinite(layer.scaleZ) && layer.scaleZ > 0);
+    const hasExplicitScaleZ = !isImage3D && (typeof layer.scaleZ === 'number' && isFinite(layer.scaleZ) && layer.scaleZ > 0);
     const totalDepth = hasExplicitScaleZ ? Math.max(1, layer.scaleZ) : Math.max(1, geom.rawTotalZ * tz);
     const depth = Math.max(1, totalDepth * bScale);
 
     const tp = layer.textProps || rawLayer.textProps || {};
     const baseHex = tp.fillColor || layer.fillColor || layer.color || '#ffffff';
     const cBase = hexToRgbInto(baseHex, _scratchRgb);
+
+    let cSide = cBase;
+    let isStretchSide = false;
+    if (isImage3D) {
+      const sMode = rawLayer.image3DSideMode || 'stretch';
+      if (sMode === 'stretch') {
+        isStretchSide = Boolean(el);
+      } else if (sMode === 'custom' && rawLayer.image3DSideColor) {
+        cSide = hexToRgbInto(rawLayer.image3DSideColor, { r: 255, g: 255, b: 255 });
+      } else {
+        cSide = { r: 255, g: 255, b: 255 };
+      }
+    }
 
     const baseLayerOp = (layerOpacity !== undefined && Number.isFinite(layerOpacity))
       ? Math.max(0, Math.min(1, layerOpacity))
@@ -2323,7 +2706,7 @@
         const s1 = resolveTextMaterialSlot(slots, bCopies, ck, 1);
         const s2 = resolveTextMaterialSlot(slots, bCopies, ck, 2);
         const s3 = resolveTextMaterialSlot(slots, bCopies, ck, 3);
-        const uni = (s0 === s1 && s1 === s2 && s2 === s3);
+        const uni = !useImgTex && (s0 === s1 && s1 === s2 && s2 === s3);
         _scratchCopyUnified[ck] = uni ? 1 : 0;
         _scratchCopySlots[ck] = s0;
         if (!uni) {
@@ -2424,21 +2807,23 @@
 
         gl.uniform1f(locations.opacity, sliceOp);
         if (allCopiesShareOneSlot) {
-          bindSlotOrBaseColor(gl, locations, engine, layer, firstUnifiedSlot, cBase);
+          bindSlotOrBaseColor(gl, locations, engine, layer, firstUnifiedSlot, cBase, useImgTex ? el : null, useImgTex);
           gl.drawArrays(gl.TRIANGLES, g.offset, g.count);
         } else {
           for (let cm = 0; cm < g.copySlices.length; cm++) {
             const cs = g.copySlices[cm];
             const ck = cs.copyIndex;
             if (_scratchCopyUnified[ck]) {
-              bindSlotOrBaseColor(gl, locations, engine, layer, _scratchCopySlots[ck], cBase);
+              bindSlotOrBaseColor(gl, locations, engine, layer, _scratchCopySlots[ck], cBase, useImgTex ? el : null, useImgTex);
               gl.drawArrays(gl.TRIANGLES, cs.offset, cs.count);
             } else {
               for (let fi = 0; fi < 4; fi++) {
                 const fc = cs.faceCounts[fi];
                 if (fc <= 0) continue;
                 const slot = resolveTextMaterialSlot(slots, bCopies, ck, fi);
-                bindSlotOrBaseColor(gl, locations, engine, layer, slot, cBase);
+                const faceUseTex = (fi === 0 || fi === 3) ? useImgTex : isStretchSide;
+                const faceColor = (isImage3D && (fi === 1 || fi === 2)) ? cSide : cBase;
+                bindSlotOrBaseColor(gl, locations, engine, layer, slot, faceColor, faceUseTex ? el : null, faceUseTex);
                 gl.drawArrays(gl.TRIANGLES, cs.faceOffsets[fi], fc);
               }
             }
@@ -2454,7 +2839,7 @@
       gl.depthMask(baseLayerOp >= 0.999);
 
       if (allCopiesShareOneSlot) {
-        bindSlotOrBaseColor(gl, locations, engine, layer, firstUnifiedSlot, cBase);
+        bindSlotOrBaseColor(gl, locations, engine, layer, firstUnifiedSlot, cBase, useImgTex ? el : null, useImgTex);
         if (allAtRest && !hasHiddenGlyph) {
           gl.drawArrays(gl.TRIANGLES, 0, geom.vertexCount);
         } else {
@@ -2467,7 +2852,7 @@
       } else {
         for (let ck = 0; ck < bCopies; ck++) {
           if (_scratchCopyUnified[ck]) {
-            bindSlotOrBaseColor(gl, locations, engine, layer, _scratchCopySlots[ck], cBase);
+            bindSlotOrBaseColor(gl, locations, engine, layer, _scratchCopySlots[ck], cBase, useImgTex ? el : null, useImgTex);
             for (let oi = 0; oi < activeCount; oi++) {
               const g = glyphs[_scratchGlyphOrder[oi]];
               const slices = g.copySlices;
@@ -2485,7 +2870,9 @@
             _scratchFaceSlots[2] = resolveTextMaterialSlot(slots, bCopies, ck, 2);
             _scratchFaceSlots[3] = resolveTextMaterialSlot(slots, bCopies, ck, 3);
             for (let fi = 0; fi < 4; fi++) {
-              bindSlotOrBaseColor(gl, locations, engine, layer, _scratchFaceSlots[fi], cBase);
+              const faceUseTex = (fi === 0 || fi === 3) ? useImgTex : isStretchSide;
+              const faceColor = (isImage3D && (fi === 1 || fi === 2)) ? cSide : cBase;
+              bindSlotOrBaseColor(gl, locations, engine, layer, _scratchFaceSlots[fi], faceColor, faceUseTex ? el : null, faceUseTex);
               for (let oi = 0; oi < activeCount; oi++) {
                 const g = glyphs[_scratchGlyphOrder[oi]];
                 const slices = g.copySlices;
@@ -2524,10 +2911,18 @@
     }
   }
 
+  function getImage3DLocalBounds(layer) {
+    if (!layer) return null;
+    const raw = layer._rawLayer || layer;
+    const entry = _layerMeshCache.get(raw);
+    return (entry && entry.isImage3D && entry.geom && entry.geom.localBounds) ? entry.geom.localBounds : null;
+  }
+
   global.Fish3DText = {
     MAX_BEVEL_COPIES,
     isAdvance3DActive,
     hasActiveOpacity,
+    getImage3DLocalBounds,
     makeDefaultBevelCopy,
     sanitizeBevelCopy,
     ensureLayerBevelCopies,

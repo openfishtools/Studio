@@ -1373,10 +1373,29 @@
       }
 
       const mode = (slot && slot.surfaceMode) || 'inherit';
+      if (mode === 'none') {
+        gl.uniform1i(loc.mode, 1);
+        gl.vertexAttrib4f(loc.color, 0.0, 0.0, 0.0, 0.0);
+        return false;
+      }
       if (mode === 'media' && slot && slot.mediaId && typeof window !== 'undefined' && typeof window.getMaterialMediaImage === 'function') {
         const slotImg = window.getMaterialMediaImage(slot.mediaId);
         if (slotImg && this._hasValidDimensions(slotImg)) {
           const tex = this._getOrCreateTexture(slotImg);
+          if (tex) {
+            gl.activeTexture(gl.TEXTURE0);
+            gl.bindTexture(gl.TEXTURE_2D, tex);
+            gl.uniform1i(loc.texture, 0);
+            gl.uniform1i(loc.mode, 0);
+            gl.vertexAttrib4f(loc.color, 1.0, 1.0, 1.0, finalOpacity);
+            return true;
+          }
+        }
+      }
+      if (mode === 'gradient' && slot && typeof window !== 'undefined' && typeof window.getMaterialGradientCanvas === 'function') {
+        const gradCv = window.getMaterialGradientCanvas(slot);
+        if (gradCv && this._hasValidDimensions(gradCv)) {
+          const tex = this._getOrCreateTexture(gradCv);
           if (tex) {
             gl.activeTexture(gl.TEXTURE0);
             gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -1416,7 +1435,7 @@
     _isAdvance3DText(layer) {
       return Boolean(
         layer &&
-        layer.type === 'text' &&
+        (layer.type === 'text' || (layer.type === 'image' && layer.image3DExtrude)) &&
         layer.is3D &&
         typeof window !== 'undefined' &&
         window.Fish3DText &&
@@ -3023,6 +3042,24 @@
             const lb = (bundle && bundle.localBounds)
               ? bundle.localBounds
               : { minX: -0.5, maxX: 0.5, minY: -0.5, maxY: 0.5, minZ: -0.5, maxZ: 0.5 };
+            const zF = lb.maxZ * meshD;
+            const zB = lb.minZ * meshD;
+            pTL = projectQuad(lb.minX, lb.minY, zF);
+            pTR = projectQuad(lb.maxX, lb.minY, zF);
+            pBR = projectQuad(lb.maxX, lb.maxY, zF);
+            pBL = projectQuad(lb.minX, lb.maxY, zF);
+            corners[0] = pTL; corners[1] = pTR; corners[2] = pBR; corners[3] = pBL;
+            backCorners = [
+              projectQuad(lb.minX, lb.minY, zB),
+              projectQuad(lb.maxX, lb.minY, zB),
+              projectQuad(lb.maxX, lb.maxY, zB),
+              projectQuad(lb.minX, lb.maxY, zB)
+            ];
+            all3DCorners.length = 0;
+            corners.forEach(p => { if (p && !p.isBehind) all3DCorners.push(p); });
+            backCorners.forEach(p => { if (p && !p.isBehind) all3DCorners.push(p); });
+          } else if (isAdvText3D && layer.type === 'image' && window.Fish3DText && typeof window.Fish3DText.getImage3DLocalBounds === 'function') {
+            const lb = window.Fish3DText.getImage3DLocalBounds(layer) || { minX: -0.5, maxX: 0.5, minY: -0.5, maxY: 0.5, minZ: -0.5, maxZ: 0.5 };
             const zF = lb.maxZ * meshD;
             const zB = lb.minZ * meshD;
             pTL = projectQuad(lb.minX, lb.minY, zF);

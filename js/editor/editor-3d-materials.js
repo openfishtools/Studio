@@ -14,8 +14,9 @@
   const DEFAULT_SLOT = {
     id: 'surface',
     name: 'Surface',
-    surfaceMode: 'inherit', // 'inherit' | 'solid' | 'media'
+    surfaceMode: 'inherit', // 'inherit' | 'solid' | 'gradient' | 'media'
     color: null,
+    gradient: null,
     mediaId: null,
     acceptsLights: true,
     glossy: 0,
@@ -71,7 +72,7 @@
 
   function getShapeKey(layer) {
     if (!layer) return '';
-    if (layer.type === 'text' && layer.is3D) return '3d_text';
+    if ((layer.type === 'text' || layer.type === 'image') && layer.is3D) return '3d_text';
     if (typeof layer.shapeType === 'string' && layer.shapeType.startsWith('3d_')) {
       return layer.shapeType === '3d_triangle' ? '3d_pyramid' : layer.shapeType;
     }
@@ -395,7 +396,8 @@
   window.registerMaterialTextureDataUrl = registerMaterialTextureDataUrl;
 
   function sampleImagePixels(img, w, h) {
-    if (!img || !img.complete || !(img.naturalWidth > 0)) return null;
+    const isCanvas = Boolean(img && img.tagName === 'CANVAS');
+    if (!img || (isCanvas ? !(img.width > 0 && img.height > 0) : (!img.complete || !(img.naturalWidth > 0)))) return null;
     const cached = _thumbPixelsCache.get(img);
     if (cached && cached.w === w && cached.h === h) return cached;
     try {
@@ -639,7 +641,14 @@
       const layer = getSelectedLayer();
       const slots = ensureLayerMaterialSlots(layer);
       const slot = slots[_activeSlotIndex] || slots[0];
-      selectedId = (slot && slot.surfaceMode === 'media' && slot.mediaId) ? slot.mediaId : '';
+      if (slot && slot.surfaceMode === 'media' && slot.mediaId) {
+        selectedId = slot.mediaId;
+      } else if (slot && (!slot.surfaceMode || slot.surfaceMode === 'inherit') && layer) {
+        const isLayerMedia = (layer.fillType === 'media') || (!layer.fillType && (layer.type === 'image' || layer.type === 'video'));
+        selectedId = isLayerMedia ? (layer.fillMediaId || layer.mediaId || '') : '';
+      } else {
+        selectedId = '';
+      }
     }
 
     const showPresets = (_popoverMode === 'env' && _envPopoverTab === 'presets');
@@ -662,23 +671,21 @@
       grid.appendChild(importTile);
     }
 
-    // 2. None / Clear Tile
-    const noneTile = document.createElement('button');
-    noneTile.type = 'button';
-    noneTile.className = 'fill-media-tile env-media-none-tile' + (!selectedId ? ' is-active' : '');
-    noneTile.title = (_popoverMode === 'slot') ? 'Inherit Layer Fill' : 'None (No Environment)';
-    noneTile.innerHTML = '<span class="fill-media-thumbbox"><i class="fticon fticon-no-fill" aria-hidden="true"></i></span><span class="fill-media-name">None</span>';
-    noneTile.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (_popoverMode === 'env') {
+    // 2. None Tile (only for Environment Map; Slot Texture uses the bar's None button)
+    if (_popoverMode === 'env') {
+      const noneTile = document.createElement('button');
+      noneTile.type = 'button';
+      noneTile.className = 'fill-media-tile env-media-none-tile' + (!selectedId ? ' is-active' : '');
+      noneTile.title = 'None (No Environment)';
+      noneTile.innerHTML = '<span class="fill-media-thumbbox"><i class="fticon fticon-no-fill" aria-hidden="true"></i></span><span class="fill-media-name">None</span>';
+      noneTile.addEventListener('click', (e) => {
+        e.stopPropagation();
         syncEnvironmentPickerTrigger(null, '', '');
         persistEnvironmentChoiceImmediately(null, '');
-      } else {
-        applySlotMediaSelection(null);
-      }
-      closeEnvironmentPopover();
-    });
-    grid.appendChild(noneTile);
+        closeEnvironmentPopover();
+      });
+      grid.appendChild(noneTile);
+    }
 
     if (showPresets) {
       // 3a. Built-in Basic 2K Environment Gallery
@@ -819,7 +826,12 @@
     const slots = ensureLayerMaterialSlots(layer);
     const slot = slots[_activeSlotIndex] || slots[0];
     if (!slot) return;
-    if (mediaId) {
+    const isLayerMedia = (layer.fillType === 'media') || (!layer.fillType && (layer.type === 'image' || layer.type === 'video'));
+    const layerMediaId = isLayerMedia ? (layer.fillMediaId || layer.mediaId || '') : '';
+    if (mediaId && layerMediaId && mediaId === layerMediaId) {
+      slot.surfaceMode = 'inherit';
+      slot.mediaId = null;
+    } else if (mediaId) {
       slot.surfaceMode = 'media';
       slot.mediaId = mediaId;
     } else {
@@ -830,6 +842,367 @@
     syncTextureParamsUI(layer);
     scheduleSpherePreviewRefresh();
     commitMaterialChange(layer, true);
+  }
+
+  // =========================================================================
+  // 2B. 3D SLOT GRADIENT CANVAS GENERATOR & POPOVER CONTROLLER
+  // =========================================================================
+  const _slotGradCanvasCache = new Map();
+  let _slotGradActiveStopIndex = 0;
+
+  function ensureSlotGradient(slot, layer) {
+    if (!slot) return null;
+    if (!slot.gradient || typeof slot.gradient !== 'object') {
+      const c1 = (slot.color || (layer && (layer.fillColor || layer.color)) || '#3D4CF5');
+      slot.gradient = {
+        type: 'linear',
+        angle: 90,
+        stops: [
+          { pos: 0, color: c1 },
+          { pos: 1, color: '#98CE7B' }
+        ]
+      };
+    }
+    if (!slot.gradient.type) slot.gradient.type = 'linear';
+    if (typeof slot.gradient.angle !== 'number' || !Number.isFinite(slot.gradient.angle)) {
+      slot.gradient.angle = 90;
+    }
+    if (!Array.isArray(slot.gradient.stops) || slot.gradient.stops.length < 2) {
+      slot.gradient.stops = [
+        { pos: 0, color: '#3D4CF5' },
+        { pos: 1, color: '#98CE7B' }
+      ];
+    }
+    return slot.gradient;
+  }
+
+  function getSlotGradientSignature(grad) {
+    if (!grad || !Array.isArray(grad.stops)) return '';
+    const stopsStr = grad.stops.map(s => `${Math.round((Number(s.pos) || 0) * 1000)}:${s.color || '#ffffff'}`).join(',');
+    return `${grad.type || 'linear'}|${Math.round(Number(grad.angle) || 0)}|${stopsStr}`;
+  }
+
+  function getMaterialGradientCanvas(slot) {
+    if (!slot) return null;
+    const grad = ensureSlotGradient(slot, null);
+    const sig = getSlotGradientSignature(grad);
+    let cached = _slotGradCanvasCache.get(sig);
+    if (cached) return cached;
+
+    if (_slotGradCanvasCache.size >= 32) {
+      const oldestKey = _slotGradCanvasCache.keys().next().value;
+      _slotGradCanvasCache.delete(oldestKey);
+    }
+
+    const cv = document.createElement('canvas');
+    cv.width = 256;
+    cv.height = 256;
+    const ctx = cv.getContext('2d');
+    if (!ctx) return null;
+
+    const sorted = grad.stops.slice().sort((a, b) => (Number(a.pos) || 0) - (Number(b.pos) || 0));
+    const type = grad.type || 'linear';
+    const angleDeg = Number(grad.angle) || 0;
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    let g = null;
+
+    if (type === 'radial') {
+      g = ctx.createRadialGradient(128, 128, 0, 128, 128, 128);
+    } else if (type === 'sweep' && typeof ctx.createConicGradient === 'function') {
+      g = ctx.createConicGradient(rad, 128, 128);
+    } else {
+      const dx = Math.cos(rad) * 128;
+      const dy = Math.sin(rad) * 128;
+      g = ctx.createLinearGradient(128 - dx, 128 - dy, 128 + dx, 128 + dy);
+    }
+
+    sorted.forEach(s => {
+      const p = Math.max(0, Math.min(1, Number(s.pos) || 0));
+      try { g.addColorStop(p, s.color || '#ffffff'); } catch (_) {}
+    });
+
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, 256, 256);
+    cv._contentVersion = 1;
+    _slotGradCanvasCache.set(sig, cv);
+    return cv;
+  }
+  window.getMaterialGradientCanvas = getMaterialGradientCanvas;
+
+  function renderSlotGradientPopoverUI(layer, slot) {
+    if (!slot) return;
+    const grad = ensureSlotGradient(slot, layer);
+    const type = grad.type || 'linear';
+    const angle = ((Math.round(Number(grad.angle) || 0) % 360) + 360) % 360;
+
+    // 1. Type buttons
+    const typesBar = document.getElementById('slot-grad-types-bar');
+    if (typesBar) {
+      typesBar.querySelectorAll('.fill-grad-type-btn').forEach(b => {
+        const active = b.getAttribute('data-grad-type') === type;
+        b.classList.toggle('is-active', active);
+        b.setAttribute('aria-selected', active ? 'true' : 'false');
+      });
+    }
+
+    // 2. Angle row visibility & sync
+    const angleRow = document.getElementById('row-slot-grad-angle');
+    if (angleRow) angleRow.style.display = (type === 'radial') ? 'none' : '';
+    const angleValEl = document.getElementById('val-slot-grad-angle');
+    if (angleValEl) angleValEl.textContent = `${angle}°`;
+    const angleJog = document.getElementById('jog-slot-grad-angle');
+    if (angleJog && typeof window.updateJogScrubberVisuals === 'function') {
+      window.updateJogScrubberVisuals(angleJog, angle, 0, 360);
+    }
+
+    // 3. Track bar CSS preview
+    const sorted = grad.stops.slice().sort((a, b) => (Number(a.pos) || 0) - (Number(b.pos) || 0));
+    const trackBar = document.getElementById('slot-grad-track-bar');
+    if (trackBar) {
+      const cssStops = sorted.map(s => `${s.color || '#ffffff'} ${Math.round(Math.max(0, Math.min(1, Number(s.pos) || 0)) * 100)}%`).join(', ');
+      trackBar.style.background = `linear-gradient(90deg, ${cssStops})`;
+    }
+
+    // 4. Stop handles
+    const handlesWrap = document.getElementById('slot-grad-handles-container');
+    if (!handlesWrap) return;
+    handlesWrap.innerHTML = '';
+    if (_slotGradActiveStopIndex >= grad.stops.length) _slotGradActiveStopIndex = 0;
+
+    grad.stops.forEach((stop, idx) => {
+      const handle = document.createElement('button');
+      handle.type = 'button';
+      handle.className = 'fill-grad-handle' + (idx === _slotGradActiveStopIndex ? ' is-active' : '');
+      handle.style.left = `${Math.max(0, Math.min(100, (Number(stop.pos) || 0) * 100))}%`;
+      handle.style.backgroundColor = stop.color || '#ffffff';
+      handle.title = `${stop.color || '#ffffff'} (${Math.round((Number(stop.pos) || 0) * 100)}%)`;
+
+      let startX = 0;
+      let startPos = Number(stop.pos) || 0;
+      let moved = false;
+      let longPressTimer = null;
+      let deleted = false;
+
+      const onPointerDown = (ev) => {
+        if (ev.button === 2) return;
+        ev.stopPropagation();
+        _slotGradActiveStopIndex = idx;
+        startX = ev.clientX;
+        startPos = Number(stop.pos) || 0;
+        moved = false;
+        deleted = false;
+
+        handlesWrap.querySelectorAll('.fill-grad-handle').forEach((h, i) => {
+          h.classList.toggle('is-active', i === idx);
+        });
+
+        longPressTimer = setTimeout(() => {
+          if (!moved && grad.stops.length > 2) {
+            deleted = true;
+            grad.stops.splice(idx, 1);
+            _slotGradActiveStopIndex = Math.max(0, idx - 1);
+            renderSlotGradientPopoverUI(layer, slot);
+            scheduleSpherePreviewRefresh();
+            commitMaterialChange(layer, true);
+          }
+        }, 500);
+
+        const trackRect = (trackBar || handlesWrap).getBoundingClientRect();
+        const trackW = Math.max(20, trackRect.width);
+
+        const onMove = (mev) => {
+          const dx = mev.clientX - startX;
+          if (Math.abs(dx) > 3) {
+            moved = true;
+            if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+          }
+          if (!moved) return;
+          const nextPos = Math.max(0, Math.min(1, startPos + dx / trackW));
+          stop.pos = Math.round(nextPos * 1000) / 1000;
+          handle.style.left = `${stop.pos * 100}%`;
+          const sSorted = grad.stops.slice().sort((a, b) => (Number(a.pos) || 0) - (Number(b.pos) || 0));
+          if (trackBar) {
+            const cssS = sSorted.map(s => `${s.color || '#ffffff'} ${Math.round((Number(s.pos) || 0) * 100)}%`).join(', ');
+            trackBar.style.background = `linear-gradient(90deg, ${cssS})`;
+          }
+          scheduleSpherePreviewRefresh();
+          commitMaterialChange(layer, false);
+        };
+
+        const onUp = () => {
+          if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          if (deleted) return;
+          if (moved) {
+            commitMaterialChange(layer, true);
+          } else if (window.FishColorPicker && typeof window.FishColorPicker.open === 'function') {
+            const gradBtn = document.querySelector('#texture-surface-bar [data-surface-mode="gradient"]') || handle;
+            window.FishColorPicker.open({
+              anchor: gradBtn,
+              color: stop.color || '#ffffff',
+              onChange: (hex) => {
+                if (!hex) return;
+                stop.color = hex;
+                scheduleSpherePreviewRefresh();
+                commitMaterialChange(layer, false);
+              },
+              onCommit: (hex) => {
+                if (!hex) return;
+                stop.color = hex;
+                scheduleSpherePreviewRefresh();
+                commitMaterialChange(layer, true);
+              }
+            });
+          }
+        };
+
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      };
+
+      handle.addEventListener('pointerdown', onPointerDown);
+      handle.addEventListener('contextmenu', (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (grad.stops.length > 2) {
+          grad.stops.splice(idx, 1);
+          _slotGradActiveStopIndex = Math.max(0, idx - 1);
+          renderSlotGradientPopoverUI(layer, slot);
+          scheduleSpherePreviewRefresh();
+          commitMaterialChange(layer, true);
+        }
+      });
+
+      handlesWrap.appendChild(handle);
+    });
+  }
+
+  function openSlotGradientPopover(anchorEl) {
+    const pop = document.getElementById('popover-slot-gradient');
+    const layer = getSelectedLayer();
+    if (!pop || !anchorEl || !layer) return;
+    const slots = ensureLayerMaterialSlots(layer);
+    const slot = slots[_activeSlotIndex] || slots[0];
+    if (!slot) return;
+    ensureSlotGradient(slot, layer);
+    renderSlotGradientPopoverUI(layer, slot);
+    if (window.Popover && typeof window.Popover.open === 'function') {
+      window.Popover.open(anchorEl, pop);
+    }
+  }
+
+  function initSlotGradientPopoverControls() {
+    const pop = document.getElementById('popover-slot-gradient');
+    if (!pop || pop._bound) return;
+    pop._bound = true;
+
+    const typesBar = document.getElementById('slot-grad-types-bar');
+    if (typesBar) {
+      typesBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('.fill-grad-type-btn');
+        if (!btn) return;
+        e.stopPropagation();
+        const layer = getSelectedLayer();
+        if (!layer) return;
+        const slots = ensureLayerMaterialSlots(layer);
+        const slot = slots[_activeSlotIndex] || slots[0];
+        if (!slot) return;
+        const grad = ensureSlotGradient(slot, layer);
+        grad.type = btn.getAttribute('data-grad-type') || 'linear';
+        slot.surfaceMode = 'gradient';
+        renderSlotGradientPopoverUI(layer, slot);
+        scheduleSpherePreviewRefresh();
+        commitMaterialChange(layer, true);
+      });
+    }
+
+    const trackBar = document.getElementById('slot-grad-track-bar');
+    if (trackBar) {
+      trackBar.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const layer = getSelectedLayer();
+        if (!layer) return;
+        const slots = ensureLayerMaterialSlots(layer);
+        const slot = slots[_activeSlotIndex] || slots[0];
+        if (!slot) return;
+        const grad = ensureSlotGradient(slot, layer);
+        const rect = trackBar.getBoundingClientRect();
+        const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / Math.max(1, rect.width)));
+        const pos = Math.round(ratio * 1000) / 1000;
+        grad.stops.push({ pos, color: '#ffffff' });
+        _slotGradActiveStopIndex = grad.stops.length - 1;
+        renderSlotGradientPopoverUI(layer, slot);
+        scheduleSpherePreviewRefresh();
+        commitMaterialChange(layer, true);
+      });
+    }
+
+    const angleJog = document.getElementById('jog-slot-grad-angle');
+    if (angleJog) {
+      const applyAngle = (val, persist) => {
+        const layer = getSelectedLayer();
+        if (!layer) return;
+        const slots = ensureLayerMaterialSlots(layer);
+        const slot = slots[_activeSlotIndex] || slots[0];
+        if (!slot) return;
+        const grad = ensureSlotGradient(slot, layer);
+        const next = Math.max(0, Math.min(360, Math.round(val)));
+        grad.angle = next;
+        const valEl = document.getElementById('val-slot-grad-angle');
+        if (valEl) valEl.textContent = `${next}°`;
+        if (typeof window.updateJogScrubberVisuals === 'function') {
+          window.updateJogScrubberVisuals(angleJog, next, 0, 360);
+        }
+        scheduleSpherePreviewRefresh();
+        commitMaterialChange(layer, persist);
+      };
+
+      angleJog.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const layer = getSelectedLayer();
+        if (!layer) return;
+        const slots = ensureLayerMaterialSlots(layer);
+        const slot = slots[_activeSlotIndex] || slots[0];
+        if (!slot) return;
+        const grad = ensureSlotGradient(slot, layer);
+        const startX = e.clientX;
+        const startVal = Number(grad.angle) || 0;
+        let moved = false;
+
+        const onMove = (mev) => {
+          const dx = mev.clientX - startX;
+          if (Math.abs(dx) > 2) moved = true;
+          if (!moved) return;
+          applyAngle(startVal - dx * 0.75, false);
+        };
+        const onUp = () => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          if (moved) {
+            applyAngle(grad.angle, true);
+          } else if (typeof window.openValueInputPopover === 'function') {
+            window.openValueInputPopover(angleJog, {
+              label: 'Gradient Angle',
+              value: Math.round(grad.angle || 0),
+              min: 0,
+              max: 360,
+              step: 1,
+              suffix: '°',
+              onApply: (v) => applyAngle(v, true)
+            });
+          }
+        };
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
+      });
+    }
   }
 
   // =========================================================================
@@ -884,11 +1257,38 @@
 
     let baseRgb = hexToRgb((layer && ((layer.textProps && layer.textProps.fillColor) || layer.fillColor || layer.color)) || '#98ce7b');
     let texPixels = null;
-    if (slot.surfaceMode === 'solid' && slot.color) {
+    if (slot.surfaceMode === 'none') {
+      ctx.clearRect(0, 0, size, size);
+      ctx.save();
+      ctx.beginPath();
+      ctx.arc(size / 2, size / 2, size * 0.44, 0, Math.PI * 2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)';
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([3, 3]);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    } else if (slot.surfaceMode === 'solid' && slot.color) {
       baseRgb = hexToRgb(slot.color);
+    } else if (slot.surfaceMode === 'gradient') {
+      const gCv = getMaterialGradientCanvas(slot);
+      if (gCv) texPixels = sampleImagePixels(gCv, 32, 32);
     } else if (slot.surfaceMode === 'media' && slot.mediaId) {
       const mImg = getMaterialMediaImage(slot.mediaId);
       if (mImg) texPixels = sampleImagePixels(mImg, 32, 32);
+    } else if ((!slot.surfaceMode || slot.surfaceMode === 'inherit') && layer) {
+      const isLayerMedia = (layer.fillType === 'media') || (!layer.fillType && (layer.type === 'image' || layer.type === 'video'));
+      if (isLayerMedia) {
+        let srcEl = null;
+        if (window.layerMediaCache) {
+          const entry = window.layerMediaCache.get(layer.id) || (layer.mediaId ? window.layerMediaCache.get(layer.mediaId) : null) || (layer.fillMediaId ? window.layerMediaCache.get(layer.fillMediaId) : null);
+          if (entry && entry.el && entry.el.tagName === 'IMG') srcEl = entry.el;
+        }
+        if (!srcEl && (layer.fillMediaId || layer.mediaId)) {
+          srcEl = getMaterialMediaImage(layer.fillMediaId || layer.mediaId);
+        }
+        if (srcEl) texPixels = sampleImagePixels(srcEl, 32, 32);
+      }
     }
 
     const bR = baseRgb.r / 255;
@@ -1012,6 +1412,138 @@
   // =========================================================================
   // 4. 3-COLUMN TEXTURE DRAWER UI SYNC & INTERACTION
   // =========================================================================
+  let _activeImgBevelIdx = 0;
+
+  function ensureImgBevelList(layer) {
+    if (!layer.textProps) layer.textProps = {};
+    const tp = layer.textProps;
+    if (!Number.isFinite(Number(tp.extrudeDepth))) tp.extrudeDepth = 30;
+    if (!Number.isFinite(Number(tp.bevelSize))) tp.bevelSize = 4;
+    if (!tp.bevelProfile) tp.bevelProfile = 'round';
+    const count = Math.max(1, Math.min(5, Math.round(Number(tp.bevelCopies) || 1)));
+    tp.bevelCopies = count;
+    if (!Array.isArray(tp.bevels)) tp.bevels = [];
+    for (let i = 0; i < count; i++) {
+      if (window.Fish3DText && typeof window.Fish3DText.sanitizeBevelCopy === 'function') {
+        tp.bevels[i] = window.Fish3DText.sanitizeBevelCopy(tp.bevels[i], i, tp);
+      } else if (!tp.bevels[i]) {
+        tp.bevels[i] = { extrude: i === 0 ? 30 : 20, bevelSize: 4, expand: i * 3.5, zOffset: -i * 8, outline: false, outlineWidth: 3, segments: 3, profile: 'round', side: 'both' };
+      }
+    }
+    if (_activeImgBevelIdx >= count) _activeImgBevelIdx = count - 1;
+    if (_activeImgBevelIdx < 0) _activeImgBevelIdx = 0;
+    return { count, bevels: tp.bevels, cur: tp.bevels[_activeImgBevelIdx] };
+  }
+
+  function syncImageExtrudePaneUI(layer) {
+    const ps = window.currentActivePrecomp || window.currentProjectState;
+    const isAdv = Boolean(ps && ps.threeDEngine === 'advance');
+    const isImg3D = Boolean(layer && layer.type === 'image' && layer.is3D && isAdv);
+    const sec = document.getElementById('shape-section-img3d-extrude');
+    if (sec) {
+      sec.style.display = isImg3D ? 'flex' : 'none';
+    }
+    if (!isImg3D) return;
+    const { count, cur } = ensureImgBevelList(layer);
+    const isExtrudeOn = Boolean(layer.image3DExtrude);
+    const depthVal = Math.max(1, Math.min(200, Number.isFinite(Number(cur.extrude)) ? Number(cur.extrude) : 30));
+    const bevelVal = Math.max(0, Math.min(30, Number.isFinite(Number(cur.bevelSize)) ? Number(cur.bevelSize) : 4));
+    const expandVal = Math.max(0, Math.min(30, Number.isFinite(Number(cur.expand)) ? Number(cur.expand) : 0));
+    const zOffVal = Math.max(-100, Math.min(100, Number.isFinite(Number(cur.zOffset)) ? Number(cur.zOffset) : 0));
+    const profVal = cur.profile || 'round';
+    const isPngTexOn = layer.image3DFrontTexture !== false;
+
+    const setSwitch = (id, activeVal) => {
+      const sw = document.getElementById(id);
+      if (!sw) return;
+      sw.querySelectorAll('.segmented-switch-item').forEach((b) => {
+        const match = b.dataset.val === String(activeVal);
+        b.classList.toggle('is-active', match);
+        b.classList.toggle('is-selected', match);
+        b.setAttribute('aria-selected', match ? 'true' : 'false');
+      });
+    };
+    setSwitch('switch-img3d-extrude', isExtrudeOn ? 'on' : 'off');
+    setSwitch('switch-img3d-copies', String(count));
+    setSwitch('switch-img3d-active-copy', String(_activeImgBevelIdx));
+    setSwitch('switch-img3d-profile', profVal);
+    setSwitch('switch-img3d-front-tex', isPngTexOn ? 'on' : 'off');
+
+    const rowActiveCopy = document.getElementById('row-img3d-active-copy');
+    if (rowActiveCopy) {
+      rowActiveCopy.style.display = count > 1 ? '' : 'none';
+      rowActiveCopy.querySelectorAll('.segmented-switch-item').forEach((b) => {
+        const idx = Number(b.dataset.val);
+        b.style.display = idx < count ? '' : 'none';
+      });
+    }
+
+    const updateJog = (jogId, valId, val, min, max, label) => {
+      const jog = document.getElementById(jogId);
+      const vEl = document.getElementById(valId);
+      if (vEl) vEl.textContent = label;
+      if (jog && typeof window.updateJogScrubberVisuals === 'function') {
+        window.updateJogScrubberVisuals(jog, val, min, max);
+      }
+    };
+    updateJog('jog-img3d-depth', 'val-img3d-depth', depthVal, 1, 200, `${Math.round(depthVal)}px`);
+    updateJog('jog-img3d-bevel', 'val-img3d-bevel', bevelVal, 0, 30, `${Number(bevelVal.toFixed(1))}px`);
+    updateJog('jog-img3d-expand', 'val-img3d-expand', expandVal, 0, 30, `${Number(expandVal.toFixed(1))}px`);
+    updateJog('jog-img3d-zoffset', 'val-img3d-zoffset', zOffVal, -100, 100, `${Math.round(zOffVal)}px`);
+
+    const ddSide = document.getElementById('dropdown-img3d-side-mode');
+    const colSide = document.getElementById('input-img3d-side-color');
+    const sMode = layer.image3DSideMode || 'stretch';
+    const sideLabels = { stretch: 'Stretch', white: 'White', custom: 'Custom Color' };
+    if (ddSide) {
+      ddSide.dataset.value = sMode;
+      const lbl = ddSide.querySelector('.custom-dropdown-label');
+      if (lbl) lbl.textContent = sideLabels[sMode] || 'Stretch';
+      ddSide.querySelectorAll('.custom-dropdown-item').forEach((it) => {
+        it.classList.toggle('is-selected', it.dataset.val === sMode);
+      });
+    }
+    if (colSide) {
+      colSide.value = layer.image3DSideColor || '#ffffff';
+      colSide.style.display = sMode === 'custom' ? 'inline-block' : 'none';
+    }
+
+    ['row-img3d-copies', 'row-img3d-active-copy', 'row-img3d-depth', 'row-img3d-bevel', 'row-img3d-expand', 'row-img3d-zoffset', 'row-img3d-profile', 'row-img3d-side-color', 'row-img3d-front-tex'].forEach((rid) => {
+      const row = document.getElementById(rid);
+      if (row) {
+        row.style.opacity = isExtrudeOn ? '1' : '0.45';
+        row.style.pointerEvents = isExtrudeOn ? '' : 'none';
+      }
+    });
+  }
+
+  function commitImageExtrudeChange(layer, persist) {
+    if (!layer) return;
+    const { bevels } = ensureImgBevelList(layer);
+    if (bevels[0]) {
+      layer.textProps.extrudeDepth = bevels[0].extrude;
+      layer.textProps.bevelSize = bevels[0].bevelSize;
+      layer.textProps.bevelProfile = bevels[0].profile;
+    }
+    if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+      window.Fish3DText.invalidateLayerMesh(layer);
+    }
+    if (typeof window.invalidateEffectivePropsCache === 'function') {
+      window.invalidateEffectivePropsCache();
+    }
+    if (typeof window.invalidatePreviewCacheForLayer === 'function') {
+      window.invalidatePreviewCacheForLayer(layer);
+    }
+    if (persist && typeof window.saveCurrentProjectLayers === 'function') {
+      window.saveCurrentProjectLayers();
+    }
+    if (typeof window.redrawComposition === 'function') {
+      window.redrawComposition();
+    }
+  }
+
+  window.syncImageExtrudePaneUI = syncImageExtrudePaneUI;
+
   function switchTexture3DTab(tabName) {
     _activeTexTab = (tabName === 'params') ? 'params' : 'spheres';
     const paneSpheres = document.getElementById('pane-texture-spheres');
@@ -1065,6 +1597,7 @@
     if (titleEl) {
       titleEl.textContent = slots.length > 1 ? `Textures (${slots.length})` : 'Textures';
     }
+    syncImageExtrudePaneUI(layer);
 
     grid.innerHTML = '';
     slots.forEach((slot, idx) => {
@@ -1114,9 +1647,18 @@
 
     const surfaceBar = document.getElementById('texture-surface-bar');
     if (surfaceBar) {
-      const mode = slot.surfaceMode || 'inherit';
+      let activeTab = slot.surfaceMode || 'inherit';
+      if (activeTab === 'inherit') {
+        const ft = layer.fillType;
+        if (ft === 'none') activeTab = 'none';
+        else if (ft === 'gradient') activeTab = 'gradient';
+        else if (ft === 'media') activeTab = 'media';
+        else if (ft === 'color') activeTab = 'solid';
+        else if (layer.type === 'image' || layer.type === 'video' || layer.type === 'precomp') activeTab = 'media';
+        else activeTab = 'solid';
+      }
       surfaceBar.querySelectorAll('.texture-surface-btn').forEach(b => {
-        const active = b.getAttribute('data-surface-mode') === mode;
+        const active = b.getAttribute('data-surface-mode') === activeTab;
         b.classList.toggle('is-active', active);
         b.setAttribute('aria-selected', active ? 'true' : 'false');
       });
@@ -1306,6 +1848,168 @@
         switchTexture3DTab('params');
       });
     }
+    const btnTabExtrude = document.getElementById('btn-texture-tab-extrude');
+    if (btnTabExtrude && !btnTabExtrude._bound) {
+      btnTabExtrude._bound = true;
+      btnTabExtrude.addEventListener('click', (e) => {
+        e.stopPropagation();
+        switchTexture3DTab('extrude');
+      });
+    }
+
+    // Bind Pane 3: PNG 3D Extrude & Bevel native controls
+    const bindSeg = (id, onVal) => {
+      const el = document.getElementById(id);
+      if (!el || el._bound) return;
+      el._bound = true;
+      el.addEventListener('click', (e) => {
+        const btn = e.target.closest('.segmented-switch-item');
+        if (!btn) return;
+        e.stopPropagation();
+        const layer = getSelectedLayer();
+        if (!layer || layer.type !== 'image') return;
+        onVal(layer, btn.dataset.val);
+        syncImageExtrudePaneUI(layer);
+        commitImageExtrudeChange(layer);
+      });
+    };
+    bindSeg('switch-img3d-extrude', (layer, v) => {
+      layer.image3DExtrude = (v === 'on');
+      commitImageExtrudeChange(layer, true);
+    });
+    bindSeg('switch-img3d-copies', (layer, v) => {
+      if (!layer.textProps) layer.textProps = {};
+      layer.textProps.bevelCopies = Math.max(1, Math.min(5, Number(v) || 1));
+      ensureImgBevelList(layer);
+      const slots = ensureLayerMaterialSlots(layer);
+      const isSplit = isTextSlotsInSplitFaceMode(slots, layer.textProps.bevelCopies);
+      syncTextBevelMaterialSlots(layer, isSplit);
+      commitImageExtrudeChange(layer, true);
+    });
+    bindSeg('switch-img3d-active-copy', (layer, v) => {
+      _activeImgBevelIdx = Math.max(0, Math.min(4, Number(v) || 0));
+    });
+    bindSeg('switch-img3d-profile', (layer, v) => {
+      const { cur } = ensureImgBevelList(layer);
+      cur.profile = v || 'round';
+      commitImageExtrudeChange(layer, true);
+    });
+    bindSeg('switch-img3d-front-tex', (layer, v) => {
+      layer.image3DFrontTexture = (v === 'on');
+      commitImageExtrudeChange(layer, true);
+    });
+
+    const ddSideEl = document.getElementById('dropdown-img3d-side-mode');
+    if (ddSideEl && !ddSideEl._bound) {
+      ddSideEl._bound = true;
+      ddSideEl.querySelectorAll('.custom-dropdown-item').forEach((item) => {
+        item.addEventListener('click', (e) => {
+          e.preventDefault();
+          const layer = getSelectedLayer();
+          if (!layer || layer.type !== 'image') return;
+          layer.image3DSideMode = item.dataset.val || 'stretch';
+          syncImageExtrudePaneUI(layer);
+          commitImageExtrudeChange(layer, true);
+        });
+      });
+    }
+    const colSideEl = document.getElementById('input-img3d-side-color');
+    if (colSideEl && !colSideEl._bound) {
+      colSideEl._bound = true;
+      colSideEl.addEventListener('input', () => {
+        const layer = getSelectedLayer();
+        if (!layer || layer.type !== 'image') return;
+        layer.image3DSideColor = colSideEl.value;
+        commitImageExtrudeChange(layer, false);
+      });
+      colSideEl.addEventListener('change', () => {
+        const layer = getSelectedLayer();
+        if (!layer || layer.type !== 'image') return;
+        layer.image3DSideColor = colSideEl.value;
+        commitImageExtrudeChange(layer, true);
+      });
+    }
+
+    const bindImgJog = (jogId, valId, labelTitle, min, max, step, sens, getVal, setVal) => {
+      const jog = document.getElementById(jogId);
+      if (jog && !jog._bound) {
+        jog._bound = true;
+        let dragging = false;
+        let startX = 0;
+        let startVal = 0;
+        jog.addEventListener('pointerdown', (e) => {
+          if (e.target && e.target.id === valId) return;
+          const layer = getSelectedLayer();
+          if (!layer || layer.type !== 'image' || !layer.image3DExtrude) return;
+          e.preventDefault();
+          dragging = true;
+          startX = e.clientX;
+          startVal = getVal(layer);
+          jog.setPointerCapture(e.pointerId);
+        });
+        jog.addEventListener('pointermove', (e) => {
+          if (!dragging) return;
+          const layer = getSelectedLayer();
+          if (!layer || layer.type !== 'image') return;
+          const dx = e.clientX - startX;
+          let next = startVal - dx * sens;
+          next = Math.max(min, Math.min(max, Math.round(next / step) * step));
+          setVal(layer, next);
+          syncImageExtrudePaneUI(layer);
+          commitImageExtrudeChange(layer, false);
+        });
+        const endDrag = () => {
+          if (!dragging) return;
+          dragging = false;
+          const layer = getSelectedLayer();
+          if (layer && layer.type === 'image') commitImageExtrudeChange(layer, true);
+        };
+        jog.addEventListener('pointerup', endDrag);
+        jog.addEventListener('pointercancel', endDrag);
+      }
+
+      const vEl = document.getElementById(valId);
+      if (vEl && !vEl._bound) {
+        vEl._bound = true;
+        vEl.addEventListener('click', (e) => {
+          e.stopPropagation();
+          const layer = getSelectedLayer();
+          if (!layer || layer.type !== 'image' || !layer.image3DExtrude) return;
+          if (typeof window.openValueInputPopover === 'function') {
+            window.openValueInputPopover(vEl, {
+              initialValue: getVal(layer),
+              min,
+              max,
+              step,
+              unit: 'px',
+              title: labelTitle,
+              onApply: (newVal) => {
+                const clamped = Math.max(min, Math.min(max, Number(newVal) || min));
+                setVal(layer, clamped);
+                syncImageExtrudePaneUI(layer);
+                commitImageExtrudeChange(layer, true);
+              }
+            });
+          }
+        });
+      }
+    };
+    bindImgJog('jog-img3d-depth', 'val-img3d-depth', 'Extrude Depth', 1, 200, 1, 0.5,
+      (l) => ensureImgBevelList(l).cur.extrude,
+      (l, v) => { ensureImgBevelList(l).cur.extrude = v; }
+    );
+    bindImgJog('jog-img3d-bevel', 'val-img3d-bevel', 'Bevel Size', 0, 30, 0.5, 0.12,
+      (l) => ensureImgBevelList(l).cur.bevelSize,
+      (l, v) => { ensureImgBevelList(l).cur.bevelSize = v; }
+    );
+    bindImgJog('jog-img3d-expand', 'val-img3d-expand', 'Expand', 0, 30, 0.5, 0.12,
+      (l) => ensureImgBevelList(l).cur.expand,
+      (l, v) => { ensureImgBevelList(l).cur.expand = v; }
+    );
+    bindImgJog('jog-img3d-zoffset', 'val-img3d-zoffset', 'Z-Offset', -100, 100, 1, 0.4,
+      (l) => ensureImgBevelList(l).cur.zOffset,
+      (l, v) => { ensureImgBevelList(l).cur.zOffset = v; }
+    );
 
     // 6. Split Faces / Unified Toggle in Pane 1
     const splitBtn = document.getElementById('btn-texture-toggle-slots');
@@ -1346,7 +2050,7 @@
       });
     }
 
-    // 7. Surface Source Selector (Fill / Color / Image) in Pane 2
+    // 7. Surface Fill Selector (None / Color / Gradient / Media) in Pane 2
     const surfaceBar = document.getElementById('texture-surface-bar');
     if (surfaceBar && !surfaceBar._bound) {
       surfaceBar._bound = true;
@@ -1361,8 +2065,9 @@
         const slot = slots[_activeSlotIndex] || slots[0];
         if (!slot) return;
 
-        if (mode === 'inherit') {
-          slot.surfaceMode = 'inherit';
+        if (mode === 'none') {
+          slot.surfaceMode = 'none';
+          if (window.Popover && typeof window.Popover.close === 'function') window.Popover.close();
           syncTextureParamsUI(layer);
           scheduleSpherePreviewRefresh();
           commitMaterialChange(layer, true);
@@ -1390,11 +2095,20 @@
               }
             });
           }
+        } else if (mode === 'gradient') {
+          slot.surfaceMode = 'gradient';
+          ensureSlotGradient(slot, layer);
+          syncTextureParamsUI(layer);
+          scheduleSpherePreviewRefresh();
+          commitMaterialChange(layer, true);
+          openSlotGradientPopover(btn);
         } else if (mode === 'media') {
           openEnvironmentPickerPopover(btn, 'slot');
         }
       });
     }
+
+    initSlotGradientPopoverControls();
 
     // 8. Accepts Lights Switch
     const switchEl = document.getElementById('switch-material-accepts-lights');

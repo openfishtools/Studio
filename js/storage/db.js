@@ -2792,6 +2792,16 @@ window.FishDatabase = (function () {
       };
     });
 
+    // Bundle any global custom fonts used by text layers in this project
+    if (typeof window !== 'undefined' && window.FishCustomFonts && typeof window.FishCustomFonts.getFontsUsedByProject === 'function') {
+      try {
+        var bundledFonts = await window.FishCustomFonts.getFontsUsedByProject(project);
+        if (Array.isArray(bundledFonts) && bundledFonts.length > 0) {
+          projectData.customFonts = bundledFonts;
+        }
+      } catch (_) {}
+    }
+
     var jsonStr = JSON.stringify(projectData);
     return {
       folderName: (project.name || 'Project').replace(/[^a-zA-Z0-9._-]/g, '_'),
@@ -3352,6 +3362,15 @@ window.FishDatabase = (function () {
         projectData.thumbnail = 'data:' + mime + ';base64,' + thumbB64;
       } catch (_) {}
     }
+    // Restore any bundled custom fonts from shared/exported project into global font store
+    if (Array.isArray(projectData.customFonts) && projectData.customFonts.length > 0 &&
+        typeof window !== 'undefined' && window.FishCustomFonts && typeof window.FishCustomFonts.restoreBundledFonts === 'function') {
+      try {
+        await window.FishCustomFonts.restoreBundledFonts(projectData.customFonts);
+      } catch (_) {}
+    }
+    delete projectData.customFonts;
+
     delete projectData.cache;
     delete projectData.previewCache;
     delete projectData.renderedFrames;

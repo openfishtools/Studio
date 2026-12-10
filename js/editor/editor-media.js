@@ -1138,6 +1138,10 @@
       targetL._fillMediaImg = null;
       targetL._fillDirty = true;
       if (targetL._mediaFitCanvas) targetL._mediaFitCanvas._lastFitKey = null;
+      targetL._text3dInvalGen = (targetL._text3dInvalGen || 0) + 1;
+      if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+        window.Fish3DText.invalidateLayerMesh(targetL);
+      }
 
       const oldType = targetL.type;
 
@@ -1258,6 +1262,11 @@
                 if (!targetL._userResized && typeof fitLayerToComposition === 'function') {
                   fitLayerToComposition(targetL, img.naturalWidth, img.naturalHeight);
                 }
+              }
+              if (targetL._mediaFitCanvas) targetL._mediaFitCanvas._lastFitKey = null;
+              targetL._text3dInvalGen = (targetL._text3dInvalGen || 0) + 1;
+              if (window.Fish3DText && typeof window.Fish3DText.invalidateLayerMesh === 'function') {
+                window.Fish3DText.invalidateLayerMesh(targetL);
               }
               if (typeof invalidatePreviewCacheForLayer === 'function') invalidatePreviewCacheForLayer(targetL);
               if (typeof redrawComposition === 'function') redrawComposition('fill-media-img-loaded');

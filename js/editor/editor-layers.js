@@ -2947,6 +2947,10 @@
 
       const updateScrubberVisuals = updateJogScrubberVisuals;
 
+      if (typeof window.syncImageExtrudePaneUI === 'function') {
+        window.syncImageExtrudePaneUI(layer);
+      }
+
       // 1. Size section (Shapes with size control only)
       const secSize = document.getElementById('shape-section-size');
       const hasSize = isShape && (shapeDef ? shapeDef.controls.size !== false : shapeType !== 'vector');

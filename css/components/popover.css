@@ -1813,6 +1813,52 @@
   gap: 0.5rem;
 }
 
+/* 3D Slot Gradient Fill Popover */
+.popover-card.is-slot-gradient-popover {
+  width: 18.5rem;
+  max-width: calc(100vw - 1.5rem);
+  padding: 0.625rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.popover-card.is-slot-gradient-popover .is-popover-grad-card {
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.popover-card.is-slot-gradient-popover .effects-control-row {
+  width: 100%;
+  margin-top: 0.125rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.popover-card.is-slot-gradient-popover .effects-param-label-col {
+  flex: 0 0 auto;
+  min-width: 2.75rem;
+}
+
+.popover-card.is-slot-gradient-popover .effects-param-val-col {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.popover-card.is-slot-gradient-popover .effects-ruler-scrubber {
+  width: 100%;
+}
+
+.popover-card.is-slot-gradient-popover .fill-grad-hint {
+  margin: 0;
+}
+
 .env-popover-tabs {
   width: 100%;
   flex-shrink: 0;

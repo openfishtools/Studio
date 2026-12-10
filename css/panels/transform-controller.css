@@ -4135,27 +4135,47 @@
 .texture-surface-bar {
   margin-left: auto;
   display: inline-flex;
-  align-items: center;
-  gap: 0.125rem;
-  padding: 0.125rem;
-  border-radius: 0.375rem;
+  align-items: stretch;
+  height: 1.75rem;
+  border-radius: 0.4375rem;
   border: 1px solid var(--border-subtle);
   background-color: var(--bg-canvas);
+  overflow: hidden;
   flex-shrink: 0;
 }
 
 .texture-surface-btn {
-  height: 1.375rem;
-  padding: 0 0.4375rem;
+  width: 2rem;
+  height: 100%;
+  padding: 0;
   border: none;
-  border-radius: 0.25rem;
+  border-right: 1px solid var(--border-subtle);
+  border-radius: 0;
   background-color: transparent;
-  color: var(--text-secondary);
-  font-family: var(--font-brand);
-  font-size: 0.625rem;
-  font-weight: 700;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  transition: background-color 0.12s ease, color 0.12s ease;
+  outline: none;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.texture-surface-btn:last-child {
+  border-right: none;
+}
+
+.texture-surface-btn i.fticon {
+  width: 1rem;
+  height: 1rem;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.texture-surface-btn .fill-grad-tab-swatch {
+  width: 1.125rem;
+  height: 0.75rem;
+  border-radius: 0.1875rem;
 }
 
 .texture-surface-btn:hover {
@@ -4166,6 +4186,15 @@
 .texture-surface-btn.is-active {
   background-color: var(--color-primary);
   color: var(--bg-canvas);
+}
+
+.texture-surface-btn.is-active:hover {
+  background-color: var(--color-primary);
+  color: var(--bg-canvas);
+}
+
+.texture-surface-btn.is-active .fill-grad-tab-swatch {
+  border-color: var(--bg-canvas);
 }
 
 .texture-param-scroll {

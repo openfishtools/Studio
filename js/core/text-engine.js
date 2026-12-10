@@ -101,6 +101,19 @@
     animOutEase: 'ease_out',
     animOutStagger: 0.5,        // 0..1 spread across units in Out
     animOutOrder: 'ltr',        // 'rtl' | 'all' | 'ltr'
+    // After Effects-style Randomize (Position, Rotation, Displace) for IN, MIDDLE, OUT
+    animInRandPos: 0,           // px random scatter per glyph
+    animInRandRot: 0,           // degrees random rotation per glyph
+    animInRandDisplace: 0,      // px organic wiggly displace per glyph
+    animMidInRandPos: 0,        // px (Middle In)
+    animMidInRandRot: 0,        // degrees (Middle In)
+    animMidInRandDisplace: 0,   // px (Middle In)
+    animMidRandPos: 0,          // px (Middle Out)
+    animMidRandRot: 0,          // degrees (Middle Out)
+    animMidRandDisplace: 0,     // px (Middle Out)
+    animOutRandPos: 0,          // px
+    animOutRandRot: 0,          // degrees
+    animOutRandDisplace: 0,     // px
     // Advance 3D Extrude & Multi-Bevel (Element 3D Bevel Copies 1..5)
     bevelCopies: 1,
     bevels: null,
@@ -362,7 +375,46 @@
     cfg.aMidIn = aMidIn;
     cfg.aMidOut = aMidOut;
     cfg.aOut = aOut;
+
+    // Randomize (Position, Rotation, Displace) for IN, MID, OUT (supports +/- values)
+    const inRP = (Number(p.animInRandPos) || 0) * resScale;
+    const inRR = (Number(p.animInRandRot) || 0);
+    const inRD = (Number(p.animInRandDisplace) || 0) * resScale;
+    cfg.inRandPos = inRP; cfg.inRandRot = inRR; cfg.inRandDisp = inRD;
+    if (inRP !== 0 || inRR !== 0 || inRD !== 0) aIn.active = true;
+
+    const midInRP = (Number(p.animMidInRandPos) || 0) * resScale;
+    const midInRR = (Number(p.animMidInRandRot) || 0);
+    const midInRD = (Number(p.animMidInRandDisplace) || 0) * resScale;
+    const midRP = (Number(p.animMidRandPos) || 0) * resScale;
+    const midRR = (Number(p.animMidRandRot) || 0);
+    const midRD = (Number(p.animMidRandDisplace) || 0) * resScale;
+    cfg.midInRandPos = midInRP; cfg.midInRandRot = midInRR; cfg.midInRandDisp = midInRD;
+    cfg.midRandPos = midRP; cfg.midRandRot = midRR; cfg.midRandDisp = midRD;
+    cfg.hasMidRand = (midInRP !== 0 || midInRR !== 0 || midInRD !== 0 || midRP !== 0 || midRR !== 0 || midRD !== 0);
+
+    const outRP = (Number(p.animOutRandPos) || 0) * resScale;
+    const outRR = (Number(p.animOutRandRot) || 0);
+    const outRD = (Number(p.animOutRandDisplace) || 0) * resScale;
+    cfg.outRandPos = outRP; cfg.outRandRot = outRR; cfg.outRandDisp = outRD;
+    if (outRP !== 0 || outRR !== 0 || outRD !== 0) aOut.active = true;
+
     return cfg;
+  }
+
+  function _randHashSigned(seed) {
+    const s = Math.sin(seed * 127.1 + 311.7) * 43758.5453123;
+    return (s - Math.floor(s)) * 2 - 1;
+  }
+
+  function _randDisplaceWave(t, seed) {
+    const x = t * 2.2;
+    const i = Math.floor(x);
+    const f = x - i;
+    const u = f * f * (3 - 2 * f);
+    const a = _randHashSigned(i + seed * 19.37);
+    const b = _randHashSigned(i + 1 + seed * 19.37);
+    return a + (b - a) * u;
   }
 
   /**
@@ -411,7 +463,7 @@
     if (normMid !== 'none') {
       const MI = cfg.aMidIn;
       const MO = cfg.aMidOut;
-      if (MI.active || MO.active) {
+      if (MI.active || MO.active || cfg.hasMidRand) {
         const unitRatio = (!cfg.midAll && cfg.totalUnits > 1) ? (idxMid / Math.max(1, cfg.totalUnits - 1)) : 0;
         const phaseShift = unitRatio * cfg.midStagger;
         const seedIdx = cfg.midAll ? 0 : charIndex;
@@ -463,6 +515,31 @@
         st.scaleY *= scM;
         const opM = clamp01(MI.op + (MO.op - MI.op) * wMid);
         st.alpha *= opM;
+
+        // Apply Middle Randomize (interpolates Middle In <-> Middle Out across wMid)
+        if (cfg.hasMidRand) {
+          const rs = charIndex + 17;
+          const rp = cfg.midInRandPos + (cfg.midRandPos - cfg.midInRandPos) * wMid;
+          const rr = cfg.midInRandRot + (cfg.midRandRot - cfg.midInRandRot) * wMid;
+          const rd = cfg.midInRandDisp + (cfg.midRandDisp - cfg.midInRandDisp) * wMid;
+          if (rp !== 0) {
+            st.offX += _randHashSigned(rs * 1.13 + 3.1) * rp;
+            st.offY += _randHashSigned(rs * 2.41 + 7.7) * rp;
+            if (cfg.is3D) st.offZ += _randHashSigned(rs * 3.79 + 11.3) * rp;
+          }
+          if (rr !== 0) {
+            st.rot += _randHashSigned(rs * 4.27 + 5.9) * rr;
+            if (cfg.is3D) {
+              st.rotX += _randHashSigned(rs * 5.11 + 13.1) * rr * 0.5;
+              st.rotY += _randHashSigned(rs * 6.37 + 19.4) * rr * 0.5;
+            }
+          }
+          if (rd !== 0) {
+            st.offX += _randDisplaceWave(sec, rs + 101) * rd;
+            st.offY += _randDisplaceWave(sec, rs + 211) * rd;
+            if (cfg.is3D) st.offZ += _randDisplaceWave(sec, rs + 307) * rd * 0.7;
+          }
+        }
       }
     }
 
@@ -506,6 +583,27 @@
         st.rot  += A.rot  * amtIn;
         const sc = Math.max(0, 1 + (A.scl - 1) * amtIn);
         st.scaleX *= sc; st.scaleY *= sc;
+        // Apply IN Randomize (Position, Rotation, Displace)
+        if (cfg.inRandPos !== 0 || cfg.inRandRot !== 0 || cfg.inRandDisp !== 0) {
+          const rs = charIndex + 5;
+          if (cfg.inRandPos !== 0) {
+            st.offX += _randHashSigned(rs * 1.31 + 2.3) * cfg.inRandPos * amtIn;
+            st.offY += _randHashSigned(rs * 2.57 + 8.1) * cfg.inRandPos * amtIn;
+            if (cfg.is3D) st.offZ += _randHashSigned(rs * 3.89 + 14.7) * cfg.inRandPos * amtIn;
+          }
+          if (cfg.inRandRot !== 0) {
+            st.rot += _randHashSigned(rs * 4.63 + 6.2) * cfg.inRandRot * amtIn;
+            if (cfg.is3D) {
+              st.rotX += _randHashSigned(rs * 5.41 + 17.5) * cfg.inRandRot * 0.5 * amtIn;
+              st.rotY += _randHashSigned(rs * 6.77 + 23.9) * cfg.inRandRot * 0.5 * amtIn;
+            }
+          }
+          if (cfg.inRandDisp !== 0) {
+            st.offX += _randDisplaceWave(sec, rs + 41) * cfg.inRandDisp * amtIn;
+            st.offY += _randDisplaceWave(sec, rs + 83) * cfg.inRandDisp * amtIn;
+            if (cfg.is3D) st.offZ += _randDisplaceWave(sec, rs + 127) * cfg.inRandDisp * 0.7 * amtIn;
+          }
+        }
       }
       if (A.hasOpacity) {
         const tIn = sec - cfg.inStep * idxIn;
@@ -525,6 +623,27 @@
         st.rot  += O.rot  * amtOut;
         const sc = Math.max(0, 1 + (O.scl - 1) * amtOut);
         st.scaleX *= sc; st.scaleY *= sc;
+        // Apply OUT Randomize (Position, Rotation, Displace)
+        if (cfg.outRandPos !== 0 || cfg.outRandRot !== 0 || cfg.outRandDisp !== 0) {
+          const rs = charIndex + 29;
+          if (cfg.outRandPos !== 0) {
+            st.offX += _randHashSigned(rs * 1.47 + 4.9) * cfg.outRandPos * amtOut;
+            st.offY += _randHashSigned(rs * 2.71 + 9.3) * cfg.outRandPos * amtOut;
+            if (cfg.is3D) st.offZ += _randHashSigned(rs * 3.97 + 16.1) * cfg.outRandPos * amtOut;
+          }
+          if (cfg.outRandRot !== 0) {
+            st.rot += _randHashSigned(rs * 4.87 + 7.4) * cfg.outRandRot * amtOut;
+            if (cfg.is3D) {
+              st.rotX += _randHashSigned(rs * 5.73 + 21.8) * cfg.outRandRot * 0.5 * amtOut;
+              st.rotY += _randHashSigned(rs * 6.91 + 29.2) * cfg.outRandRot * 0.5 * amtOut;
+            }
+          }
+          if (cfg.outRandDisp !== 0) {
+            st.offX += _randDisplaceWave(sec, rs + 151) * cfg.outRandDisp * amtOut;
+            st.offY += _randDisplaceWave(sec, rs + 193) * cfg.outRandDisp * amtOut;
+            if (cfg.is3D) st.offZ += _randDisplaceWave(sec, rs + 239) * cfg.outRandDisp * 0.7 * amtOut;
+          }
+        }
       }
       if (O.hasOpacity) {
         const tOut = (sec - cfg.outStartSec) - idxOut * cfg.outStep;

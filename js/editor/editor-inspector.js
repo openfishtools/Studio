@@ -405,6 +405,10 @@
       if (layer.type === 'text' && layer.is3D && window.Fish3DText && typeof window.Fish3DText.isAdvance3DActive === 'function' && window.Fish3DText.isAdvance3DActive(layer)) {
         return true;
       }
+      if (layer.type === 'image' && layer.is3D) {
+        const activeComp3d = window.currentActivePrecomp || window.currentProjectState;
+        if (activeComp3d && activeComp3d.threeDEngine === 'advance') return true;
+      }
       const meshShapeTypes = ['3d_box', '3d_cone', '3d_cylinder', '3d_torus', '3d_pyramid', '3d_sphere', '3d_triangle', '3d_model'];
       if (layer.type === 'shape' && meshShapeTypes.includes(layer.shapeType)) return true;
       if (Array.isArray(layer.effects)) {
@@ -460,8 +464,9 @@
           btnEditShape3D.style.display = 'inline-flex';
         }
       }
+      const keepFillWithTexture = Boolean(layer && (layer.type === 'image' || layer.type === 'video'));
       if (btnFill) {
-        if (showTexture3D) {
+        if (showTexture3D && !keepFillWithTexture) {
           btnFill.classList.add('is-hidden');
           btnFill.style.display = 'none';
         } else if (layer && layer.type !== 'camera' && layer.type !== 'null' && layer.type !== 'audio') {

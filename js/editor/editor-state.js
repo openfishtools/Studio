@@ -1776,6 +1776,11 @@
                 roundness: l.roundness !== undefined ? l.roundness : undefined,
                 // Text specific settings
                 textProps: l.textProps ? safeCloneHelper(l.textProps) : undefined,
+                // Image 3D Extrude & Bevel settings
+                image3DExtrude: l.image3DExtrude ? true : undefined,
+                image3DSideMode: l.image3DSideMode || undefined,
+                image3DSideColor: l.image3DSideColor || undefined,
+                image3DFrontTexture: l.image3DFrontTexture !== undefined ? Boolean(l.image3DFrontTexture) : undefined,
                 strokeColor: l.strokeColor || undefined,
                 strokeWidth: l.strokeWidth !== undefined ? l.strokeWidth : undefined,
                 // Camera specific settings
