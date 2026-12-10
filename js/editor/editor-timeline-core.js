@@ -2836,9 +2836,10 @@
         const isCurrentAndNextCached = isNextFrameCached && window.PreviewCacheManager.hasFrame(currentFrameIdx);
 
         // Adaptive Refresh Throttle:
-        // Only throttle sub-frame rAF ticks when project FPS is lower than display refresh rate (e.g. 24fps/30fps on 60Hz/120Hz).
-        // Never throttle at >= 50fps so 60fps rAF ticks are never dropped due to 1-2ms browser scheduling jitter!
-        if (!isFirstTick && fps < 50 && rawDeltaSec < frameDuration * 0.72 && !isCurrentAndNextCached) {
+        // Pace uncached rendering to project FPS on high-refresh displays (e.g. 60fps on 120Hz ProMotion,
+        // or 24fps/30fps on 60Hz/120Hz). Threshold 0.62 * frameDuration leaves generous room for 1-4ms
+        // browser scheduling jitter on 60Hz (10.3ms < 16.67ms) while cleanly halving 120Hz (8.3ms < 10.3ms).
+        if (!isFirstTick && rawDeltaSec < frameDuration * 0.62 && !isCurrentAndNextCached) {
           playAnimationId = requestAnimationFrame(stepPlay);
           return;
         }

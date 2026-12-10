@@ -40,10 +40,12 @@
         ('ontouchstart' in window && window.innerWidth <= 1024) ||
         (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''))
       ));
-      const devMem = (typeof navigator !== 'undefined' && navigator.deviceMemory) ? navigator.deviceMemory : (isMobile ? 4 : 8);
+      const devMem = (typeof navigator !== 'undefined' && navigator.deviceMemory) ? navigator.deviceMemory : (isMobile ? 4 : 12);
       this._devMem = devMem;
       this._isMobile = isMobile;
       this._lastSyncMs = 0;
+      this._webpEncodeSupported = null;
+      this._lastDemoteMs = 0;
     }
 
     get maxFrames() {
@@ -531,7 +533,7 @@
       return false;
     }
 
-    hasFrame(frameIndex, expectedWidth = null, expectedHeight = null, compId = null) {
+    hasFrame(frameIndex, expectedWidth = null, expectedHeight = null, compId = null, allowCold = false) {
       const targetComp = compId || this.activeCompId;
       if (this.isAudioOnlyComposition(null, targetComp)) {
         return true;
@@ -562,7 +564,15 @@
           return false;
         }
       }
-      return true;
+      if (entry.cold) {
+        if (allowCold) return true;
+        // Frame is on cold disk/blob storage, not hot in VRAM yet: kick off async hydration + lookahead
+        // and report false so playback never assumes a 0ms hot hit while triggering a live render.
+        this._hydrateColdFrame(frameIndex, targetComp);
+        this._prehydrateAroundFrame(frameIndex, targetComp);
+        return false;
+      }
+      return !!entry.bitmap;
     }
 
     getFrame(frameIndex, expectedWidth = null, expectedHeight = null, compId = null) {
@@ -586,7 +596,11 @@
         }
       }
       if (!entry) {
-        entry = this.tryReuseFrameByContent(frameIndex, expW, expH, targetComp);
+        // Content-addressed frame dedup walks all layers and serializes props; skip during live
+        // playback hot-path so animated frames never pay multi-millisecond hashing per miss.
+        if (typeof window === 'undefined' || !window.isTimelinePlaying) {
+          entry = this.tryReuseFrameByContent(frameIndex, expW, expH, targetComp);
+        }
         if (!entry) return null;
       }
       if (entry.isAudioOnly) {
@@ -601,6 +615,7 @@
       }
       if (entry.cold) {
         this._hydrateColdFrame(frameIndex, targetComp);
+        this._prehydrateAroundFrame(frameIndex, targetComp);
         return null;
       }
       this._prehydrateAroundFrame(frameIndex, targetComp);
@@ -842,7 +857,48 @@
       return Math.round(curSec * currentFps);
     }
 
-    async _encodeBitmapToWebpBlob(bitmap, w, h) {
+    _supportsWebpEncode() {
+      if (this._webpEncodeSupported !== null && this._webpEncodeSupported !== undefined) {
+        return this._webpEncodeSupported;
+      }
+      try {
+        if (typeof document !== 'undefined') {
+          const c = document.createElement('canvas');
+          c.width = 2;
+          c.height = 2;
+          if (typeof c.toDataURL === 'function') {
+            this._webpEncodeSupported = c.toDataURL('image/webp').startsWith('data:image/webp');
+            return this._webpEncodeSupported;
+          }
+        }
+      } catch (_) {}
+      this._webpEncodeSupported = false;
+      return false;
+    }
+
+    _resolveColdEncodeMime() {
+      const activePrecomp = (typeof window !== 'undefined' && window.currentActivePrecomp) ? window.currentActivePrecomp : null;
+      const ps = (typeof window !== 'undefined' && window.currentProjectState) ? window.currentProjectState : null;
+      const bg = (activePrecomp && activePrecomp.bgColor !== undefined)
+        ? activePrecomp.bgColor
+        : (ps ? ps.bgColor : '#000000');
+      const isOpaque = !!(bg && bg !== 'transparent');
+      if (isOpaque) {
+        // Hardware-accelerated JPEG on WebKit/macOS, Chromium, and Firefox — 5-20x faster than WebP/PNG
+        return 'image/jpeg';
+      }
+      if (this._supportsWebpEncode()) {
+        return 'image/webp';
+      }
+      // WebKit/Safari silently falls back to slow multi-MB lossless PNG when image/webp isn't supported;
+      // returning null skips slow PNG demotion and falls back to clean LRU eviction instead of freezing.
+      return null;
+    }
+
+    async _encodeBitmapToColdBlob(bitmap, w, h) {
+      const mime = this._resolveColdEncodeMime();
+      if (!mime) return null;
+      const quality = mime === 'image/jpeg' ? 0.86 : 0.84;
       try {
         if (typeof OffscreenCanvas !== 'undefined') {
           if (!this._demoteCanvas || this._demoteCanvas.width !== w || this._demoteCanvas.height !== h) {
@@ -850,9 +906,10 @@
             this._demoteCtx = this._demoteCanvas.getContext('2d');
           }
           if (this._demoteCtx) {
-            this._demoteCtx.clearRect(0, 0, w, h);
+            this._demoteCtx.globalCompositeOperation = 'copy';
             this._demoteCtx.drawImage(bitmap, 0, 0, w, h);
-            return await this._demoteCanvas.convertToBlob({ type: 'image/webp', quality: 0.85 });
+            this._demoteCtx.globalCompositeOperation = 'source-over';
+            return await this._demoteCanvas.convertToBlob({ type: mime, quality });
           }
         }
         if (typeof document !== 'undefined') {
@@ -863,9 +920,10 @@
           }
           const dCtx = this._demoteDomCanvas.getContext('2d');
           if (dCtx) {
-            dCtx.clearRect(0, 0, w, h);
+            dCtx.globalCompositeOperation = 'copy';
             dCtx.drawImage(bitmap, 0, 0, w, h);
-            return await new Promise((res) => this._demoteDomCanvas.toBlob(res, 'image/webp', 0.85));
+            dCtx.globalCompositeOperation = 'source-over';
+            return await new Promise((res) => this._demoteDomCanvas.toBlob(res, mime, quality));
           }
         }
       } catch (_) {}
@@ -879,8 +937,13 @@
       const hotLimit = this.maxHotBitmaps;
       if (pool.size <= hotLimit) return;
 
+      const isPlayingNow = (typeof window !== 'undefined' && !!window.isTimelinePlaying);
       if (!this._demoteInFlight) this._demoteInFlight = 0;
-      if (this._demoteInFlight >= 2) return;
+      const maxDemoteConcurrent = isPlayingNow ? 1 : 2;
+      if (this._demoteInFlight >= maxDemoteConcurrent) return;
+
+      const nowMs = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+      if (isPlayingNow && this._lastDemoteMs && (nowMs - this._lastDemoteMs) < 90) return;
 
       let hotCount = 0;
       let worstIdx = -1;
@@ -901,6 +964,14 @@
       const entry = pool.get(worstIdx);
       if (!entry || !entry.bitmap) return;
 
+      // If no fast cold encoder is available (e.g. transparent comp on WebKit without WebP encode),
+      // cleanly drop the furthest hot frame instead of stalling the main thread with lossless PNG encoding.
+      if (!this._resolveColdEncodeMime()) {
+        this.deleteFrame(worstIdx, false, targetComp);
+        return;
+      }
+
+      this._lastDemoteMs = nowMs;
       entry.demoting = true;
       this._demoteInFlight++;
       const bmp = entry.bitmap;
@@ -908,44 +979,60 @@
       const h = entry.height || bmp.height || 180;
       const diskKey = `${String(targetComp).replace(/[^a-zA-Z0-9_-]/g, '_')}_f${worstIdx}`;
 
-      this._encodeBitmapToWebpBlob(bmp, w, h).then(async (blob) => {
-        if (!blob || pool.get(worstIdx) !== entry) {
+      // Defer cold encode off the immediate rAF render stack so canvas presentation is never blocked.
+      const runDemote = () => {
+        if (pool.get(worstIdx) !== entry || entry.bitmap !== bmp) {
           entry.demoting = false;
+          this._demoteInFlight = Math.max(0, (this._demoteInFlight || 1) - 1);
           return;
         }
-        const nativeCache = (typeof window !== 'undefined' && window.OFTSNative && window.OFTSNative.previewCache)
-          ? window.OFTSNative.previewCache
-          : null;
-        if (nativeCache && typeof nativeCache.write === 'function') {
-          try {
-            await nativeCache.write(diskKey, blob);
-            if (pool.get(worstIdx) === entry) {
-              entry.diskKey = diskKey;
-              entry.coldBlob = null;
-              entry.cold = true;
-              entry.demoting = false;
-              entry.bitmap = null;
-              if (typeof bmp.close === 'function') {
-                try { bmp.close(); } catch (_) {}
-              }
-            }
+        this._encodeBitmapToColdBlob(bmp, w, h).then(async (blob) => {
+          if (!blob || pool.get(worstIdx) !== entry) {
+            entry.demoting = false;
             return;
-          } catch (_) {}
-        }
-        if (pool.get(worstIdx) === entry) {
-          entry.coldBlob = blob;
-          entry.cold = true;
-          entry.demoting = false;
-          entry.bitmap = null;
-          if (typeof bmp.close === 'function') {
-            try { bmp.close(); } catch (_) {}
           }
-        }
-      }).catch(() => {
-        entry.demoting = false;
-      }).finally(() => {
-        this._demoteInFlight = Math.max(0, (this._demoteInFlight || 1) - 1);
-      });
+          const nativeCache = (typeof window !== 'undefined' && window.OFTSNative && window.OFTSNative.previewCache)
+            ? window.OFTSNative.previewCache
+            : null;
+          if (nativeCache && typeof nativeCache.write === 'function') {
+            try {
+              await nativeCache.write(diskKey, blob);
+              if (pool.get(worstIdx) === entry) {
+                entry.diskKey = diskKey;
+                entry.coldMime = blob.type || '';
+                entry.coldBlob = null;
+                entry.cold = true;
+                entry.demoting = false;
+                entry.bitmap = null;
+                if (typeof bmp.close === 'function') {
+                  try { bmp.close(); } catch (_) {}
+                }
+              }
+              return;
+            } catch (_) {}
+          }
+          if (pool.get(worstIdx) === entry) {
+            entry.coldMime = blob.type || '';
+            entry.coldBlob = blob;
+            entry.cold = true;
+            entry.demoting = false;
+            entry.bitmap = null;
+            if (typeof bmp.close === 'function') {
+              try { bmp.close(); } catch (_) {}
+            }
+          }
+        }).catch(() => {
+          entry.demoting = false;
+        }).finally(() => {
+          this._demoteInFlight = Math.max(0, (this._demoteInFlight || 1) - 1);
+        });
+      };
+
+      if (typeof setTimeout === 'function') {
+        setTimeout(runDemote, 0);
+      } else {
+        runDemote();
+      }
     }
 
     _hydrateColdFrame(frameIndex, compId = null) {
@@ -968,7 +1055,11 @@
         if (entry.diskKey && nativeCache && typeof nativeCache.url === 'function') {
           const resp = await fetch(nativeCache.url(entry.diskKey));
           if (!resp.ok) return null;
-          return await resp.blob();
+          const rawBlob = await resp.blob();
+          if (entry.coldMime && rawBlob && rawBlob.type !== entry.coldMime && typeof rawBlob.slice === 'function') {
+            return rawBlob.slice(0, rawBlob.size, entry.coldMime);
+          }
+          return rawBlob;
         }
         return null;
       };
@@ -977,7 +1068,10 @@
         if (!blob || pool.get(frameIndex) !== entry) return null;
         return createImageBitmap(blob);
       }).then((bmp) => {
-        if (!bmp) return;
+        if (!bmp) {
+          if (pool.get(frameIndex) === entry) entry.hydrating = false;
+          return;
+        }
         if (pool.get(frameIndex) === entry) {
           entry.bitmap = bmp;
           entry.cold = false;
@@ -998,9 +1092,17 @@
       const pool = this.getPool(targetComp);
       if (!pool || pool.size <= this.maxHotBitmaps) return;
       if (this._hydrateInFlight && this._hydrateInFlight >= 4) return;
+      const totalDur = (typeof window !== 'undefined' && typeof window.getProjectTotalDuration === 'function')
+        ? window.getProjectTotalDuration()
+        : 0;
+      const totalFrames = totalDur > 0 ? Math.ceil(totalDur * (this.fps || 60)) : 0;
+      const shouldWrap = totalFrames > 0 && (typeof window === 'undefined' || window.isPlaybackLoopEnabled !== false);
       for (let offset = 1; offset <= 30; offset++) {
         if (this._hydrateInFlight && this._hydrateInFlight >= 4) break;
-        const f = frameIndex + offset;
+        let f = frameIndex + offset;
+        if (shouldWrap && f > totalFrames) {
+          f = f - totalFrames - 1;
+        }
         const e = pool.get(f);
         if (e && e.cold && !e.hydrating) {
           this._hydrateColdFrame(f, targetComp);
@@ -1243,25 +1345,81 @@
       }, delay);
     }
 
+    _acquireScratchCanvas(w, h) {
+      if (typeof document === 'undefined') return null;
+      if (!this._idleCanvasPool) {
+        this._idleCanvasPool = [];
+        const poolSize = this._isMobile ? 6 : 8;
+        for (let i = 0; i < poolSize; i++) {
+          const c = document.createElement('canvas');
+          c._fromCachePool = true;
+          this._idleCanvasPool.push(c);
+        }
+        this._idlePoolIdx = 0;
+      }
+      const poolLen = this._idleCanvasPool.length;
+      for (let attempt = 0; attempt < poolLen; attempt++) {
+        const candidate = this._idleCanvasPool[(this._idlePoolIdx + attempt) % poolLen];
+        if (!candidate._busy) {
+          this._idlePoolIdx = (this._idlePoolIdx + attempt + 1) % poolLen;
+          candidate._busy = true;
+          if (candidate.width !== w || candidate.height !== h) {
+            candidate.width = w;
+            candidate.height = h;
+          }
+          return candidate;
+        }
+      }
+      return null;
+    }
+
     async setFrameFromCanvas(frameIndex, sourceCanvas, isDraft = this.isDraftMode, compId = null) {
-      if (typeof window !== 'undefined' && window.isExporting) return;
-      if (!sourceCanvas || sourceCanvas.width === 0 || sourceCanvas.height === 0) return;
+      if (typeof window !== 'undefined' && window.isExporting) {
+        if (sourceCanvas && sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
+      if (!sourceCanvas || sourceCanvas.width === 0 || sourceCanvas.height === 0) {
+        if (sourceCanvas && sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
       const targetComp = compId || this.activeCompId;
       const currentFps = this.fps || 60;
       const targetSec = frameIndex / currentFps;
-      if (this.isTimeBaking(targetSec)) return;
-      if (this.ensureAudioOnlyFullCache(null, targetComp)) return;
-      if (this.isTimeInVoidSpan(targetSec, targetComp)) return;
+      if (this.isTimeBaking(targetSec)) {
+        if (sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
+      if (this.ensureAudioOnlyFullCache(null, targetComp)) {
+        if (sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
+      if (this.isTimeInVoidSpan(targetSec, targetComp)) {
+        if (sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
       const targetPool = this.getPool(targetComp);
-      if (this.hasFrame(frameIndex, sourceCanvas.width, sourceCanvas.height, targetComp)) return;
+      // Only skip if the frame is ALREADY hot in VRAM (if it's cold and we just live-rendered it, upgrade it!)
+      if (this.hasFrame(frameIndex, sourceCanvas.width, sourceCanvas.height, targetComp, false)) {
+        if (sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
 
       if (!this._pendingFrames) this._pendingFrames = new Set();
       if (!this._inFlightFrames) this._inFlightFrames = new Set();
       if (!this._frameGen) this._frameGen = new Map();
       const inFlightKey = `${targetComp}:${frameIndex}`;
-      if (this._inFlightFrames.has(inFlightKey)) return;
-      const maxInFlight = (this._isMobile || (this._devMem && this._devMem <= 4)) ? 8 : 16;
+      if (this._inFlightFrames.has(inFlightKey)) {
+        if (sourceCanvas._fromCachePool) sourceCanvas._busy = false;
+        return;
+      }
+      const isPlayingNow = (typeof window !== 'undefined' && !!window.isTimelinePlaying);
+      // Keep GPU texture upload queue tight during active playback so createImageBitmap never
+      // starves the live WebGL/2D renderer on the GPU command queue.
+      const maxInFlight = isPlayingNow
+        ? (this._isMobile ? 2 : 3)
+        : ((this._isMobile || (this._devMem && this._devMem <= 4)) ? 4 : 6);
       if (this._inFlightFrames.size >= maxInFlight) {
+        if (sourceCanvas._fromCachePool) sourceCanvas._busy = false;
         if (!this._missedPlaybackFrames) this._missedPlaybackFrames = new Set();
         this._missedPlaybackFrames.add(frameIndex);
         return;
@@ -1270,29 +1428,24 @@
       this._frameGen.set(inFlightKey, gen);
       this._pendingFrames.add(inFlightKey);
       this._inFlightFrames.add(inFlightKey);
+      let acquiredSlot = sourceCanvas._fromCachePool ? sourceCanvas : null;
       try {
         const srcW = sourceCanvas.width;
         const srcH = sourceCanvas.height;
         let stagingCanvas = sourceCanvas;
         if (sourceCanvas.id === 'editor-active-canvas' && typeof document !== 'undefined') {
-          if (!this._idleCanvasPool) {
-            this._idleCanvasPool = [];
-            const poolSize = this._isMobile ? 8 : 16;
-            for (let i = 0; i < poolSize; i++) {
-              this._idleCanvasPool.push(document.createElement('canvas'));
-            }
-            this._idlePoolIdx = 0;
+          acquiredSlot = this._acquireScratchCanvas(srcW, srcH);
+          if (!acquiredSlot) {
+            if (!this._missedPlaybackFrames) this._missedPlaybackFrames = new Set();
+            this._missedPlaybackFrames.add(frameIndex);
+            return;
           }
-          stagingCanvas = this._idleCanvasPool[this._idlePoolIdx % this._idleCanvasPool.length];
-          this._idlePoolIdx++;
-          if (stagingCanvas.width !== srcW || stagingCanvas.height !== srcH) {
-            stagingCanvas.width = srcW;
-            stagingCanvas.height = srcH;
-          }
+          stagingCanvas = acquiredSlot;
           const sCtx = stagingCanvas._cachedCtx || (stagingCanvas._cachedCtx = stagingCanvas.getContext('2d'));
           if (sCtx) {
-            sCtx.clearRect(0, 0, srcW, srcH);
+            sCtx.globalCompositeOperation = 'copy';
             sCtx.drawImage(sourceCanvas, 0, 0);
+            sCtx.globalCompositeOperation = 'source-over';
           }
         }
 
@@ -1301,8 +1454,9 @@
         this._pendingFrames.add(inFlightKey);
         this._inFlightFrames.add(inFlightKey);
 
-        // Immediately register provisional canvas in pool so next rAF tick gets a 0ms cache hit
-        const contentHash = this.computeFrameContentHash(frameIndex, targetComp);
+        // Immediately register provisional canvas in pool so next rAF tick gets a 0ms cache hit.
+        // Skip expensive per-layer content hashing during active playback; idle worker uses dedup.
+        const contentHash = isPlayingNow ? null : this.computeFrameContentHash(frameIndex, targetComp);
         const provisionalEntry = {
           bitmap: stagingCanvas,
           isDraft,
@@ -1321,6 +1475,10 @@
 
         if (typeof createImageBitmap === 'function') {
           const bitmap = await createImageBitmap(stagingCanvas);
+          if (acquiredSlot) {
+            acquiredSlot._busy = false;
+            acquiredSlot = null;
+          }
           if (!this._inFlightFrames.has(inFlightKey) || this._frameGen.get(inFlightKey) !== gen || this.isTimeBaking(targetSec)) {
             if (bitmap && typeof bitmap.close === 'function') {
               try { bitmap.close(); } catch (_) {}
@@ -1339,6 +1497,10 @@
             try { bitmap.close(); } catch (_) {}
           }
         } else {
+          if (acquiredSlot) {
+            acquiredSlot._busy = false;
+            acquiredSlot = null;
+          }
           provisionalEntry.isPendingBitmap = false;
           if (contentHash) {
             this._getContentIndex(targetComp).set(contentHash, provisionalEntry);
@@ -1346,6 +1508,9 @@
         }
       } catch (_) {}
       finally {
+        if (acquiredSlot) {
+          acquiredSlot._busy = false;
+        }
         if (this._frameGen && this._frameGen.get(inFlightKey) === gen) {
           if (this._pendingFrames) this._pendingFrames.delete(inFlightKey);
           if (this._inFlightFrames) this._inFlightFrames.delete(inFlightKey);
@@ -2090,7 +2255,7 @@
       this.pruneBakingFrames();
       if (!this.idleCacheEnabled) return;
       if (this.idleTimer) clearTimeout(this.idleTimer);
-      const delay = immediate ? 350 : 650;
+      const delay = immediate ? 450 : 900;
       this.idleTimer = setTimeout(() => {
         if (typeof window !== 'undefined' && window.isExporting) return;
         if (this.ensureAudioOnlyFullCache()) return;
@@ -2484,24 +2649,23 @@
         }
       }
 
-      // Rotating scratch offscreen canvas pool (prevents in-flight createImageBitmap corruption/overwrites during batch caching)
-      if (!this._idleCanvasPool) {
-        this._idleCanvasPool = [];
-        const poolSize = this._isMobile ? 8 : 16;
-        for (let i = 0; i < poolSize; i++) {
-          this._idleCanvasPool.push(document.createElement('canvas'));
-        }
-        this._idlePoolIdx = 0;
-      }
-
       const targetW = activeCanvas.width;
       const targetH = activeCanvas.height;
 
+      const hasRealIdleApi = (typeof requestIdleCallback === 'function');
       const tStart = (typeof performance !== 'undefined') ? performance.now() : Date.now();
-      const budgetMs = this._isMobile ? 3.0 : 5.0;
-      const maxBatch = this._isMobile ? 2 : 3;
+      const budgetMs = hasRealIdleApi ? (this._isMobile ? 3.0 : 5.0) : (this._isMobile ? 2.5 : 4.0);
+      // Without requestIdleCallback (Safari/macOS WKWebView), bake at most 1 frame per tick
+      // so the main thread stays responsive for clicks, menus, and scrubbing.
+      const maxBatch = hasRealIdleApi ? (this._isMobile ? 2 : 3) : 1;
       let cachedInBatch = 0;
       let sawUnready = false;
+      let lastFrameCostMs = 0;
+
+      if (this._demoteInFlight && this._demoteInFlight > 0) {
+        this._scheduleNextIdleTick(120);
+        return;
+      }
 
       this.pruneBakingFrames();
 
@@ -2510,7 +2674,7 @@
           break;
         }
 
-        const maxInFlight = (this._isMobile || (this._devMem && this._devMem <= 4)) ? 6 : 12;
+        const maxInFlight = (this._isMobile || (this._devMem && this._devMem <= 4)) ? 4 : 6;
         if (this._inFlightFrames && this._inFlightFrames.size >= maxInFlight) {
           break;
         }
@@ -2606,15 +2770,11 @@
           continue;
         }
 
-        const offscreen = this._idleCanvasPool[this._idlePoolIdx % this._idleCanvasPool.length];
-        this._idlePoolIdx++;
-
-        if (offscreen.width !== targetW || offscreen.height !== targetH) {
-          offscreen.width = targetW;
-          offscreen.height = targetH;
-        }
+        const offscreen = this._acquireScratchCanvas(targetW, targetH);
+        if (!offscreen) break;
 
         let isFrameReady = true;
+        const tRender0 = (typeof performance !== 'undefined') ? performance.now() : Date.now();
         if (typeof window.renderCanvasFrame === 'function') {
           const activeCompBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
             ? window.currentActivePrecomp.bgColor
@@ -2629,11 +2789,13 @@
           );
           if (res === false) isFrameReady = false;
         }
+        lastFrameCostMs = ((typeof performance !== 'undefined') ? performance.now() : Date.now()) - tRender0;
 
         if (isFrameReady) {
           this.setFrameFromCanvas(targetFrame, offscreen, this.isDraftMode);
           cachedInBatch++;
         } else {
+          offscreen._busy = false;
           if (!this._unreadyFrames) this._unreadyFrames = new Set();
           this._unreadyFrames.add(inFlightKey);
           sawUnready = true;
@@ -2641,7 +2803,11 @@
       }
 
       if (this.isIdleRunning) {
-        this._scheduleNextIdleTick(60);
+        // Give the main thread proportional breathing room (especially on WebKit without requestIdleCallback)
+        const adaptiveDelay = hasRealIdleApi
+          ? Math.max(60, Math.min(200, Math.round(lastFrameCostMs * 1.5)))
+          : Math.max(85, Math.min(350, Math.round(lastFrameCostMs * 2.5)));
+        this._scheduleNextIdleTick(adaptiveDelay);
       }
     }
 
@@ -2669,24 +2835,10 @@
       const activeCanvas = (typeof document !== 'undefined') ? document.getElementById('editor-active-canvas') : null;
       if (!activeCanvas || activeCanvas.width === 0 || activeCanvas.height === 0) return false;
 
-      if (!this._idleCanvasPool) {
-        this._idleCanvasPool = [];
-        const poolSize = this._isMobile ? 8 : 16;
-        for (let i = 0; i < poolSize; i++) {
-          this._idleCanvasPool.push(document.createElement('canvas'));
-        }
-        this._idlePoolIdx = 0;
-      }
-
       const targetW = activeCanvas.width;
       const targetH = activeCanvas.height;
-      const offscreen = this._idleCanvasPool[this._idlePoolIdx % this._idleCanvasPool.length];
-      this._idlePoolIdx++;
-
-      if (offscreen.width !== targetW || offscreen.height !== targetH) {
-        offscreen.width = targetW;
-        offscreen.height = targetH;
-      }
+      const offscreen = this._acquireScratchCanvas(targetW, targetH);
+      if (!offscreen) return false;
 
       if (typeof window.renderCanvasFrame === 'function') {
         const activeCompBg = (window.currentActivePrecomp && window.currentActivePrecomp.bgColor !== undefined)
@@ -2705,6 +2857,7 @@
           return true;
         }
       }
+      offscreen._busy = false;
       return false;
     }
 
@@ -2737,18 +2890,23 @@
       // PLAYBACK path: never render synchronously inside the rAF tick. A single uncached frame with heavy
       // effects (20-60ms) rendered here blocks the displayed frame => periodic stutter while the green bar
       // visibly "extends ahead". Defer to real browser idle time after the frame has been presented.
-      if (budgetMs === null && !deadline && typeof requestIdleCallback === 'function') {
-        this._lookaheadFromSec = fromSec;
-        this._lookaheadFps = fps;
-        if (this._lookaheadIdlePending) return;
-        this._lookaheadIdlePending = true;
-        requestIdleCallback((dl) => {
-          this._lookaheadIdlePending = false;
-          if (!window.isTimelinePlaying) return;
-          this.bakePlaybackLookahead(this._lookaheadFromSec, this._lookaheadFps, null, dl);
-        });
+      if (budgetMs === null && !deadline) {
+        if (typeof requestIdleCallback === 'function') {
+          this._lookaheadFromSec = fromSec;
+          this._lookaheadFps = fps;
+          if (this._lookaheadIdlePending) return;
+          this._lookaheadIdlePending = true;
+          requestIdleCallback((dl) => {
+            this._lookaheadIdlePending = false;
+            if (!window.isTimelinePlaying) return;
+            this.bakePlaybackLookahead(this._lookaheadFromSec, this._lookaheadFps, null, dl);
+          });
+        }
+        // Without requestIdleCallback (Safari/macOS WKWebView), skip lookahead during playback;
+        // live playback caches frames as they play and idle worker fills gaps when paused.
         return;
       }
+      if (this._demoteInFlight && this._demoteInFlight > 0) return;
 
       const tStart = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       // Expected cost of rendering one uncached frame (EMA of real measurements; conservative default)
@@ -2787,23 +2945,14 @@
       if (pool.size + this._getVoidFrameCount(targetComp) >= Math.min(memCap, totalFrames + 1)) return;
 
       const maxInFlight = budgetMs === null
-        ? (this._isMobile ? 4 : 8)
-        : ((this._isMobile || (this._devMem && this._devMem <= 4)) ? 8 : 16);
+        ? (this._isMobile ? 2 : 3)
+        : ((this._isMobile || (this._devMem && this._devMem <= 4)) ? 4 : 6);
       if (this._inFlightFrames && this._inFlightFrames.size >= maxInFlight) return;
-
-      if (!this._idleCanvasPool) {
-        this._idleCanvasPool = [];
-        const poolSize = this._isMobile ? 8 : 16;
-        for (let i = 0; i < poolSize; i++) {
-          this._idleCanvasPool.push(document.createElement('canvas'));
-        }
-        this._idlePoolIdx = 0;
-      }
 
       const targetW = activeCanvas.width;
       const targetH = activeCanvas.height;
       const effectiveBudget = budgetMs !== null ? budgetMs : (deadline ? Infinity : (this._isMobile ? 1.8 : 2.5));
-      const maxBatch = budgetMs === null ? (deadline ? 4 : 1) : (this._isMobile ? 2 : 3);
+      const maxBatch = budgetMs === null ? (deadline ? 3 : 1) : (this._isMobile ? 2 : 3);
 
       // Lookahead range: from nextFrame up to nextFrame + 60 (up to 1.5 seconds ahead of playhead)
       const lookaheadLimit = Math.min(totalFrames, currentFrame + Math.round(currentFps * 1.5));
@@ -2825,13 +2974,8 @@
         if (this.isTimeInVoidSpan(targetSec, targetComp)) continue;
         if (this.isTimeBaking(targetSec) || !this.isTimeReadyToCache(targetSec)) continue;
 
-        const offscreen = this._idleCanvasPool[this._idlePoolIdx % this._idleCanvasPool.length];
-        this._idlePoolIdx++;
-
-        if (offscreen.width !== targetW || offscreen.height !== targetH) {
-          offscreen.width = targetW;
-          offscreen.height = targetH;
-        }
+        const offscreen = this._acquireScratchCanvas(targetW, targetH);
+        if (!offscreen) break;
 
         let isFrameReady = true;
         const tFrame0 = (typeof performance !== 'undefined') ? performance.now() : Date.now();
@@ -2857,6 +3001,7 @@
           this.setFrameFromCanvas(f, offscreen, this.isDraftMode, targetComp);
           bakedCount++;
         } else {
+          offscreen._busy = false;
           if (!this._unreadyFrames) this._unreadyFrames = new Set();
           this._unreadyFrames.add(inFlightKey);
         }

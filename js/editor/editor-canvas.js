@@ -2122,12 +2122,8 @@
         }
       }
       const isScrubbing = !!(window.isTimelineScrubbing || window.isTimelinePanning || (typeof window.isPanning !== 'undefined' && window.isPanning));
-      // RAM preview cache: used during playback, scrubbing, and frame park for instant 60fps blit.
-      // Canvas wireframe transform interaction bypasses cache to track cursor movements live.
-      if (!isExport && !isIdleCache && !isTemplate && !isTransformDragging && !isCustomCamView && window.PreviewCacheManager && window.isPreviewCacheEnabled !== false) {
-        cachedBitmap = window.PreviewCacheManager.getFrame(frameIndex, w, h);
-      }
-
+      // Early-exit block above already queried PreviewCacheManager.getFrame(frameIndex, w, h)
+      // under identical conditions — do NOT re-query and re-hash on every uncached frame.
       if (cachedBitmap) {
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(cachedBitmap, 0, 0, w, h);

@@ -665,6 +665,28 @@ try {
   global.createImageBitmap = origCreateImageBitmap;
 }
 
+// Test: Cold frames must NOT be reported as hot by hasFrame(..., false), must trigger prehydration,
+// and opaque compositions must prefer fast image/jpeg cold encoding (avoiding WebKit PNG fallback).
+{
+  const rootPool = pcm.getPool('root');
+  rootPool.set(42, { bitmap: null, cold: true, coldBlob: { size: 1234 }, width: 1920, height: 1080, isDraft: false });
+  assert.strictEqual(pcm.hasFrame(42, 1920, 1080, 'root'), false, 'hasFrame default must return false for cold (non-VRAM) frames');
+  assert.strictEqual(pcm.hasFrame(42, 1920, 1080, 'root', true), true, 'hasFrame(..., allowCold=true) must return true for cold frames');
+  assert.strictEqual(pcm.getFrame(42, 1920, 1080, 'root'), null, 'getFrame must return null for cold frames while async hydration runs');
+  rootPool.delete(42);
+
+  const prevPs = global.window.currentProjectState;
+  global.window.currentProjectState = Object.assign({}, prevPs, { bgColor: '#000000' });
+  assert.strictEqual(pcm._resolveColdEncodeMime(), 'image/jpeg', 'Opaque composition must use fast hardware-accelerated image/jpeg for cold cache');
+  global.window.currentProjectState = Object.assign({}, prevPs, { bgColor: 'transparent' });
+  pcm._webpEncodeSupported = false;
+  assert.strictEqual(pcm._resolveColdEncodeMime(), null, 'Transparent comp without WebP encode support must return null to avoid slow WebKit PNG fallback');
+  pcm._webpEncodeSupported = true;
+  assert.strictEqual(pcm._resolveColdEncodeMime(), 'image/webp', 'Transparent comp with WebP encode support must use image/webp');
+  pcm._webpEncodeSupported = null;
+  global.window.currentProjectState = prevPs;
+}
+
 // Test: vectorPoints keyframe dynamic bounds do not trigger false cache invalidation on Play
 const vecKfLayer = {
   id: 'vec_kf_1',
