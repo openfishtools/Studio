@@ -4897,6 +4897,14 @@
 
         if (Array.isArray(currentProjectState.layers)) {
           mountAndCollectLayerAssets(currentProjectState.layers);
+          if (window.FishAudioScheduler) {
+            if (typeof window.FishAudioScheduler.clearFailed === 'function') {
+              window.FishAudioScheduler.clearFailed();
+            }
+            if (typeof window.FishAudioScheduler.prefetch === 'function') {
+              window.FishAudioScheduler.prefetch(currentProjectState.layers);
+            }
+          }
         }
 
         if (window.VideoStreamManager && typeof window.VideoStreamManager.ensureLayersLoaded === 'function' && Array.isArray(currentProjectState.layers)) {

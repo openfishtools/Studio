@@ -570,7 +570,7 @@
         const audio = document.createElement('audio');
         audio.muted = !!layer.isMuted;
         audio.loop = false;
-        audio.preload = 'metadata';
+        audio.preload = 'auto';
         audio.setAttribute('playsinline', 'true');
         audio.setAttribute('disableremoteplayback', 'true');
         if ('disableRemotePlayback' in audio) {

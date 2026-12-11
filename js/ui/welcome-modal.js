@@ -11,7 +11,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.9.3</span>
+          <span class="welcome-badge">v0.9.4</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -47,11 +47,54 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.9.4 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.9.4</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 11, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Preview Cache &amp; Playback WebKit</span>
+                  <span class="changelog-item-desc">Cold-cache kini memakai encoder JPEG hardware-accelerated, skip hashing konten saat playback, batas antrian GPU lebih ringan, serta throttle 120Hz ProMotion lebih stabil.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Instant Audio Prefetch</span>
+                  <span class="changelog-item-desc">Waveform dan \`FishAudioScheduler\` kini berbagi \`AudioBuffer\` tanpa decode ganda, langsung prefetch saat load/tambah layer, dan deduplikasi pembacaan media paralel di Standalone.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Standalone Audio Playback Delay</span>
+                  <span class="changelog-item-desc">\`AudioContext\` kini memakai \`latencyHint: 'interactive'\`, silent keep-alive untuk WKWebView (\`GPUProcess\`), pre-wake saat \`pointerdown\`/Space, re-anchor saat \`resume()\`, dan \`preload="auto"\` pada fallback \`&lt;audio&gt;\`.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Legacy Precomp 3D &amp; AO</span>
+                  <span class="changelog-item-desc">Migrasi otomatis pengaturan Advance 3D, Ambient Occlusion, Environment Map, dan Motion Blur pada precomp proyek \`.ofts\` lama.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Effect Persistence on Load</span>
+                  <span class="changelog-item-desc">Efek yang belum selesai dimuat tidak lagi hilang saat project dibuka dan otomatis dipulihkan dari snapshot.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.9.3 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.9.3</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 10, 2026</span>
               </div>
               <div class="welcome-changelog-item">

@@ -5696,28 +5696,47 @@
             return emptyPeaks;
           }
 
+          let tempAudioCtx = null;
           try {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            if (!AudioCtx) throw new Error('No AudioContext');
-            const audioCtx = new AudioCtx();
+            let audioBuffer = (window.FishAudioScheduler && typeof window.FishAudioScheduler.getCachedBuffer === 'function')
+              ? window.FishAudioScheduler.getCachedBuffer(layer)
+              : null;
 
-            let arrayBuffer;
-            if (typeof audioSrc === 'string' && audioSrc.startsWith('data:')) {
-              const commaIdx = audioSrc.indexOf(',');
-              const base64Str = commaIdx !== -1 ? audioSrc.slice(commaIdx + 1) : audioSrc;
-              const binaryStr = atob(base64Str);
-              const len = binaryStr.length;
-              const bytes = new Uint8Array(len);
-              for (let i = 0; i < len; i++) {
-                bytes[i] = binaryStr.charCodeAt(i);
+            if (!audioBuffer) {
+              const sharedCtx = (window.FishAudioEngine && window.FishAudioEngine.ctx && typeof window.FishAudioEngine.ctx.decodeAudioData === 'function')
+                ? window.FishAudioEngine.ctx
+                : null;
+              let decodeCtx = sharedCtx;
+              if (!decodeCtx) {
+                const AudioCtx = window.AudioContext || window.webkitAudioContext;
+                if (!AudioCtx) throw new Error('No AudioContext');
+                tempAudioCtx = new AudioCtx();
+                decodeCtx = tempAudioCtx;
               }
-              arrayBuffer = bytes.buffer;
-            } else {
-              const response = await fetch(audioSrc);
-              arrayBuffer = await response.arrayBuffer();
+
+              let arrayBuffer;
+              if (typeof audioSrc === 'string' && audioSrc.startsWith('data:')) {
+                const commaIdx = audioSrc.indexOf(',');
+                const base64Str = commaIdx !== -1 ? audioSrc.slice(commaIdx + 1) : audioSrc;
+                const binaryStr = atob(base64Str);
+                const len = binaryStr.length;
+                const bytes = new Uint8Array(len);
+                for (let i = 0; i < len; i++) {
+                  bytes[i] = binaryStr.charCodeAt(i);
+                }
+                arrayBuffer = bytes.buffer;
+              } else {
+                const response = await fetch(audioSrc);
+                arrayBuffer = await response.arrayBuffer();
+              }
+
+              audioBuffer = await decodeCtx.decodeAudioData(arrayBuffer);
+              // Seed decoded PCM AudioBuffer directly into FishAudioScheduler so Play is 0ms-ready without double decode
+              if (audioBuffer && window.FishAudioScheduler && typeof window.FishAudioScheduler.seedBuffer === 'function') {
+                window.FishAudioScheduler.seedBuffer(layer, audioBuffer);
+              }
             }
 
-            const audioBuffer = await audioCtx.decodeAudioData(arrayBuffer);
             const channelData = audioBuffer.getChannelData(0);
             const numBars = Math.max(300, Math.min(1200, Math.round((audioBuffer.duration || 10) * 40)));
             const step = Math.max(1, Math.floor(channelData.length / numBars));
@@ -5737,7 +5756,6 @@
 
             layer._waveformDecodeFailed = false;
             _audioWaveformPeaksCache.set(cacheKey, { peaks, isReal: true, ts: Date.now() });
-            try { if (audioCtx.state !== 'closed') audioCtx.close(); } catch (_) {}
             if (blobToRevoke) {
               try { URL.revokeObjectURL(blobToRevoke); } catch (_) {}
             }
@@ -5757,6 +5775,10 @@
             }
             return emptyPeaks;
           } finally {
+            if (tempAudioCtx) {
+              try { if (tempAudioCtx.state !== 'closed') tempAudioCtx.close(); } catch (_) {}
+              tempAudioCtx = null;
+            }
             _audioDecodingPromises.delete(cacheKey);
           }
         })();

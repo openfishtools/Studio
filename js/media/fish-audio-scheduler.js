@@ -46,6 +46,7 @@
       this.buffers = new Map();   // mediaKey -> { buffer, reversedBuffer, bytes, lastUsed }
       this.pending = new Map();   // mediaKey -> Promise
       this.failed = new Map();    // mediaKey -> failure timestamp (ms)
+      this._softFailed = new Map(); // mediaKey -> transient unhydrated failure timestamp (short retry)
       this.voices = new Map();    // voiceKey -> voice
       this.finished = new Set();  // voiceKeys that already played to their end in this run
       this.playing = false;
@@ -55,6 +56,7 @@
       this.playStartSec = 0;
       this.pps = 80;
       this._timer = null;
+      this._startSeq = 0;
       this._decodeQueue = [];
       this._decoding = false;
       const isMobile = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
@@ -188,11 +190,26 @@
       // Use a detached copy so the decoded buffer is never pinned on the project layer object
       const tmp = { id: layer.id, mediaId: layer.mediaId, name: layer.name, type: layer.type, dataUrl: layer.dataUrl };
       const blob = await this._getBlob(tmp);
-      if (!blob) throw new Error('blob unavailable');
+      if (!blob) {
+        const err = new Error('blob unavailable');
+        err._soft = true;
+        throw err;
+      }
       if (blob.size > this.maxFileBytes) throw new Error('file too large for in-memory decode');
 
       let buf = null;
-      if (typeof window.decodeAudioFromBlob === 'function') {
+      const sharedCtx = (window.FishAudioEngine && window.FishAudioEngine.ctx) ? window.FishAudioEngine.ctx : null;
+      // Prefer decoding on the shared AudioContext when already alive to avoid spawning/closing extra
+      // CoreAudio AudioContexts on macOS WKWebView (which causes hardware pipeline stalls).
+      if (sharedCtx && typeof sharedCtx.decodeAudioData === 'function') {
+        try {
+          const ab = await blob.arrayBuffer();
+          buf = await decodeWithCtx(sharedCtx, ab.slice(0));
+        } catch (_) {
+          buf = null;
+        }
+      }
+      if ((!buf || !buf.numberOfChannels) && typeof window.decodeAudioFromBlob === 'function') {
         try { buf = await window.decodeAudioFromBlob(blob); } catch (_) { buf = null; }
       }
       if (!buf || !buf.numberOfChannels) {
@@ -207,9 +224,34 @@
         }
       }
       if (!buf || !buf.numberOfChannels) throw new Error('decode failed');
-      const bytes = buf.length * buf.numberOfChannels * 4;
-      this.buffers.set(key, { buffer: buf, reversedBuffer: null, bytes, lastUsed: perfNow() });
+      this.seedBuffer(key, buf);
+    }
+
+    seedBuffer(layerOrKey, audioBuffer) {
+      const key = (typeof layerOrKey === 'string') ? layerOrKey : this.mediaKey(layerOrKey);
+      if (!key || !audioBuffer || !audioBuffer.numberOfChannels) return false;
+      const bytes = (audioBuffer.length || 0) * audioBuffer.numberOfChannels * 4;
+      this.buffers.set(key, { buffer: audioBuffer, reversedBuffer: null, bytes, lastUsed: perfNow() });
+      this.failed.delete(key);
+      if (this._softFailed) this._softFailed.delete(key);
       this._evict();
+      if (this.playing) {
+        this._tick();
+      }
+      return true;
+    }
+
+    clearFailed(layerOrKey = null) {
+      if (!layerOrKey) {
+        this.failed.clear();
+        if (this._softFailed) this._softFailed.clear();
+        return;
+      }
+      const key = (typeof layerOrKey === 'string') ? layerOrKey : this.mediaKey(layerOrKey);
+      if (key) {
+        this.failed.delete(key);
+        if (this._softFailed) this._softFailed.delete(key);
+      }
     }
 
     _getReversedBuffer(rec, ctx) {
@@ -286,6 +328,8 @@
         if (!key || this.buffers.has(key) || this.pending.has(key)) continue;
         const failedAt = this.failed.get(key);
         if (failedAt && (nowMs - failedAt) < 60000) continue;
+        const softFailedAt = this._softFailed ? this._softFailed.get(key) : 0;
+        if (softFailedAt && (nowMs - softFailedAt) < 1500) continue;
         if (this._decodeQueue.some(q => q.key === key)) continue;
         this._decodeQueue.push({ key, layer });
       }
@@ -299,7 +343,13 @@
       this._decoding = true;
       const p = this._decode(job.layer, job.key);
       this.pending.set(job.key, p);
-      p.catch(() => { this.failed.set(job.key, Date.now()); })
+      p.catch((err) => {
+        if (err && err._soft && this._softFailed) {
+          this._softFailed.set(job.key, Date.now());
+        } else {
+          this.failed.set(job.key, Date.now());
+        }
+      })
         .then(() => {
           this.pending.delete(job.key);
           this._decoding = false;
@@ -550,8 +600,16 @@
       if (!this.isEnabled()) return false;
       const ctx = this._ctx();
       if (!ctx) return false;
-      if (ctx.state === 'suspended') {
-        try { ctx.resume().catch(() => {}); } catch (_) {}
+      const seq = ++this._startSeq;
+      const wasSuspended = (ctx.state === 'suspended' || ctx.state === 'interrupted');
+      const startWallMs = perfNow();
+      const startCtxAtCall = ctx.currentTime;
+      const eng = window.FishAudioEngine;
+      if (eng && typeof eng._startKeepAlive === 'function') {
+        try { eng._startKeepAlive(); } catch (_) {}
+      }
+      if (eng && typeof eng._bumpKeepAliveIdle === 'function') {
+        try { eng._bumpKeepAliveIdle(); } catch (_) {}
       }
       this._stopVoices();
       this.pps = pixelsPerSecond || 80;
@@ -559,13 +617,39 @@
       this.anchorCtx = ctx.currentTime + START_LEAD_SEC;
       this.anchorSec = Math.max(0, Number(sec) || 0);
       this.playStartSec = this.anchorSec;
-      const eng = window.FishAudioEngine;
       if (eng && typeof eng.invalidateLayerCache === 'function') {
         eng.invalidateLayerCache();
       }
       this.playing = true;
       this.prefetch(layers);
       this._tick();
+      if (wasSuspended && typeof ctx.resume === 'function') {
+        try {
+          const resP = ctx.resume();
+          if (resP && typeof resP.then === 'function') {
+            resP.then(() => {
+              if (!this.playing || this._startSeq !== seq || ctx.state !== 'running') return;
+              if (eng && typeof eng._startKeepAlive === 'function') {
+                try { eng._startKeepAlive(); } catch (_) {}
+              }
+              const elapsedWallSec = (perfNow() - startWallMs) / 1000;
+              const ctxAdvancedSec = Math.max(0, ctx.currentTime - startCtxAtCall);
+              // On macOS WKWebView, waking a suspended AudioContext can stall ctx.currentTime while wall-clock
+              // playhead advances. Re-anchor cleanly once running so audio never plays behind the playhead.
+              if (elapsedWallSec > 0.035 && (elapsedWallSec - ctxAdvancedSec) > 0.03) {
+                const liveSec = (typeof window.activePlaybackSec === 'number' && isFinite(window.activePlaybackSec) && window.activePlaybackSec >= this.playStartSec)
+                  ? window.activePlaybackSec
+                  : (this.playStartSec + elapsedWallSec * this.rate);
+                this._stopVoices();
+                this.anchorCtx = ctx.currentTime + START_LEAD_SEC;
+                this.anchorSec = Math.max(0, liveSec);
+                this.playStartSec = this.anchorSec;
+                this._tick();
+              }
+            }).catch(() => {});
+          }
+        } catch (_) {}
+      }
       if (this._timer) clearInterval(this._timer);
       this._timer = setInterval(() => this._tick(), TICK_MS);
       return true;
@@ -614,6 +698,7 @@
     }
 
     stop() {
+      this._startSeq++;
       this.playing = false;
       if (this._timer) {
         clearInterval(this._timer);

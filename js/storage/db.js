@@ -1916,14 +1916,26 @@ window.FishDatabase = (function () {
     if (hydrateBlobs === undefined) hydrateBlobs = true;
     if (!projectId) return [];
 
-    var ns = getNativeStorage();
-    if (ns && typeof ns.listMedia === 'function') {
-      return await ns.listMedia(projectId, hydrateBlobs);
-    }
-
     var cacheKey = projectId + '_' + (hydrateBlobs ? '1' : '0');
     if (_inFlightProjectMedia.has(cacheKey)) {
       return _inFlightProjectMedia.get(cacheKey);
+    }
+
+    var ns = getNativeStorage();
+    if (ns && typeof ns.listMedia === 'function') {
+      var nativePromise = Promise.resolve().then(function () {
+        return ns.listMedia(projectId, hydrateBlobs);
+      });
+      _inFlightProjectMedia.set(cacheKey, nativePromise);
+      try {
+        return await nativePromise;
+      } finally {
+        setTimeout(function () {
+          if (_inFlightProjectMedia.get(cacheKey) === nativePromise) {
+            _inFlightProjectMedia.delete(cacheKey);
+          }
+        }, 500);
+      }
     }
 
     var queryPromise = (async function () {

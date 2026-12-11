@@ -18,9 +18,16 @@
       this.isUnlocked = false;
       this._gestureHandler = null;
       this._impulseCache = new Map();
+      this._keepAliveSource = null;
+      this._keepAliveGain = null;
+      this._keepAliveBuffer = null;
+      this._keepAliveIdleTimer = null;
+      this._keepAliveLifecycleBound = false;
+      this._stateChangeBound = false;
 
       this.suppressMediaSession = FishAudioEngine.suppressMediaSession;
       this._bindGestureUnlock();
+      this._bindKeepAliveLifecycle();
       FishAudioEngine.suppressMediaSession();
     }
 
@@ -49,6 +56,15 @@
       return false;
     }
 
+    _needsWebKitKeepAlive() {
+      if (typeof window !== 'undefined' && window.__OFT_NATIVE_APP__) return true;
+      if (typeof navigator !== 'undefined') {
+        const ua = navigator.userAgent || '';
+        return /^((?!chrome|android|crios|fxios).)*safari/i.test(ua);
+      }
+      return false;
+    }
+
     _ensureContext(e) {
       if (this.ctx) return true;
 
@@ -56,36 +72,175 @@
       if (!AudioCtx) return false;
 
       try {
-        this.ctx = new AudioCtx();
+        try {
+          this.ctx = new AudioCtx({ latencyHint: 'interactive' });
+        } catch (_) {
+          this.ctx = new AudioCtx();
+        }
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.setValueAtTime(1, this.ctx.currentTime);
         this.masterGain.connect(this.ctx.destination);
+        this._bindContextStateChange();
         return true;
       } catch (err) {
         return false;
       }
     }
 
+    _bindContextStateChange() {
+      if (!this.ctx || this._stateChangeBound) return;
+      if (typeof this.ctx.addEventListener !== 'function') return;
+      this._stateChangeBound = true;
+      this.ctx.addEventListener('statechange', () => {
+        if (!this.ctx) return;
+        if (this.ctx.state === 'running') {
+          this.isUnlocked = true;
+          this._flushPendingElements();
+          this._startKeepAlive();
+          this._bumpKeepAliveIdle();
+        } else if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+          this.isUnlocked = false;
+          this._stopKeepAlive();
+          this._bindGestureUnlock();
+        }
+      });
+    }
+
+    _startKeepAlive() {
+      if (!this._needsWebKitKeepAlive()) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      if (this._keepAliveSource) return;
+      if (typeof this.ctx.createBuffer !== 'function' || typeof this.ctx.createBufferSource !== 'function' || typeof this.ctx.createGain !== 'function') return;
+
+      try {
+        const sr = this.ctx.sampleRate || 48000;
+        if (!this._keepAliveBuffer || this._keepAliveBuffer.sampleRate !== sr) {
+          // 1-second zero-DC sub-quantization buffer (+/-1e-7 ≈ -140 dBFS, physically inaudible below 24-bit DAC noise floor)
+          // Prevents WebKit GPUProcess / RemoteAudioDestinationProxy from tearing down CoreAudio output between plays.
+          const len = Math.max(1024, Math.min(sr, 48000));
+          const buf = this.ctx.createBuffer(1, len, sr);
+          const ch = buf.getChannelData(0);
+          for (let i = 0; i < len; i++) {
+            ch[i] = (i & 1) ? 1e-7 : -1e-7;
+          }
+          this._keepAliveBuffer = buf;
+        }
+        const src = this.ctx.createBufferSource();
+        src.buffer = this._keepAliveBuffer;
+        src.loop = true;
+        const g = this.ctx.createGain();
+        g.gain.setValueAtTime(1, this.ctx.currentTime);
+        src.connect(g);
+        g.connect(this.ctx.destination);
+        src.start(0);
+        this._keepAliveSource = src;
+        this._keepAliveGain = g;
+      } catch (_) {
+        this._stopKeepAlive();
+      }
+    }
+
+    _stopKeepAlive() {
+      if (this._keepAliveIdleTimer) {
+        clearTimeout(this._keepAliveIdleTimer);
+        this._keepAliveIdleTimer = null;
+      }
+      if (this._keepAliveSource) {
+        try { this._keepAliveSource.stop(); } catch (_) {}
+        try { this._keepAliveSource.disconnect(); } catch (_) {}
+        this._keepAliveSource = null;
+      }
+      if (this._keepAliveGain) {
+        try { this._keepAliveGain.disconnect(); } catch (_) {}
+        this._keepAliveGain = null;
+      }
+    }
+
+    _bumpKeepAliveIdle() {
+      if (!this._needsWebKitKeepAlive()) return;
+      if (this._keepAliveIdleTimer) clearTimeout(this._keepAliveIdleTimer);
+      this._keepAliveIdleTimer = setTimeout(() => {
+        this._keepAliveIdleTimer = null;
+        const isPlaying = (typeof window !== 'undefined' && (window.isTimelinePlaying || (window.FishAudioScheduler && window.FishAudioScheduler.playing)));
+        if (!isPlaying) {
+          this._stopKeepAlive();
+        }
+      }, 180000);
+    }
+
+    _bindKeepAliveLifecycle() {
+      if (this._keepAliveLifecycleBound || typeof window === 'undefined') return;
+      this._keepAliveLifecycleBound = true;
+      if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', () => {
+          if (document.hidden) {
+            this._stopKeepAlive();
+          } else if (this.ctx && this._needsWebKitKeepAlive()) {
+            if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+              try { this.ctx.resume().catch(() => {}); } catch (_) {}
+            } else if (this.ctx.state === 'running') {
+              this._startKeepAlive();
+              this._bumpKeepAliveIdle();
+            }
+          }
+        }, { passive: true });
+      }
+      if (typeof window.addEventListener === 'function') {
+        window.addEventListener('focus', () => {
+          if (!this.ctx || !this._needsWebKitKeepAlive()) return;
+          if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+            try { this.ctx.resume().catch(() => {}); } catch (_) {}
+          } else if (this.ctx.state === 'running') {
+            this._startKeepAlive();
+            this._bumpKeepAliveIdle();
+          }
+        }, { passive: true });
+        window.addEventListener('pagehide', () => this._stopKeepAlive(), { passive: true });
+      }
+    }
+
+    wakeForPlayback(e) {
+      this.unlock(e);
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+          try { this.ctx.resume().catch(() => {}); } catch (_) {}
+        } else if (this.ctx.state === 'running') {
+          this._startKeepAlive();
+          this._bumpKeepAliveIdle();
+        }
+      }
+    }
+
     unlock(e) {
-      if (this.isUnlocked && this.ctx && this.ctx.state === 'running') return;
+      if (this.isUnlocked && this.ctx && this.ctx.state === 'running') {
+        this._startKeepAlive();
+        this._bumpKeepAliveIdle();
+        return;
+      }
       if (!this._ensureContext(e)) return;
 
-      if (this.ctx && this.ctx.state === 'suspended') {
+      if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
         this.ctx.resume().then(() => {
           if (this.ctx && this.ctx.state === 'running') {
             this.isUnlocked = true;
             this._flushPendingElements();
+            this._startKeepAlive();
+            this._bumpKeepAliveIdle();
             this._removeGestureListeners();
           }
         }).catch(() => {});
       } else if (this.ctx && this.ctx.state === 'running') {
         this.isUnlocked = true;
         this._flushPendingElements();
+        this._startKeepAlive();
+        this._bumpKeepAliveIdle();
         this._removeGestureListeners();
       }
     }
 
     _bindGestureUnlock() {
+      if (this._gestureHandler) return;
       this._gestureHandler = (e) => {
         if (!e || !e.isTrusted) return;
         if (e.type === 'keydown' && ['Shift', 'Control', 'Alt', 'Meta', 'Tab', 'CapsLock'].includes(e.key)) return;

@@ -6792,6 +6792,12 @@ function initTimelineOperations() {
           currentProjectState.layers.unshift(newLayer);
         }
         invalidatePreviewCacheForLayer(newLayer);
+        if ((newLayer.type === 'audio' || newLayer.type === 'video') && window.FishAudioScheduler && typeof window.FishAudioScheduler.prefetch === 'function') {
+          if (typeof window.FishAudioScheduler.clearFailed === 'function') {
+            window.FishAudioScheduler.clearFailed(newLayer);
+          }
+          window.FishAudioScheduler.prefetch(currentProjectState.layers);
+        }
         saveCurrentProjectLayers();
         renderTimelineLayers();
         redrawComposition();
@@ -6862,6 +6868,9 @@ function initTimelineOperations() {
 
         const playBtn = document.getElementById('editor-btn-play');
         if (playBtn) {
+          if (window.FishAudioEngine && typeof window.FishAudioEngine.wakeForPlayback === 'function') {
+            window.FishAudioEngine.wakeForPlayback(e);
+          }
           playBtn.click();
         }
       }, true); // STRICT CAPTURE PHASE!

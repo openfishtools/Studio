@@ -961,10 +961,30 @@ console.log('✓ Algoritma 5: Temporal Occupancy Partitioning, Virtual Void Cach
   assert.strictEqual(sched.voices.size, 0, 'stop() must release all voices');
   assert.strictEqual(sched.getTimelineSec(), null, 'Clock must report null when stopped');
 
+  // 7. seedBuffer() populates cache immediately and clears prior failed state
+  sched.failed.set('med_seeded', Date.now());
+  const seededBuf = mockCtx.createBuffer(1, 1000, 100);
+  const seedLayer = { id: 'aud_seed', type: 'audio', mediaId: 'med_seeded', startSec: 0, durationSec: 5 };
+  assert.strictEqual(sched.handles(seedLayer), false, 'Unseeded clip must not be handled yet');
+  assert.strictEqual(sched.seedBuffer(seedLayer, seededBuf), true, 'seedBuffer must accept valid AudioBuffer');
+  assert.strictEqual(sched.handles(seedLayer), true, 'Seeded clip must immediately be handled by scheduler');
+  assert.strictEqual(sched.failed.has('med_seeded'), false, 'seedBuffer must clear stale failed status');
+
+  // 8. WebKit/Standalone silent keep-alive lifecycle (starts when running on native app, stops cleanly)
+  const prevNativeFlag = global.window.__OFT_NATIVE_APP__;
+  global.window.__OFT_NATIVE_APP__ = true;
+  mockCtx.sampleRate = 48000;
+  realEngine._startKeepAlive();
+  assert(realEngine._keepAliveSource, 'WebKit/Standalone keep-alive source must start when AudioContext is running');
+  assert.strictEqual(realEngine._keepAliveSource.loop, true, 'Keep-alive buffer source must loop seamlessly');
+  realEngine._stopKeepAlive();
+  assert.strictEqual(realEngine._keepAliveSource, null, 'Keep-alive source must stop and release cleanly');
+  global.window.__OFT_NATIVE_APP__ = prevNativeFlag;
+
   global.window.FishAudioEngine = savedEngine;
   global.localStorage = savedLS;
   global.window.currentProjectState = savedPS;
-  console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, AudioContext clock, rate continuity, seek, stop).');
+  console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, seedBuffer, WebKit keep-alive, AudioContext clock, rate continuity, seek, stop).');
 }
 
 // Test: Legacy pre-v0.8.6 precomp 3D/AO/Environment/MotionBlur auto-migration (FishDatabase.migrateLegacyPrecompSettings)

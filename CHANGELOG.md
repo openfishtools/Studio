@@ -5,6 +5,17 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.4] - 2026-12-11
+
+### Improved
+- **Preview Cache & Playback WebKit**: Cold-cache kini memakai encoder JPEG hardware-accelerated, skip hashing konten saat playback, batas antrian GPU lebih ringan, serta throttle 120Hz ProMotion lebih stabil.
+- **Instant Audio Prefetch**: Waveform dan `FishAudioScheduler` kini berbagi `AudioBuffer` tanpa decode ganda, langsung prefetch saat load/tambah layer, dan deduplikasi pembacaan media paralel di Standalone.
+
+### Fixed
+- **Standalone Audio Playback Delay**: `AudioContext` kini memakai `latencyHint: 'interactive'`, silent keep-alive untuk WKWebView (`GPUProcess`), pre-wake saat `pointerdown`/Space, re-anchor saat `resume()`, dan `preload="auto"` pada fallback `<audio>`.
+- **Legacy Precomp 3D & AO**: Migrasi otomatis pengaturan Advance 3D, Ambient Occlusion, Environment Map, dan Motion Blur pada precomp proyek `.ofts` lama.
+- **Effect Persistence on Load**: Efek yang belum selesai dimuat tidak lagi hilang saat project dibuka dan otomatis dipulihkan dari snapshot.
+
 ## [0.9.3] - 2026-12-10
 
 ### Added
