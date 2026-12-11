@@ -38,15 +38,12 @@
           if (fx.name === 'Open Mac' || !fx.name) fx.name = 'Fluid Fish';
         }
       });
-      if (window.FishEffectsRegistry && typeof window.FishEffectsRegistry.get === 'function' && typeof window.FishEffectsRegistry.getAll === 'function' && window.FishEffectsRegistry.getAll().length > 0) {
-        layer.effects = layer.effects.filter(fx => {
-          if (!fx || !fx.type) return false;
-          if (fx.type === 'slider-control' || fx.type === 'slider' || fx.type === 'angle-control' || fx.type === 'point-control' || fx.type === 'color-control' || fx.type === 'checkbox-control') {
-            return true;
-          }
-          return !!window.FishEffectsRegistry.get(fx.type);
-        });
-      }
+      // Filter out malformed entries lacking a valid effect type,
+      // but never drop effects whose definition hasn't finished loading yet
+      // (effects/loader.js loads modular effects asynchronously in alphabetical order,
+      // so later effects like tile/tint/transform/vignette/warp may not be registered
+      // yet when ensureLayerEffects() runs during project load) or custom/extension effects.
+      layer.effects = layer.effects.filter(fx => !!(fx && typeof fx === 'object' && typeof fx.type === 'string' && fx.type.trim().length > 0));
       const seenIds = new Set();
       layer.effects.forEach((fx, i) => {
         if (!fx.id || seenIds.has(fx.id)) {

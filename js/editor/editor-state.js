@@ -2109,9 +2109,13 @@
               }
               const dbFx = Array.isArray(dbL.effects) ? dbL.effects : [];
               const snapFx = Array.isArray(snapL.effects) ? snapL.effects : [];
+              if (snapFx.length > dbFx.length) {
+                shouldRestore = true;
+                break;
+              }
               for (let j = 0; j < Math.min(dbFx.length, snapFx.length); j++) {
-                const dbKeys = Object.keys(dbFx[j]).length;
-                const snapKeys = Object.keys(snapFx[j]).length;
+                const dbKeys = Object.keys(dbFx[j] || {}).length;
+                const snapKeys = Object.keys(snapFx[j] || {}).length;
                 if (snapKeys > dbKeys) {
                   shouldRestore = true;
                   break;
