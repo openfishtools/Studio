@@ -1101,10 +1101,109 @@ console.log('✓ Algoritma 5: Temporal Occupancy Partitioning, Virtual Void Cach
     global.window.getOrLoadLayerMedia = savedGetMedia;
   }
 
+  // 13. macOS WKWebView post-lag latency bloat detection & clean AudioContext reset on next Play
+  {
+    const prevNativeFlag13 = global.window.__OFT_NATIVE_APP__;
+    global.window.__OFT_NATIVE_APP__ = true;
+    const savedAudioCtxCtor = global.window.AudioContext;
+    const savedEnsureCtx = realEngine._ensureContext;
+    let bloatedClosed = false;
+    let freshCreatedCount = 0;
+    const makeFreshCtx = () => {
+      freshCreatedCount++;
+      const c = {
+        state: 'running',
+        currentTime: 0.1,
+        sampleRate: 48000,
+        baseLatency: 0.01,
+        outputLatency: 0.015,
+        destination: {},
+        getOutputTimestamp() { return { contextTime: Math.max(0, c.currentTime - 0.02), performanceTime: 1000 }; },
+        addEventListener() {},
+        resume() { c.state = 'running'; return Promise.resolve(); },
+        close() { c.state = 'closed'; return Promise.resolve(); },
+        createGain() { return { gain: mockParam(), connect() {}, disconnect() {} }; },
+        createBuffer(ch, len, sr) {
+          const data = Array.from({ length: ch }, () => new Float32Array(len));
+          return { numberOfChannels: ch, length: len, sampleRate: sr, duration: len / sr, getChannelData: (i) => data[i] };
+        },
+        createBufferSource() {
+          return {
+            buffer: null,
+            loop: false,
+            playbackRate: mockParam(),
+            connect() {},
+            disconnect() {},
+            start() {},
+            stop() {}
+          };
+        }
+      };
+      return c;
+    };
+
+    const bloatedCtx = makeFreshCtx();
+    bloatedCtx.close = () => { bloatedClosed = true; bloatedCtx.state = 'closed'; return Promise.resolve(); };
+    freshCreatedCount = 0;
+
+    let latestFresh = null;
+    global.window.AudioContext = function () {
+      latestFresh = makeFreshCtx();
+      return latestFresh;
+    };
+    delete realEngine._ensureContext;
+    realEngine.ctx = bloatedCtx;
+    realEngine.masterGain = { gain: mockParam(), connect() {}, disconnect() {} };
+    realEngine._lastLatencyResetWallMs = 0;
+    realEngine._needsLatencyReset = false;
+    realEngine._resetHealthTracking();
+    realEngine._startKeepAlive();
+    assert(realEngine._keepAliveSource, 'Keep-alive must be active before lag spike');
+
+    // Simulate severe lag spike (>= 300ms hitch)
+    const flagged = realEngine.reportLagSpike(420, 'heavy-stall');
+    assert.strictEqual(flagged, true, 'Severe lag spike (>=300ms) must mark AudioContext for latency reset');
+    // Pause releases bloated keep-alive
+    realEngine.pauseAll();
+    assert.strictEqual(realEngine._keepAliveSource, null, 'pauseAll() must stop bloated keep-alive when latency reset is pending');
+
+    // Next Play (sched.start) must swap in a fresh low-latency AudioContext cleanly
+    global.window.currentProjectState = { layers: [audLayer] };
+    realEngine.invalidateLayerCache();
+    sched.start([audLayer], 3.0, 80, 1);
+    assert.strictEqual(bloatedClosed, true, 'Next Play after severe lag must close the bloated AudioContext');
+    assert.strictEqual(freshCreatedCount, 1, 'Next Play must create exactly one fresh AudioContext');
+    assert.strictEqual(realEngine.ctx, latestFresh, 'Engine must now run on the fresh AudioContext');
+    assert.strictEqual(realEngine._needsLatencyReset, false, 'Pending latency reset flag must be cleared after recovery');
+    sched.stop();
+
+    // Baseline-relative outputLatency check: constant Bluetooth latency (0.18s) must NOT false-trigger,
+    // while +0.09s jump above baseline MUST trigger.
+    const btCtx = makeFreshCtx();
+    btCtx.outputLatency = 0.18;
+    btCtx.currentTime = 1.0;
+    realEngine.ctx = btCtx;
+    realEngine._resetHealthTracking();
+    realEngine._needsLatencyReset = false;
+    realEngine.checkContextHealth();
+    assert.strictEqual(realEngine._needsLatencyReset, false, 'Steady Bluetooth baseline latency must not false-trigger reset');
+    btCtx.outputLatency = 0.27; // +90ms bloat
+    realEngine.checkContextHealth();
+    assert.strictEqual(realEngine._needsLatencyReset, true, 'Relative +90ms outputLatency bloat must trigger reset');
+
+    realEngine._stopKeepAlive();
+    realEngine._ensureContext = savedEnsureCtx;
+    realEngine.ctx = mockCtx;
+    mockCtx.state = 'running';
+    realEngine._needsLatencyReset = false;
+    global.window.AudioContext = savedAudioCtxCtor;
+    global.window.__OFT_NATIVE_APP__ = prevNativeFlag13;
+  }
+
   global.window.FishAudioEngine = savedEngine;
   global.localStorage = savedLS;
   global.window.currentProjectState = savedPS;
-  console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, seedBuffer, WebKit keep-alive, scrub-mute safety, zombie-clock auto-recovery, MediaElementSource preservation, AudioContext clock, rate continuity, seek, stop).');
+  console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, seedBuffer, WebKit keep-alive, scrub-mute safety, zombie-clock auto-recovery, post-lag latency-bloat auto-reset, MediaElementSource preservation, AudioContext clock, rate continuity, seek, stop).');
 }
 
 // Test: Legacy pre-v0.8.6 precomp 3D/AO/Environment/MotionBlur auto-migration (FishDatabase.migrateLegacyPrecompSettings)

@@ -3096,6 +3096,12 @@
         }
         lastTime = timestamp;
 
+        // Report severe frame hitches/stalls to FishAudioEngine so macOS WKWebView resets
+        // any bloated CoreAudio/RemoteAudioDestinationProxy buffer on next Play.
+        if (!isFirstTick && rawDeltaSec >= 0.14 && window.FishAudioEngine && typeof window.FishAudioEngine.reportLagSpike === 'function') {
+          window.FishAudioEngine.reportLagSpike(rawDeltaSec * 1000, rawDeltaSec > 1.0 ? 'heavy-stall' : 'frame-hitch');
+        }
+
         // Background tab throttling protection: reset anchor if tab was backgrounded > 1s
         if (rawDeltaSec > 1.0) {
           playAnimationId = requestAnimationFrame(stepPlay);

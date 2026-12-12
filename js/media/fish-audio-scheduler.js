@@ -709,6 +709,9 @@
       if (eng && typeof eng.ensureAudible === 'function') {
         try { eng.ensureAudible(); } catch (_) {}
       }
+      if (eng && typeof eng.consumeLatencyResetIfNeeded === 'function') {
+        try { eng.consumeLatencyResetIfNeeded('start'); } catch (_) {}
+      }
       let ctx = this._ctx();
       if (ctx && ctx.state === 'closed' && eng && typeof eng.recoverContext === 'function') {
         ctx = eng.recoverContext('closed-on-start');
@@ -891,6 +894,11 @@
           this._clockWatchWallMs = nowWall;
           this._clockWatchCtxTime = curCtxTime;
         } else if (Math.abs(curCtxTime - this._clockWatchCtxTime) >= 0.001) {
+          const dtWall = (nowWall - this._clockWatchWallMs) / 1000;
+          const dtCtx = curCtxTime - this._clockWatchCtxTime;
+          if (dtWall >= 0.25 && dtWall <= 5.0 && (dtWall - dtCtx) >= 0.08 && eng && typeof eng.markLatencyResetNeeded === 'function') {
+            eng.markLatencyResetNeeded('playback-clock-slip');
+          }
           this._clockWatchWallMs = nowWall;
           this._clockWatchCtxTime = curCtxTime;
           this._recoverAttempts = 0;

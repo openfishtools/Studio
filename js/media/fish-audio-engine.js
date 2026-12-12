@@ -24,6 +24,16 @@
       this._keepAliveIdleTimer = null;
       this._keepAliveLifecycleBound = false;
       this._stateChangeBound = false;
+      this._needsLatencyReset = false;
+      this._latencyResetReason = '';
+      this._lastLatencyResetWallMs = 0;
+      this._baselineLatencySec = null;
+      this._baselineQueueDelaySec = null;
+      this._healthTimer = null;
+      this._healthLastWallMs = 0;
+      this._healthLastCtxTime = 0;
+      this._lagSpikeCount = 0;
+      this._lastLagSpikeWallMs = 0;
 
       this.suppressMediaSession = FishAudioEngine.suppressMediaSession;
       this._bindGestureUnlock();
@@ -65,6 +75,166 @@
       return false;
     }
 
+    _perfNow() {
+      return (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
+    }
+
+    _resetHealthTracking() {
+      this._baselineLatencySec = null;
+      this._baselineQueueDelaySec = null;
+      this._healthLastWallMs = 0;
+      this._healthLastCtxTime = 0;
+      this._lagSpikeCount = 0;
+      this._lastLagSpikeWallMs = 0;
+    }
+
+    _measureContextLatency(ctx) {
+      if (!ctx) return { totalLatencySec: 0, queueDelaySec: null };
+      const totalLatencySec = Math.max(0, (Number(ctx.outputLatency) || 0) + (Number(ctx.baseLatency) || 0));
+      let queueDelaySec = null;
+      if (typeof ctx.getOutputTimestamp === 'function') {
+        try {
+          const ts = ctx.getOutputTimestamp();
+          if (ts && Number.isFinite(ts.contextTime) && ts.contextTime > 0 && Number.isFinite(ctx.currentTime)) {
+            queueDelaySec = Math.max(0, ctx.currentTime - ts.contextTime);
+          }
+        } catch (_) {}
+      }
+      return { totalLatencySec, queueDelaySec };
+    }
+
+    markLatencyResetNeeded(reason = 'lag-detected') {
+      if (!this._needsWebKitKeepAlive()) return false;
+      if (!this.ctx || this.ctx.state === 'closed') return false;
+      if (this.sources && this.sources.size > 0) return false;
+      this._needsLatencyReset = true;
+      this._latencyResetReason = String(reason || 'lag-detected');
+      return true;
+    }
+
+    reportLagSpike(hitchMs, reason = 'playback-lag') {
+      if (!this._needsWebKitKeepAlive()) return false;
+      if (!this.ctx || this.ctx.state !== 'running') return false;
+      const ms = Number(hitchMs) || 0;
+      if (ms < 140) return false;
+      const now = this._perfNow();
+      if (ms >= 300) {
+        return this.markLatencyResetNeeded(reason || 'severe-hitch');
+      }
+      if (now - this._lastLagSpikeWallMs > 3000) {
+        this._lagSpikeCount = 0;
+      }
+      this._lagSpikeCount++;
+      this._lastLagSpikeWallMs = now;
+      if (this._lagSpikeCount >= 3) {
+        return this.markLatencyResetNeeded(reason || 'sustained-lag');
+      }
+      return false;
+    }
+
+    checkContextHealth() {
+      if (!this._needsWebKitKeepAlive() || !this.ctx || this.ctx.state !== 'running') {
+        this._healthLastWallMs = 0;
+        this._healthLastCtxTime = 0;
+        return false;
+      }
+      if (typeof document !== 'undefined' && document.hidden) {
+        this._healthLastWallMs = 0;
+        this._healthLastCtxTime = 0;
+        return false;
+      }
+
+      const ctx = this.ctx;
+      const nowWall = this._perfNow();
+      const curCtx = Number(ctx.currentTime) || 0;
+      const { totalLatencySec, queueDelaySec } = this._measureContextLatency(ctx);
+
+      if (curCtx > 0.05 || totalLatencySec > 0) {
+        if (this._baselineLatencySec === null) {
+          this._baselineLatencySec = totalLatencySec;
+        } else if (totalLatencySec < this._baselineLatencySec) {
+          this._baselineLatencySec = totalLatencySec;
+        } else if ((totalLatencySec - this._baselineLatencySec) >= 0.06) {
+          this.markLatencyResetNeeded('output-latency-bloat');
+        }
+      }
+
+      if (queueDelaySec !== null) {
+        if (this._baselineQueueDelaySec === null) {
+          this._baselineQueueDelaySec = queueDelaySec;
+        } else if (queueDelaySec < this._baselineQueueDelaySec) {
+          this._baselineQueueDelaySec = queueDelaySec;
+        } else if ((queueDelaySec - this._baselineQueueDelaySec) >= 0.06) {
+          this.markLatencyResetNeeded('output-queue-bloat');
+        }
+        if (queueDelaySec >= 0.35) {
+          this.markLatencyResetNeeded('output-queue-high');
+        }
+      }
+
+      if (this._healthLastWallMs > 0) {
+        const dtWall = (nowWall - this._healthLastWallMs) / 1000;
+        const dtCtx = curCtx - this._healthLastCtxTime;
+        if (dtWall >= 1.35) {
+          this.markLatencyResetNeeded('main-thread-stall');
+        } else if (dtWall >= 0.25 && dtWall <= 5.0 && (dtWall - dtCtx) >= 0.08) {
+          this.markLatencyResetNeeded('audio-clock-slip');
+        }
+      }
+
+      this._healthLastWallMs = nowWall;
+      this._healthLastCtxTime = curCtx;
+      return this._needsLatencyReset;
+    }
+
+    consumeLatencyResetIfNeeded(trigger = 'play') {
+      if (!this._needsWebKitKeepAlive() || !this.ctx || this.ctx.state === 'closed') {
+        this._needsLatencyReset = false;
+        return false;
+      }
+      this.checkContextHealth();
+      if (!this._needsLatencyReset) return false;
+      if (this.sources && this.sources.size > 0) {
+        this._needsLatencyReset = false;
+        return false;
+      }
+      const now = this._perfNow();
+      if (this._lastLatencyResetWallMs && (now - this._lastLatencyResetWallMs) < 2000) {
+        this._needsLatencyReset = false;
+        return false;
+      }
+      const reason = this._latencyResetReason || trigger || 'lag-detected';
+      this._needsLatencyReset = false;
+      this._latencyResetReason = '';
+      this._lastLatencyResetWallMs = now;
+      this.recoverContext('latency-reset-' + reason);
+      return true;
+    }
+
+    _startHealthMonitor() {
+      if (!this._needsWebKitKeepAlive()) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (!this.ctx || this.ctx.state !== 'running') return;
+      if (this._healthTimer) return;
+      this._healthLastWallMs = this._perfNow();
+      this._healthLastCtxTime = Number(this.ctx.currentTime) || 0;
+      this._healthTimer = setInterval(() => {
+        this.checkContextHealth();
+      }, 1000);
+      if (this._healthTimer && typeof this._healthTimer.unref === 'function') {
+        try { this._healthTimer.unref(); } catch (_) {}
+      }
+    }
+
+    _stopHealthMonitor() {
+      if (this._healthTimer) {
+        clearInterval(this._healthTimer);
+        this._healthTimer = null;
+      }
+      this._healthLastWallMs = 0;
+      this._healthLastCtxTime = 0;
+    }
+
     _ensureContext(e) {
       if (this.ctx && this.ctx.state !== 'closed') return true;
       if (this.ctx && this.ctx.state === 'closed') {
@@ -90,6 +260,7 @@
         this.masterGain = this.ctx.createGain();
         this.masterGain.gain.setValueAtTime(1, this.ctx.currentTime || 0);
         this.masterGain.connect(this.ctx.destination);
+        this._resetHealthTracking();
         this._bindContextStateChange();
         return true;
       } catch (err) {
@@ -142,6 +313,9 @@
       try {
         const oldCtx = this.ctx;
         this._stopKeepAlive();
+        this._resetHealthTracking();
+        this._needsLatencyReset = false;
+        this._latencyResetReason = '';
         this.ctx = null;
         this.masterGain = null;
         this._keepAliveBuffer = null;
@@ -219,12 +393,14 @@
         src.start(0);
         this._keepAliveSource = src;
         this._keepAliveGain = g;
+        this._startHealthMonitor();
       } catch (_) {
         this._stopKeepAlive();
       }
     }
 
     _stopKeepAlive() {
+      this._stopHealthMonitor();
       if (this._keepAliveIdleTimer) {
         clearTimeout(this._keepAliveIdleTimer);
         this._keepAliveIdleTimer = null;
@@ -287,6 +463,8 @@
       this.ensureAudible();
       if (this.ctx && this.ctx.state === 'closed') {
         this.recoverContext('closed-at-wake');
+      } else if (typeof window === 'undefined' || !window.isTimelinePlaying) {
+        this.consumeLatencyResetIfNeeded('wake');
       }
       this.unlock(e);
       if (this.ctx) {
@@ -1314,6 +1492,10 @@
       this._masterAudioElement = null;
       if (!window.isTimelineScrubbing) {
         this.ensureAudible();
+      }
+      if (this._needsLatencyReset && this._needsWebKitKeepAlive()) {
+        // Release the bloated CoreAudio keep-alive stream on pause so the next Play starts on a fresh context
+        this._stopKeepAlive();
       }
       FishAudioEngine.suppressMediaSession();
     }
