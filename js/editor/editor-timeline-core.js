@@ -1077,6 +1077,12 @@
       }
       window.updateTimeBadgeBeatmarkState = updateTimeBadgeBeatmarkState;
 
+      function isDesktopTimelineLayout() {
+        return (_cachedIsDesktop !== null)
+          ? _cachedIsDesktop
+          : (_cachedIsDesktop = Boolean(document.querySelector('.desktop-workstation, .desktop-viewport')));
+      }
+
       function getMarkerNameForTime(bm) {
         const markerNames = (currentProjectState && currentProjectState.markerNames) ||
                             (window.currentProjectState && window.currentProjectState.markerNames) || {};
@@ -1089,6 +1095,33 @@
         const key = Object.keys(markerNames).find(k => Math.abs(parseFloat(k) - timeVal) <= tolerance);
         if (key && markerNames[key]) return markerNames[key];
         return '';
+      }
+
+      function setMarkerNameForTime(bm, rawName) {
+        const timeVal = parseFloat(bm);
+        if (isNaN(timeVal)) return;
+        const fps = (typeof getProjectFps === 'function') ? getProjectFps() : (parseInt(currentProjectState?.fps, 10) || window.currentTimelineFps || currentFps || 60);
+        const tolerance = 0.5 / fps;
+        if (!currentProjectState.markerNames || typeof currentProjectState.markerNames !== 'object') {
+          currentProjectState.markerNames = {};
+        }
+        const map = currentProjectState.markerNames;
+        Object.keys(map).forEach(k => {
+          if (k === String(timeVal) || Math.abs(parseFloat(k) - timeVal) <= tolerance) {
+            delete map[k];
+          }
+        });
+        const cleanName = typeof rawName === 'string' ? rawName.trim() : '';
+        if (cleanName) {
+          map[String(timeVal)] = cleanName;
+        }
+        if (window.currentProjectState && window.currentProjectState !== currentProjectState) {
+          window.currentProjectState.markerNames = { ...map };
+        }
+      }
+
+      function deleteMarkerNameForTime(bm) {
+        setMarkerNameForTime(bm, '');
       }
 
       // After Effects-style pentagon/shield pin SVG — matches drawAeMarkerPinPath in interface-export-renderer.js 1:1
@@ -1110,10 +1143,7 @@
       }, { passive: true });
 
       function updateBeatmarksBadgeAvoidance() {
-        const isDesktop = (_cachedIsDesktop !== null)
-          ? _cachedIsDesktop
-          : (_cachedIsDesktop = Boolean(document.querySelector('.desktop-workstation, .desktop-viewport')));
-        if (isDesktop) return;
+        if (isDesktopTimelineLayout()) return;
 
         if (!_cachedRulerBeatmarksEl || !_cachedRulerBeatmarksEl.isConnected) {
           _cachedRulerBeatmarksEl = rulerTrack ? rulerTrack.querySelector('#timeline-ruler-beatmarks') : null;
@@ -1161,6 +1191,11 @@
             pin._lastDodgeY = dy;
             pin.style.transform = dy > 0 ? `translate3d(0, ${dy}px, 0)` : '';
           }
+          const label = el.querySelector('.timeline-beatmark-label');
+          if (label && label._lastDodgeY !== dy) {
+            label._lastDodgeY = dy;
+            label.style.transform = dy > 0 ? `translate3d(0, ${dy}px, 0)` : '';
+          }
         }
       }
 
@@ -1169,6 +1204,8 @@
         const timeStr = formatTimecode(Math.round(bm * 1000));
         const name = getMarkerNameForTime(bm);
         const isNamed = !!name;
+        const isDesktop = isDesktopTimelineLayout();
+        const hintText = isDesktop ? 'Hold to move, tap to edit' : 'Tap to seek, right-click or hold to edit';
         const item = document.createElement('div');
         item.className = `timeline-beatmark-item ${isNamed ? '' : 'is-beatmark'}`;
         item.dataset.time = String(bm);
@@ -1176,24 +1213,64 @@
         item._leftPx = leftPx;
 
         const pinSvg = getAeMarkerPinSvg();
+        item.innerHTML = `
+          <div class="timeline-beatmark-pin">${pinSvg}</div>
+          <div class="timeline-beatmark-stem"></div>
+        `;
         if (isNamed) {
-          item.title = `Marker: ${name} (${Number(bm).toFixed(2)}s) — Hold to move, tap to edit`;
+          item.title = `Marker: ${name} (${Number(bm).toFixed(2)}s) — ${hintText}`;
           item.setAttribute('aria-label', `Marker ${name} at ${timeStr}`);
-          item.innerHTML = `
-            <div class="timeline-beatmark-pin">${pinSvg}</div>
-            <div class="timeline-beatmark-stem"></div>
-            <span class="timeline-beatmark-label">${name}</span>
-          `;
+          const labelEl = document.createElement('span');
+          labelEl.className = 'timeline-beatmark-label';
+          labelEl.textContent = name;
+          item.appendChild(labelEl);
         } else {
-          item.title = `Beatmark: ${Number(bm).toFixed(2)}s — Hold to move, tap to edit`;
+          item.title = `Beatmark: ${Number(bm).toFixed(2)}s — ${hintText}`;
           item.setAttribute('aria-label', `Beatmark at ${timeStr}`);
-          item.innerHTML = `
-            <div class="timeline-beatmark-pin">${pinSvg}</div>
-            <div class="timeline-beatmark-stem"></div>
-          `;
         }
         return item;
       }
+
+      function syncTimelineMarkerLabels() {
+        const isDesktop = isDesktopTimelineLayout();
+        const hintText = isDesktop ? 'Hold to move, tap to edit' : 'Tap to seek, right-click or hold to edit';
+        const items = rulerTrack ? rulerTrack.querySelectorAll('.timeline-beatmark-item') : document.querySelectorAll('.timeline-beatmark-item');
+        items.forEach(item => {
+          const timeVal = parseFloat(item.dataset.time);
+          if (isNaN(timeVal)) return;
+          const name = getMarkerNameForTime(timeVal);
+          const timeStr = formatTimecode(Math.round(timeVal * 1000));
+          let labelEl = item.querySelector('.timeline-beatmark-label');
+          const layerLine = layersTrack
+            ? (layersTrack.querySelector(`.timeline-layers-beatmark-line[data-time="${item.dataset.time}"]`) ||
+               layersTrack.querySelector(`.timeline-layers-beatmark-line[data-time="${timeVal}"]`))
+            : null;
+
+          if (name) {
+            item.classList.remove('is-beatmark');
+            if (layerLine) layerLine.classList.remove('is-beatmark');
+            if (!labelEl) {
+              labelEl = document.createElement('span');
+              labelEl.className = 'timeline-beatmark-label';
+              item.appendChild(labelEl);
+            }
+            labelEl.textContent = name;
+            item.title = `Marker: ${name} (${timeVal.toFixed(2)}s) — ${hintText}`;
+            item.setAttribute('aria-label', `Marker ${name} at ${timeStr}`);
+          } else {
+            item.classList.add('is-beatmark');
+            if (layerLine) layerLine.classList.add('is-beatmark');
+            if (labelEl) labelEl.remove();
+            item.title = `Beatmark: ${timeVal.toFixed(2)}s — ${hintText}`;
+            item.setAttribute('aria-label', `Beatmark at ${timeStr}`);
+          }
+        });
+        updateBeatmarksBadgeAvoidance();
+        if (typeof window.syncDesktopMarkerLabels === 'function') {
+          window.syncDesktopMarkerLabels();
+        }
+      }
+      window.syncTimelineMarkerLabels = syncTimelineMarkerLabels;
 
       function createBeatmarkLineEl(bm, pps) {
         const leftPx = Math.round(bm * pps);
@@ -1282,6 +1359,9 @@
             const prj = await window.FishDatabase.getProject(currentProjectState.id);
             if (prj) {
               prj.beatmarks = Array.isArray(currentProjectState.beatmarks) ? [...currentProjectState.beatmarks] : [];
+              prj.markerNames = (currentProjectState.markerNames && typeof currentProjectState.markerNames === 'object')
+                ? { ...currentProjectState.markerNames }
+                : {};
               await window.FishDatabase.saveProject(prj);
             }
           } catch (_) {}
@@ -1326,6 +1406,7 @@
           }
           // Playhead is at beatmark and user toggles while paused -> delete it
           const removed = currentProjectState.beatmarks.splice(existingIdx, 1)[0];
+          deleteMarkerNameForTime(removed);
           const rulerBm = rulerTrack.querySelector(`.timeline-beatmark-item[data-time="${removed}"]`);
           if (rulerBm) rulerBm.remove();
           const layerLine = layersTrack.querySelector(`.timeline-layers-beatmark-line[data-time="${removed}"]`);
@@ -1380,22 +1461,133 @@
         const idx = currentProjectState.beatmarks.findIndex(b => Math.abs(b - sec) <= tolerance);
         if (idx !== -1) {
           const removed = currentProjectState.beatmarks.splice(idx, 1)[0];
+          deleteMarkerNameForTime(removed);
           const rulerBm = rulerTrack.querySelector(`.timeline-beatmark-item[data-time="${removed}"]`);
           if (rulerBm) rulerBm.remove();
           const layerLine = layersTrack.querySelector(`.timeline-layers-beatmark-line[data-time="${removed}"]`);
           if (layerLine) layerLine.remove();
           if (!rulerBm || !layerLine) renderTimelineBeatmarks();
           updateTimeBadgeBeatmarkState();
-          if (typeof window.syncDesktopMarkerLabels === 'function') {
-            window.syncDesktopMarkerLabels();
-          }
+          syncTimelineMarkerLabels();
           if (window.UndoRedoManager && !window.UndoRedoManager.isApplying) {
             window.UndoRedoManager.recordSnapshot();
           }
-          saveCurrentProjectBeatmarks();
+          saveCurrentProjectBeatmarks(true);
         }
       }
       window.deleteBeatmark = deleteBeatmark;
+
+      // Shared Beatmark / Marker Naming Popover Controller (Mobile & Desktop)
+      let activeEditingBeatmarkTime = null;
+      let activeBeatmarkNameDirty = false;
+
+      function commitActiveBeatmarkRename() {
+        if (!activeBeatmarkNameDirty) return;
+        activeBeatmarkNameDirty = false;
+        saveCurrentProjectBeatmarks(true);
+        if (window.UndoRedoManager && !window.UndoRedoManager.isApplying) {
+          window.UndoRedoManager.recordSnapshot();
+        }
+      }
+
+      function bindBeatmarkPopoverControls() {
+        if (window.FishEditorPopoversUI && typeof window.FishEditorPopoversUI.ensureMounted === 'function') {
+          window.FishEditorPopoversUI.ensureMounted();
+        }
+        const popover = document.getElementById('popover-beatmark-details');
+        const popoverForm = document.getElementById('beatmark-popover-form');
+        const popoverInput = document.getElementById('beatmark-popover-name');
+        const popoverDelete = document.getElementById('beatmark-popover-delete');
+
+        if (popover && !popover._boundBeatmarkClose) {
+          popover._boundBeatmarkClose = true;
+          popover.addEventListener('popover:close', () => {
+            commitActiveBeatmarkRename();
+            activeEditingBeatmarkTime = null;
+          });
+        }
+
+        if (popoverForm && !popoverForm._bound) {
+          popoverForm._bound = true;
+          popoverForm.addEventListener('submit', (e) => {
+            e.preventDefault();
+            commitActiveBeatmarkRename();
+            if (window.Popover) window.Popover.close();
+          });
+        }
+
+        if (popoverInput && !popoverInput._bound) {
+          popoverInput._bound = true;
+          popoverInput.addEventListener('input', () => {
+            if (activeEditingBeatmarkTime === null) return;
+            setMarkerNameForTime(activeEditingBeatmarkTime, popoverInput.value);
+            activeBeatmarkNameDirty = true;
+            syncTimelineMarkerLabels();
+            saveCurrentProjectBeatmarks();
+          });
+
+          popoverInput.addEventListener('change', () => {
+            commitActiveBeatmarkRename();
+          });
+
+          popoverInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitActiveBeatmarkRename();
+              if (window.Popover) window.Popover.close();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              if (window.Popover) window.Popover.close();
+            }
+          });
+        }
+
+        if (popoverDelete && !popoverDelete._bound) {
+          popoverDelete._bound = true;
+          popoverDelete.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            const targetTime = activeEditingBeatmarkTime;
+            activeBeatmarkNameDirty = false;
+            activeEditingBeatmarkTime = null;
+            if (targetTime !== null) {
+              deleteBeatmark(targetTime);
+            }
+            if (window.Popover) window.Popover.close();
+          });
+        }
+      }
+
+      function openBeatmarkPopover(itemEl, timeVal) {
+        bindBeatmarkPopoverControls();
+        const popover = document.getElementById('popover-beatmark-details');
+        const input = document.getElementById('beatmark-popover-name');
+        if (!popover || !input || !itemEl) return;
+
+        const parsedTime = parseFloat(timeVal);
+        if (isNaN(parsedTime)) return;
+
+        activeEditingBeatmarkTime = parsedTime;
+        activeBeatmarkNameDirty = false;
+        input.value = getMarkerNameForTime(parsedTime);
+
+        const anchorEl = isDesktopTimelineLayout()
+          ? itemEl
+          : (itemEl.querySelector('.timeline-beatmark-pin') || itemEl);
+
+        if (window.Popover && typeof window.Popover.open === 'function') {
+          window.Popover.open(anchorEl, popover);
+          setTimeout(() => {
+            try {
+              input.focus({ preventScroll: true });
+            } catch (_) {
+              try { input.focus(); } catch (__) {}
+            }
+            try { input.select(); } catch (_) {}
+          }, 60);
+        }
+      }
+      window.openBeatmarkPopover = openBeatmarkPopover;
 
       // Gather unified timeline stops (Layer Keyframes + Timeline Beatmarks) with intelligent deduplication
       function getUnifiedTimelineStops() {
@@ -1640,11 +1832,14 @@
         addBeatmarkBtnEl.addEventListener('click', triggerAddBeatmarkBtn);
       }
 
+      let suppressNextBeatmarkClickUntil = 0;
+
       rulerTrack.addEventListener('click', (e) => {
         const item = e.target.closest('.timeline-beatmark-item');
         if (!item) return;
         e.preventDefault();
         e.stopPropagation();
+        if (performance.now() < suppressNextBeatmarkClickUntil) return;
         const bm = parseFloat(item.dataset.time);
         if (isNaN(bm)) return;
         if (e.shiftKey || e.altKey) {
@@ -1661,8 +1856,63 @@
         e.stopPropagation();
         const bm = parseFloat(item.dataset.time);
         if (!isNaN(bm)) {
-          deleteBeatmark(bm);
+          openBeatmarkPopover(item, bm);
         }
+      });
+
+      // Mobile / Tablet Hold Gesture (~380ms stationary press) to rename or delete marker
+      rulerTrack.addEventListener('pointerdown', (e) => {
+        if (isDesktopTimelineLayout()) return;
+        if (e.button !== undefined && e.button !== 0) return;
+        const item = e.target.closest('.timeline-beatmark-item');
+        if (!item) return;
+        const bm = parseFloat(item.dataset.time);
+        if (isNaN(bm)) return;
+
+        const startX = e.clientX;
+        const startY = e.clientY;
+        const pointerId = e.pointerId;
+        let holdTriggered = false;
+        let holdTimer = setTimeout(() => {
+          holdTimer = null;
+          holdTriggered = true;
+          suppressNextBeatmarkClickUntil = performance.now() + 700;
+          item.classList.add('is-hold-ready');
+          if (navigator.vibrate) {
+            try { navigator.vibrate(20); } catch (_) {}
+          }
+          openBeatmarkPopover(item, bm);
+        }, 380);
+
+        const cleanup = () => {
+          if (holdTimer) {
+            clearTimeout(holdTimer);
+            holdTimer = null;
+          }
+          item.classList.remove('is-hold-ready');
+          window.removeEventListener('pointermove', onMove, true);
+          window.removeEventListener('pointerup', onEnd, true);
+          window.removeEventListener('pointercancel', onEnd, true);
+        };
+
+        const onMove = (me) => {
+          if (pointerId !== undefined && me.pointerId !== undefined && me.pointerId !== pointerId) return;
+          if (!holdTriggered && Math.hypot(me.clientX - startX, me.clientY - startY) > 8) {
+            cleanup();
+          }
+        };
+
+        const onEnd = (ue) => {
+          if (pointerId !== undefined && ue.pointerId !== undefined && ue.pointerId !== pointerId) return;
+          if (holdTriggered) {
+            suppressNextBeatmarkClickUntil = performance.now() + 450;
+          }
+          cleanup();
+        };
+
+        window.addEventListener('pointermove', onMove, true);
+        window.addEventListener('pointerup', onEnd, true);
+        window.addEventListener('pointercancel', onEnd, true);
       });
 
       // Playback Controller State & Logic

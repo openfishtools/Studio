@@ -520,6 +520,15 @@
       <input type="number" step="any" class="popover-value-field" id="popover-value-input-field" autocomplete="off" spellcheck="false">
     </form>
   </div>` },
+    { id: "popover-beatmark-details", html: `<div class="popover-card is-beatmark-popover" id="popover-beatmark-details" role="dialog" aria-hidden="true" data-popover-placement="bottom">
+    <div class="popover-tail" aria-hidden="true"></div>
+    <form class="beatmark-popover-form" id="beatmark-popover-form" onsubmit="return false;">
+      <input type="text" class="beatmark-popover-input" id="beatmark-popover-name" placeholder="Marker Name" autocomplete="off" spellcheck="false" maxlength="40">
+      <button type="button" class="beatmark-popover-delete-btn" id="beatmark-popover-delete" title="Delete Marker" aria-label="Delete Marker">
+        <i class='fticon fticon-delete-selected-layer' style='width:0.875rem;height:0.875rem;font-size:0.875rem;line-height:1;' aria-hidden='true'></i>
+      </button>
+    </form>
+  </div>` },
   ];
 
   function mountBlock(id, html) {

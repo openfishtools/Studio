@@ -11,7 +11,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.9.4</span>
+          <span class="welcome-badge">v0.9.5</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -47,11 +47,40 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.9.5 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.9.5</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 12, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Mobile Marker Naming</span>
+                  <span class="changelog-item-desc">Penamaan dan hapus marker kini tersedia di editor mobile lewat klik kanan atau hold pada pin maupun label marker.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Mobile Marker Label Theme</span>
+                  <span class="changelog-item-desc">Label nama marker di mobile kini mengikuti theme Studio, berada di sebelah kanan pin, dan ikut turun mulus bersama pin saat melewati time badge.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Shared Marker Popover</span>
+                  <span class="changelog-item-desc">Popover penamaan marker dan styling-nya kini disatukan ke modul bersama untuk mobile dan desktop tanpa duplikasi markup.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.9.4 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.9.4</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 11, 2026</span>
               </div>
               <div class="welcome-changelog-item">

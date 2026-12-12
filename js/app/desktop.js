@@ -3538,9 +3538,11 @@
      - Marker Name editing in Popover -> Updates DOM label tag & project state
      - Delete Marker button in Popover -> Deletes marker & closes popover
      ========================================================================== */
-  let activeEditingBeatmarkTime = null;
-
   function saveDesktopMarkerNames() {
+    if (typeof window.saveCurrentProjectBeatmarks === 'function') {
+      window.saveCurrentProjectBeatmarks(true);
+      return;
+    }
     if (!window.FishDatabase || !window.currentProjectState || !window.currentProjectState.id) return;
     try {
       window.FishDatabase.getProject(window.currentProjectState.id).then(prj => {
@@ -3618,27 +3620,8 @@
   }
 
   function openBeatmarkPopover(item, time) {
-    const popover = document.getElementById('popover-beatmark-details');
-    const input = document.getElementById('beatmark-popover-name');
-    if (!popover || !input) return;
-
-    activeEditingBeatmarkTime = time;
-    const markerNames = (window.currentProjectState && window.currentProjectState.markerNames) || {};
-    let existingName = markerNames[time] || markerNames[String(time)] || '';
-    if (!existingName) {
-      const fps = window.currentTimelineFps || (window.currentProjectState && window.currentProjectState.fps) || 60;
-      const key = Object.keys(markerNames).find(k => Math.abs(parseFloat(k) - time) <= 0.5 / fps);
-      if (key) existingName = markerNames[key];
-    }
-
-    input.value = existingName;
-
-    if (window.Popover && typeof window.Popover.open === 'function') {
-      window.Popover.open(item, popover);
-      setTimeout(() => {
-        input.focus();
-        input.select();
-      }, 60);
+    if (typeof window.openBeatmarkPopover === 'function') {
+      window.openBeatmarkPopover(item, time);
     }
   }
 
@@ -3742,71 +3725,7 @@
       });
     }
 
-    // 4. Popover inputs and delete button wiring
-    const popoverInput = document.getElementById('beatmark-popover-name');
-    const popoverDelete = document.getElementById('beatmark-popover-delete');
-    const popoverForm = document.getElementById('beatmark-popover-form');
-
-    if (popoverForm && !popoverForm._bound) {
-      popoverForm._bound = true;
-      popoverForm.addEventListener('submit', (e) => {
-        e.preventDefault();
-        if (window.Popover) window.Popover.close();
-      });
-    }
-
-    if (popoverInput && !popoverInput._bound) {
-      popoverInput._bound = true;
-      popoverInput.addEventListener('input', () => {
-        if (activeEditingBeatmarkTime === null) return;
-        window.currentProjectState = window.currentProjectState || {};
-        window.currentProjectState.markerNames = window.currentProjectState.markerNames || {};
-        const val = popoverInput.value.trim();
-        if (val) {
-          window.currentProjectState.markerNames[activeEditingBeatmarkTime] = val;
-        } else {
-          delete window.currentProjectState.markerNames[activeEditingBeatmarkTime];
-        }
-        syncDesktopMarkerLabels();
-        saveDesktopMarkerNames();
-      });
-
-      popoverInput.addEventListener('change', () => {
-        if (window.UndoRedoManager && !window.UndoRedoManager.isApplying) {
-          window.UndoRedoManager.recordSnapshot();
-        }
-      });
-
-      popoverInput.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter') {
-          e.preventDefault();
-          if (window.Popover) window.Popover.close();
-        } else if (e.key === 'Escape') {
-          if (window.Popover) window.Popover.close();
-        }
-      });
-    }
-
-    if (popoverDelete && !popoverDelete._bound) {
-      popoverDelete._bound = true;
-      popoverDelete.addEventListener('click', (e) => {
-        e.preventDefault();
-        e.stopPropagation();
-        if (activeEditingBeatmarkTime !== null) {
-          if (typeof window.deleteBeatmark === 'function') {
-            window.deleteBeatmark(activeEditingBeatmarkTime);
-          }
-          if (window.currentProjectState && window.currentProjectState.markerNames) {
-            delete window.currentProjectState.markerNames[activeEditingBeatmarkTime];
-            delete window.currentProjectState.markerNames[String(activeEditingBeatmarkTime)];
-          }
-          saveDesktopMarkerNames();
-          syncDesktopMarkerLabels();
-        }
-        if (window.Popover) window.Popover.close();
-      });
-    }
-
+    // 4. Shared popover inputs and delete button wiring are handled centrally in editor-timeline-core.js
     // 5. Intercept Beatmark Dragging (250ms Hold Required) and Clean Playhead Scrubbing
     if (!window._desktopBeatmarkDragBound) {
       window._desktopBeatmarkDragBound = true;

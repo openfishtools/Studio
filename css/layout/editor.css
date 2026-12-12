@@ -1675,6 +1675,10 @@ body.is-exporting .template-scrubber-wrap {
   justify-content: flex-start;
   color: var(--color-primary);
   transition: color 0.1s ease;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
   z-index: 25;
 }
 
@@ -1704,6 +1708,52 @@ body.is-exporting .template-scrubber-wrap {
 
 .timeline-beatmark-stem {
   display: none;
+}
+
+/* Mobile / Tablet Marker Name Tag (Themed flat pill positioned right of the pin) */
+.timeline-beatmark-label {
+  position: absolute;
+  top: 1px;
+  left: 0.9375rem;
+  display: inline-block;
+  height: 0.875rem;
+  line-height: 0.75rem;
+  padding: 0 0.3125rem;
+  border-radius: 0.25rem;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-brand);
+  font-size: 0.5625rem;
+  font-weight: 700;
+  letter-spacing: 0.15px;
+  white-space: nowrap;
+  max-width: 5.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  box-sizing: border-box;
+  z-index: 2;
+  will-change: transform;
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+.timeline-beatmark-item:hover .timeline-beatmark-label {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.timeline-beatmark-item.is-hold-ready .timeline-beatmark-pin {
+  filter: brightness(1.2);
+}
+
+.timeline-beatmark-item.is-hold-ready .timeline-beatmark-label {
+  background-color: var(--color-primary);
+  color: var(--bg-canvas);
+  border-color: var(--color-primary);
 }
 
 .timeline-layers-beatmarks {

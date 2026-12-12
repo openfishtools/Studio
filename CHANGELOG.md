@@ -5,6 +5,15 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.5] - 2026-12-12
+
+### Added
+- **Mobile Marker Naming**: Penamaan dan hapus marker kini tersedia di editor mobile lewat klik kanan atau hold pada pin maupun label marker.
+
+### Improved
+- **Mobile Marker Label Theme**: Label nama marker di mobile kini mengikuti theme Studio, berada di sebelah kanan pin, dan ikut turun mulus bersama pin saat melewati time badge.
+- **Shared Marker Popover**: Popover penamaan marker dan styling-nya kini disatukan ke modul bersama untuk mobile dan desktop tanpa duplikasi markup.
+
 ## [0.9.4] - 2026-12-11
 
 ### Improved
