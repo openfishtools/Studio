@@ -165,8 +165,10 @@ textarea,
   --font-mono: 'Cal Sans', sans-serif;
 }
 
-/* Global visibility helper shared across dashboard, mobile editor, and desktop workstation */
-.is-hidden {
+/* Global visibility helper shared across dashboard, mobile editor, and desktop workstation.
+   Exclude timeline layer-visibility state elements (.timeline-layer-ctrl-pill & .timeline-clip-block),
+   which use .is-hidden to style a dimmed/muted state while staying visible and clickable to unhide. */
+.is-hidden:not(.timeline-layer-ctrl-pill):not(.timeline-clip-block) {
   display: none !important;
 }
 
