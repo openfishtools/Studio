@@ -24,7 +24,7 @@
     },
     {
       "name": "get_project_state",
-      "description": "Get full summary of the currently open Studio project: canvas dimensions, fps, duration, background color, 3D engine (classic/advance), current playhead time, selection, exact 2D/3D/Camera coordinateSystem specification, and layer overview.",
+      "description": "Get full summary of the currently open Studio project: canvas dimensions, fps, duration, background color, 3D engine (classic/advance), current playhead time, selection, timeline beatmarks & named markers (markers, namedMarkers, beatmarks, markerNames), exact 2D/3D/Camera coordinateSystem specification, and layer overview.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -830,7 +830,7 @@
     },
     {
       "name": "manage_beatmarks",
-      "description": "Read, set, add, remove (by timestamps or minSec/maxSec range), or clear timeline beatmarks (layer.markers) on an audio or visual layer. If layerId is omitted, targets the first audio layer in the active composition.",
+      "description": "Read, set, add, remove (by timestamps or minSec/maxSec range), or clear beatmarks and named markers across timeline/composition markers (currentProjectState.beatmarks + markerNames, including named section markers like Intro/Main/Drop/Loop/Outro) and layer markers (layer.markers). Supports scope=\"all\"|\"timeline\"|\"layer\" (defaults to \"all\" for get/remove/clear so UI timeline & named markers are always returned; defaults to \"timeline\" for set/add when layerId is omitted, or \"layer\" when layerId is specified). Markers accept plain timestamps (number, seconds) or objects { time/timeSec, name/label, color }.",
       "inputSchema": {
         "type": "object",
         "required": [
@@ -841,9 +841,18 @@
             "type": "string",
             "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
           },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "timeline",
+              "layer"
+            ],
+            "description": "Marker scope: \"all\" reads/removes/clears both timeline/composition markers (including named markers) and layer markers (default for get/remove/clear); \"timeline\" targets ruler beatmarks & named markers (default for set/add without layerId); \"layer\" targets layer.markers on layerId or audio layers."
+          },
           "layerId": {
             "type": "string",
-            "description": "Target layer ID (optional; defaults to first audio layer in active composition)."
+            "description": "Optional target layer ID (used when scope is \"layer\" or \"all\"; omitted for timeline-only operations)."
           },
           "action": {
             "type": "string",
@@ -858,9 +867,38 @@
           "markers": {
             "type": "array",
             "items": {
-              "type": "number"
+              "oneOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "time": {
+                      "type": "number",
+                      "description": "Marker timestamp in seconds."
+                    },
+                    "timeSec": {
+                      "type": "number",
+                      "description": "Alias for time (seconds)."
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Optional marker name/label (e.g. Intro, Main, Drop, Loop, Outro)."
+                    },
+                    "label": {
+                      "type": "string",
+                      "description": "Alias for name."
+                    },
+                    "color": {
+                      "type": "string",
+                      "description": "Optional CSS color tag for the marker."
+                    }
+                  }
+                }
+              ]
             },
-            "description": "Array of beatmark timestamps in seconds (used by set/add/remove)."
+            "description": "Array of marker timestamps in seconds (number) or rich marker objects { time, name?, label?, color? } used by set/add/remove."
           },
           "minSec": {
             "type": "number",

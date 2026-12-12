@@ -418,12 +418,150 @@ try {
     'Non-loopback LAN socket must be blocked from dev-only endpoints'
   );
   console.log('  PASS: Server XSS escaping and loopback dev-endpoint access controls verified.');
+
+  // 5e. MCP Executor beatmarks, named markers, get_project_state, get_layer & manifest schema
+  const vm = require('vm');
+  const mcpExecSrc = fs.readFileSync(path.join(__dirname, '../js/core/mcp-executor.js'), 'utf8');
+  const mcpManifest = JSON.parse(fs.readFileSync(path.join(__dirname, '../mcp/manifest.json'), 'utf8'));
+  const bmTool = (mcpManifest.tools || []).find(t => t && t.name === 'manage_beatmarks');
+  assert(bmTool && bmTool.inputSchema && bmTool.inputSchema.properties, 'manifest manage_beatmarks must exist');
+  assert(bmTool.inputSchema.properties.scope, 'manifest manage_beatmarks must expose scope property');
+  assert(
+    Array.isArray(bmTool.inputSchema.properties.markers.items.oneOf) && bmTool.inputSchema.properties.markers.items.oneOf.length >= 2,
+    'manifest manage_beatmarks markers items must support number and object via oneOf'
+  );
+
+  let uiSyncCalls = 0;
+  let saveCalls = 0;
+  const mockAudioLayer = { id: 'lyr_audio_1', name: 'Song.mp3', type: 'audio', startSec: 0, durationSec: 12, markers: [] };
+  const mockImgLayer = {
+    id: 'lyr_img_1',
+    name: 'Hero.png',
+    type: 'image',
+    startSec: 0,
+    durationSec: 12,
+    markers: [{ time: 2.0, name: 'Vocal', color: '#ff00aa' }]
+  };
+  const mockGlobal = {
+    console,
+    Math,
+    Number,
+    String,
+    Boolean,
+    Array,
+    Object,
+    Set,
+    Map,
+    Date,
+    JSON,
+    Promise,
+    Error,
+    parseFloat,
+    parseInt,
+    isNaN,
+    isFinite,
+    currentProjectState: {
+      id: 'prj_mcp_markers_test',
+      name: 'JJ Marker Test',
+      aspectRatio: '9:16',
+      resolution: '1080p',
+      fps: 60,
+      duration: 12,
+      bgColor: '#000000',
+      beatmarks: [0, 1.5, 4.0, 8.2],
+      markerNames: { '0': 'Intro', '4': 'Main Drop', '8.2': 'Outro' },
+      layers: [mockImgLayer, mockAudioLayer]
+    },
+    getProjectFps: () => 60,
+    getProjectTotalDuration: () => 12,
+    getActiveCompDimensions: () => [1080, 1920],
+    renderTimelineBeatmarks: () => { uiSyncCalls++; },
+    syncTimelineMarkerLabels: () => { uiSyncCalls++; },
+    saveCurrentProjectBeatmarks: () => { saveCalls++; },
+    renderTimelineLayers: () => {},
+    redrawComposition: () => {},
+    saveCurrentProjectLayers: () => {}
+  };
+  mockGlobal.window = mockGlobal;
+  mockGlobal.globalThis = mockGlobal;
+  vm.runInNewContext(mcpExecSrc, mockGlobal);
+  assert(mockGlobal.FishMCPExecutor && typeof mockGlobal.FishMCPExecutor.execute === 'function', 'FishMCPExecutor must register on global');
+
+  Promise.resolve().then(async () => {
+    const exec = (cmd, params) => mockGlobal.FishMCPExecutor.execute(cmd, params);
+
+    // Repro case: UI timeline beatmarks & named markers exist while audioLayer.markers is empty!
+    const stateRes = await exec('get_project_state', {});
+    assert.strictEqual(stateRes.beatmarksCount, 4, 'get_project_state must expose 4 timeline beatmarks');
+    assert.strictEqual(stateRes.namedMarkers.length, 3, 'get_project_state must expose 3 namedMarkers');
+    assert.strictEqual(stateRes.namedMarkers[1].name, 'Main Drop', 'get_project_state namedMarkers must preserve Main Drop');
+    assert.strictEqual(stateRes.markers[0].label, 'Intro', 'get_project_state markers must expose label alias');
+    assert.strictEqual(stateRes.layerMarkersCount, 1, 'get_project_state must report layerMarkersCount=1');
+
+    const getAll = await exec('manage_beatmarks', { action: 'get' });
+    assert.strictEqual(getAll.scope, 'all', 'manage_beatmarks get must default to scope="all"');
+    assert.strictEqual(getAll.count, 5, 'manage_beatmarks get must return merged timeline (4) + layer (1) markers');
+    assert.strictEqual(getAll.namedCount, 4, 'manage_beatmarks get must include all 4 named markers');
+    assert(getAll.markers.some(m => m.time === 4 && m.name === 'Main Drop' && m.source === 'timeline'), 'Main Drop timeline marker missing');
+    assert(getAll.markers.some(m => m.time === 2 && m.name === 'Vocal' && m.color === '#ff00aa' && m.source === 'layer' && m.layerId === 'lyr_img_1'), 'Vocal layer marker missing');
+
+    // Legacy call passing audio layerId without scope must still surface timeline markers (never count: 0!)
+    const getWithAudioId = await exec('manage_beatmarks', { action: 'get', layerId: 'lyr_audio_1' });
+    assert.strictEqual(getWithAudioId.count, 4, 'manage_beatmarks get with empty audio layerId must still return 4 timeline markers');
+
+    // Explicit scope="timeline" and scope="layer"
+    const getTimelineOnly = await exec('manage_beatmarks', { action: 'get', scope: 'timeline' });
+    assert.strictEqual(getTimelineOnly.count, 4);
+    assert.strictEqual(getTimelineOnly.namedCount, 3);
+    const getLayerOnly = await exec('manage_beatmarks', { action: 'get', scope: 'layer' });
+    assert.strictEqual(getLayerOnly.count, 1);
+    assert.strictEqual(getLayerOnly.markers[0].name, 'Vocal');
+
+    // get_layer must expose layer markers, timelineMarkers, and effectiveMarkers
+    const audioDetail = await exec('get_layer', { layerId: 'lyr_audio_1' });
+    assert.strictEqual(audioDetail.markersCount, 0);
+    assert.strictEqual(audioDetail.timelineMarkers.length, 4);
+    assert.strictEqual(audioDetail.effectiveMarkers.length, 4);
+    assert.strictEqual(audioDetail.namedTimelineMarkers.length, 3);
+
+    // Mutate timeline: add/rename existing marker + add new colored marker
+    const afterAdd = await exec('manage_beatmarks', {
+      action: 'add',
+      scope: 'timeline',
+      markers: [{ time: 1.5, name: 'Build' }, { time: 5.5, name: 'Loop', color: '#00ffcc' }]
+    });
+    assert.strictEqual(afterAdd.timelineCount, 5);
+    assert(afterAdd.markers.some(m => m.time === 1.5 && m.name === 'Build'), 'add must rename existing marker at 1.5s');
+    assert(afterAdd.markers.some(m => m.time === 5.5 && m.name === 'Loop' && m.color === '#00ffcc'), 'add must store name & color');
+    assert(uiSyncCalls > 0 && saveCalls > 0, 'timeline marker mutations must sync UI and persist beatmarks');
+
+    // Backward-compatible mixed number + object set
+    const afterSet = await exec('manage_beatmarks', {
+      action: 'set',
+      scope: 'timeline',
+      markers: [1.0, { time: 2.5, name: 'Drop' }]
+    });
+    assert.strictEqual(afterSet.timelineCount, 2);
+    assert.deepStrictEqual(Array.from(afterSet.timestamps), [1, 2.5]);
+    assert.strictEqual(afterSet.namedMarkers[0].name, 'Drop');
+
+    // Remove by range with default scope="all" removes from BOTH timeline & layers
+    const afterRemove = await exec('manage_beatmarks', { action: 'remove', minSec: 0, maxSec: 2.1 });
+    assert.strictEqual(afterRemove.timelineCount, 1);
+    assert.strictEqual(afterRemove.layerCount, 0);
+    assert.strictEqual(afterRemove.count, 1);
+    assert.strictEqual(afterRemove.markers[0].time, 2.5);
+
+    console.log('  PASS: MCP Executor beatmarks, named markers, get_project_state, get_layer, and manifest schema verified.');
+    console.log('\n========================================');
+    console.log('ALL TESTS PASSED SUCCESSFULLY! (100%)');
+    console.log('========================================\n');
+    process.exit(0);
+  }).catch(asyncErr => {
+    console.error('  FAIL: Async MCP unit test failure:', asyncErr && (asyncErr.stack || asyncErr.message || asyncErr));
+    process.exit(1);
+  });
 } catch (unitErr) {
   console.error('  FAIL: Unit test failure:', unitErr && (unitErr.stack || unitErr.message || unitErr));
   process.exit(1);
 }
-
-console.log('\n========================================');
-console.log('ALL TESTS PASSED SUCCESSFULLY! (100%)');
-console.log('========================================\n');
-process.exit(0);

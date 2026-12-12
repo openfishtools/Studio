@@ -61,6 +61,242 @@
     return 0;
   }
 
+  function getProjectFpsSafe() {
+    if (typeof global.getProjectFps === 'function') {
+      const f = Number(global.getProjectFps());
+      if (Number.isFinite(f) && f > 0) return f;
+    }
+    const ps = global.currentProjectState;
+    const f = Number(global.currentTimelineFps || (ps && ps.fps) || 60);
+    return Number.isFinite(f) && f > 0 ? f : 60;
+  }
+
+  function lookupMarkerMeta(map, timeSec, tolerance) {
+    if (!map || typeof map !== 'object') return '';
+    const roundedKey = String(Number(timeSec.toFixed(4)));
+    const exactCandidates = [timeSec, String(timeSec), roundedKey];
+    for (let i = 0; i < exactCandidates.length; i++) {
+      const k = exactCandidates[i];
+      if (map[k] !== undefined && map[k] !== null && String(map[k]).trim() !== '') {
+        return String(map[k]).trim();
+      }
+    }
+    const keys = Object.keys(map);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const kt = parseFloat(k);
+      if (Number.isFinite(kt) && Math.abs(kt - timeSec) <= tolerance && map[k] !== undefined && map[k] !== null) {
+        const s = String(map[k]).trim();
+        if (s !== '') return s;
+      }
+    }
+    return '';
+  }
+
+  function readTimelineMarkers() {
+    const ps = global.currentProjectState;
+    const fps = getProjectFpsSafe();
+    const tol = Math.max(0.002, 0.5 / fps);
+    const rawBeatmarks = (ps && Array.isArray(ps.beatmarks))
+      ? ps.beatmarks
+      : (Array.isArray(global.beatmarks) ? global.beatmarks : []);
+    const markerNames = (ps && ps.markerNames && typeof ps.markerNames === 'object') ? ps.markerNames : {};
+    const markerColors = (ps && ps.markerColors && typeof ps.markerColors === 'object') ? ps.markerColors : {};
+
+    const times = [];
+    const addUniqueTime = (val) => {
+      const n = Number(val);
+      if (!Number.isFinite(n) || n < 0) return;
+      const rounded = Number(n.toFixed(4));
+      if (!times.some(ex => Math.abs(ex - rounded) <= tol)) {
+        times.push(rounded);
+      }
+    };
+
+    for (let i = 0; i < rawBeatmarks.length; i++) {
+      const item = rawBeatmarks[i];
+      addUniqueTime(typeof item === 'object' && item !== null ? (item.time !== undefined ? item.time : item.timeSec) : item);
+    }
+    // Also surface any named markers present in markerNames even if not yet mirrored in beatmarks
+    Object.keys(markerNames).forEach(k => {
+      if (markerNames[k] !== undefined && markerNames[k] !== null && String(markerNames[k]).trim() !== '') {
+        addUniqueTime(parseFloat(k));
+      }
+    });
+
+    times.sort((a, b) => a - b);
+    return times.map(t => {
+      const name = lookupMarkerMeta(markerNames, t, tol);
+      const color = lookupMarkerMeta(markerColors, t, tol);
+      const entry = {
+        time: t,
+        timeSec: t,
+        source: 'timeline',
+        layerId: null
+      };
+      if (name) {
+        entry.name = name;
+        entry.label = name;
+      }
+      if (color) {
+        entry.color = color;
+      }
+      return entry;
+    });
+  }
+
+  function readLayerMarkers(layer) {
+    if (!layer || !Array.isArray(layer.markers) || layer.markers.length === 0) return [];
+    const out = [];
+    for (let i = 0; i < layer.markers.length; i++) {
+      const m = layer.markers[i];
+      let rawT = NaN;
+      let name = '';
+      let color = '';
+      if (typeof m === 'number' || typeof m === 'string') {
+        rawT = Number(m);
+      } else if (m && typeof m === 'object') {
+        rawT = Number(m.time !== undefined ? m.time : m.timeSec);
+        const rawName = m.name !== undefined ? m.name : m.label;
+        if (rawName !== undefined && rawName !== null) name = String(rawName).trim();
+        if (m.color !== undefined && m.color !== null) color = String(m.color).trim();
+      }
+      if (!Number.isFinite(rawT) || rawT < 0) continue;
+      const t = Number(rawT.toFixed(4));
+      const entry = {
+        time: t,
+        timeSec: t,
+        source: 'layer',
+        layerId: layer.id,
+        layerName: layer.name || layer.type || 'Layer'
+      };
+      if (name) {
+        entry.name = name;
+        entry.label = name;
+      }
+      if (color) {
+        entry.color = color;
+      }
+      out.push(entry);
+    }
+    out.sort((a, b) => a.time - b.time);
+    return out;
+  }
+
+  function collectAllLayerMarkers(layers, targetLayerId = null) {
+    const collected = [];
+    const walk = (arr) => {
+      if (!Array.isArray(arr)) return;
+      for (let i = 0; i < arr.length; i++) {
+        const l = arr[i];
+        if (!l) continue;
+        if (!targetLayerId || l.id === targetLayerId) {
+          const lm = readLayerMarkers(l);
+          for (let j = 0; j < lm.length; j++) collected.push(lm[j]);
+        }
+        if (Array.isArray(l.layers) && l.layers.length > 0) {
+          walk(l.layers);
+        }
+      }
+    };
+    walk(layers);
+    collected.sort((a, b) => a.time - b.time);
+    return collected;
+  }
+
+  function mergeTimelineAndLayerMarkers(timelineMarkers, layerMarkers) {
+    const fps = getProjectFpsSafe();
+    const tol = Math.max(0.005, 0.5 / fps);
+    const merged = timelineMarkers.map(m => Object.assign({}, m));
+
+    for (let i = 0; i < layerMarkers.length; i++) {
+      const lm = layerMarkers[i];
+      const existing = merged.find(m => Math.abs(m.time - lm.time) <= tol);
+      if (existing) {
+        if (!existing.name && lm.name) {
+          existing.name = lm.name;
+          existing.label = lm.name;
+        }
+        if (!existing.color && lm.color) {
+          existing.color = lm.color;
+        }
+        if (lm.layerId) {
+          if (!Array.isArray(existing.alsoOnLayerIds)) existing.alsoOnLayerIds = [];
+          if (!existing.alsoOnLayerIds.includes(lm.layerId)) existing.alsoOnLayerIds.push(lm.layerId);
+        }
+      } else {
+        merged.push(Object.assign({}, lm));
+      }
+    }
+    merged.sort((a, b) => a.time - b.time);
+    return merged;
+  }
+
+  function parseMarkerInputs(rawMarkers) {
+    if (!Array.isArray(rawMarkers)) return [];
+    const out = [];
+    for (let i = 0; i < rawMarkers.length; i++) {
+      const item = rawMarkers[i];
+      let rawT = NaN;
+      let name = undefined;
+      let color = undefined;
+      if (typeof item === 'number' || typeof item === 'string') {
+        rawT = Number(item);
+      } else if (item && typeof item === 'object') {
+        rawT = Number(item.time !== undefined ? item.time : item.timeSec);
+        const rawName = item.name !== undefined ? item.name : item.label;
+        if (rawName !== undefined && rawName !== null) {
+          name = String(rawName).trim();
+        }
+        if (item.color !== undefined && item.color !== null) {
+          color = String(item.color).trim();
+        }
+      }
+      if (!Number.isFinite(rawT) || rawT < 0) continue;
+      out.push({
+        time: Number(rawT.toFixed(4)),
+        name,
+        color
+      });
+    }
+    return out;
+  }
+
+  function serializeLayerMarker(entry) {
+    if ((entry.name && entry.name !== '') || (entry.color && entry.color !== '')) {
+      const obj = { time: entry.time };
+      if (entry.name) {
+        obj.name = entry.name;
+        obj.label = entry.name;
+      }
+      if (entry.color) {
+        obj.color = entry.color;
+      }
+      return obj;
+    }
+    return entry.time;
+  }
+
+  function syncTimelineMarkersUI(skipPersist) {
+    if (typeof global.renderTimelineBeatmarks === 'function') {
+      try { global.renderTimelineBeatmarks(); } catch (_) {}
+    }
+    if (typeof global.syncTimelineMarkerLabels === 'function') {
+      try { global.syncTimelineMarkerLabels(); } catch (_) {}
+    } else if (typeof global.syncDesktopMarkerLabels === 'function') {
+      try { global.syncDesktopMarkerLabels(); } catch (_) {}
+    }
+    if (typeof global.updateTimeBadgeBeatmarkState === 'function') {
+      try { global.updateTimeBadgeBeatmarkState(); } catch (_) {}
+    }
+    if (typeof global.syncBeatmarkDrawerUI === 'function') {
+      try { global.syncBeatmarkDrawerUI(); } catch (_) {}
+    }
+    if (!skipPersist && typeof global.saveCurrentProjectBeatmarks === 'function') {
+      try { global.saveCurrentProjectBeatmarks(true); } catch (_) {}
+    }
+  }
+
   function findLayer(layerId) {
     if (!layerId) throw new Error('layerId is required');
     if (typeof global.findLayerById === 'function') {
@@ -165,9 +401,13 @@
       rotY: Number(layer.rotY || 0),
       opacity: layer.opacity !== undefined ? Number(layer.opacity) : 1,
       effectsCount: Array.isArray(layer.effects) ? layer.effects.length : 0,
+      markersCount: Array.isArray(layer.markers) ? layer.markers.length : 0,
       keyframeProps: layer.keyframes ? Object.keys(layer.keyframes).filter(k => Array.isArray(layer.keyframes[k]) && layer.keyframes[k].length > 0) : [],
       expressionProps: layer.expressions ? Object.keys(layer.expressions).filter(k => layer.expressions[k]) : []
     };
+    if (out.markersCount > 0) {
+      out.markers = readLayerMarkers(layer);
+    }
     if (isCam) {
       out.cameraLens = layer.cameraLens !== undefined ? Number(layer.cameraLens) : 50;
       out.cameraZoom = layer.cameraZoom !== undefined ? Number(layer.cameraZoom) : 100;
@@ -600,6 +840,9 @@
       }
       const [w, h] = getCompDimensions();
       const comp = getComp();
+      const timelineMarkers = readTimelineMarkers();
+      const namedMarkers = timelineMarkers.filter(m => Boolean(m.name));
+      const allLayerMarkers = collectAllLayerMarkers(comp.layers);
       return {
         inEditor: true,
         id: ps.id,
@@ -619,6 +862,12 @@
         isPlaying: Boolean(global.isTimelinePlaying),
         activePrecomp: global.currentActivePrecomp ? { id: global.currentActivePrecomp.id, name: global.currentActivePrecomp.name } : null,
         selectedLayerIds: global.selectedLayerIds ? Array.from(global.selectedLayerIds) : (global.selectedLayerId ? [global.selectedLayerId] : []),
+        beatmarksCount: timelineMarkers.length,
+        beatmarks: timelineMarkers.map(m => m.time),
+        markerNames: (ps.markerNames && typeof ps.markerNames === 'object') ? Object.assign({}, ps.markerNames) : {},
+        markers: timelineMarkers,
+        namedMarkers: namedMarkers,
+        layerMarkersCount: allLayerMarkers.length,
         coordinateSystem: {
           canvasWidth: w,
           canvasHeight: h,
@@ -768,7 +1017,15 @@
 
     async get_layer(args) {
       const layer = findLayer(args.layerId);
-      return sanitizeLayerDetail(layer);
+      const detail = sanitizeLayerDetail(layer);
+      const layerMarkers = readLayerMarkers(layer);
+      const timelineMarkers = readTimelineMarkers();
+      detail.markers = layerMarkers;
+      detail.markersCount = layerMarkers.length;
+      detail.timelineMarkers = timelineMarkers;
+      detail.namedTimelineMarkers = timelineMarkers.filter(m => Boolean(m.name));
+      detail.effectiveMarkers = layerMarkers.length > 0 ? layerMarkers : timelineMarkers;
+      return detail;
     },
 
     async select_layers(args) {
@@ -1267,60 +1524,241 @@
 
     async manage_beatmarks(args, ctx) {
       const comp = getComp();
-      let layer = null;
-      if (args.layerId) {
-        layer = findLayer(args.layerId);
-      } else {
-        layer = comp.layers.find(l => l && l.type === 'audio') || comp.layers.find(l => l && Array.isArray(l.markers) && l.markers.length > 0) || null;
-        if (!layer) throw new Error('No audio layer found in active composition. Pass layerId explicitly or import an audio track first.');
+      const ps = global.currentProjectState || comp;
+      const action = String((args && args.action) || 'get').toLowerCase();
+      const rawScope = args && args.scope !== undefined && args.scope !== null
+        ? String(args.scope).toLowerCase().trim()
+        : '';
+
+      if (rawScope && rawScope !== 'all' && rawScope !== 'timeline' && rawScope !== 'layer') {
+        throw new Error(`Unsupported manage_beatmarks scope: "${args.scope}". Use "all", "timeline", or "layer".`);
       }
 
-      const toSec = (m) => (typeof m === 'number' ? m : (m && typeof m.time === 'number' ? m.time : NaN));
-      const existing = Array.isArray(layer.markers)
-        ? layer.markers.map(toSec).filter(n => Number.isFinite(n) && n >= 0).sort((a, b) => a - b)
-        : [];
+      // Resolve default scope:
+      // - "get", "remove", "clear" default to "all" so AI never misses UI timeline/named markers or stale layer markers.
+      // - "set", "add" default to "timeline" when layerId is omitted, or "layer" when layerId is explicitly specified.
+      let scope = rawScope;
+      if (!scope) {
+        if (action === 'get' || action === 'remove' || action === 'clear') {
+          scope = 'all';
+        } else {
+          scope = (args && args.layerId) ? 'layer' : 'timeline';
+        }
+      }
 
-      const action = String(args.action || 'get').toLowerCase();
+      const resolveTargetLayer = (required) => {
+        if (args && args.layerId) {
+          return findLayer(args.layerId);
+        }
+        const found = comp.layers.find(l => l && l.type === 'audio')
+          || comp.layers.find(l => l && Array.isArray(l.markers) && l.markers.length > 0)
+          || null;
+        if (!found && required) {
+          throw new Error('No audio layer found in active composition. Pass layerId explicitly or use scope: "timeline".');
+        }
+        return found;
+      };
+
+      const buildResponse = (effectiveScope, targetLayer) => {
+        const timelineMarkers = readTimelineMarkers();
+        const explicitLayerId = (args && args.layerId) ? String(args.layerId) : null;
+        const layerMarkers = explicitLayerId
+          ? readLayerMarkers(targetLayer || findLayer(explicitLayerId))
+          : collectAllLayerMarkers(comp.layers, null);
+
+        let markers;
+        if (effectiveScope === 'timeline') {
+          markers = timelineMarkers;
+        } else if (effectiveScope === 'layer') {
+          markers = layerMarkers;
+        } else {
+          markers = mergeTimelineAndLayerMarkers(timelineMarkers, layerMarkers);
+        }
+
+        const namedMarkers = markers.filter(m => Boolean(m.name));
+        return {
+          scope: effectiveScope,
+          layerId: targetLayer ? targetLayer.id : null,
+          layerName: targetLayer ? (targetLayer.name || targetLayer.type) : null,
+          count: markers.length,
+          namedCount: namedMarkers.length,
+          timestamps: markers.map(m => m.time),
+          markers,
+          namedMarkers,
+          timelineCount: timelineMarkers.length,
+          layerCount: layerMarkers.length,
+          timelineMarkers,
+          layerMarkers
+        };
+      };
+
       if (action === 'get') {
-        return { layerId: layer.id, layerName: layer.name || layer.type, count: existing.length, markers: existing };
+        const targetLayer = (args && args.layerId)
+          ? findLayer(args.layerId)
+          : (comp.layers.find(l => l && l.type === 'audio') || null);
+        return buildResponse(scope, targetLayer);
       }
 
-      snapshotUndo(ctx && ctx.inBatch);
-      let next = existing.slice();
-      const inputMarks = Array.isArray(args.markers)
-        ? args.markers.map(Number).filter(n => Number.isFinite(n) && n >= 0)
-        : [];
-
-      if (action === 'set') {
-        next = inputMarks.map(t => Number(t.toFixed(4))).sort((a, b) => a - b);
-      } else if (action === 'add') {
-        for (const t of inputMarks) {
-          const rounded = Number(t.toFixed(4));
-          if (!next.some(ex => Math.abs(ex - rounded) < 0.015)) next.push(rounded);
-        }
-        next.sort((a, b) => a - b);
-      } else if (action === 'remove') {
-        if (inputMarks.length > 0) {
-          next = next.filter(ex => !inputMarks.some(t => Math.abs(ex - t) < 0.025));
-        }
-        if (args.minSec !== undefined || args.maxSec !== undefined) {
-          const lo = args.minSec !== undefined ? Number(args.minSec) : -Infinity;
-          const hi = args.maxSec !== undefined ? Number(args.maxSec) : Infinity;
-          next = next.filter(ex => ex < lo || ex > hi);
-        }
-      } else if (action === 'clear') {
-        next = [];
-      } else {
+      if (action !== 'set' && action !== 'add' && action !== 'remove' && action !== 'clear') {
         throw new Error(`Unsupported manage_beatmarks action: "${action}"`);
       }
 
-      layer.markers = next;
-      delete layer._cachedMarkerObj;
+      const affectsTimeline = (scope === 'timeline' || scope === 'all');
+      const affectsLayer = (scope === 'layer' || scope === 'all');
+      const targetLayer = affectsLayer ? resolveTargetLayer(scope === 'layer') : null;
+      const inputMarks = parseMarkerInputs(args && args.markers);
+      const fps = getProjectFpsSafe();
+      const tol = Math.max(0.015, 0.5 / fps);
+      const removeTol = Math.max(0.025, 0.5 / fps);
+
+      snapshotUndo(ctx && ctx.inBatch);
+
+      // 1. Mutate timeline / composition markers (currentProjectState.beatmarks + markerNames + markerColors)
+      if (affectsTimeline && ps) {
+        const existingTimeline = readTimelineMarkers();
+        let nextTimeline = existingTimeline.map(m => ({
+          time: m.time,
+          name: m.name || '',
+          color: m.color || ''
+        }));
+
+        if (action === 'set') {
+          nextTimeline = [];
+          for (let i = 0; i < inputMarks.length; i++) {
+            const im = inputMarks[i];
+            const dup = nextTimeline.find(ex => Math.abs(ex.time - im.time) <= tol);
+            if (dup) {
+              if (im.name !== undefined) dup.name = im.name;
+              if (im.color !== undefined) dup.color = im.color;
+            } else {
+              nextTimeline.push({ time: im.time, name: im.name || '', color: im.color || '' });
+            }
+          }
+          nextTimeline.sort((a, b) => a.time - b.time);
+        } else if (action === 'add') {
+          for (let i = 0; i < inputMarks.length; i++) {
+            const im = inputMarks[i];
+            const existing = nextTimeline.find(ex => Math.abs(ex.time - im.time) <= tol);
+            if (existing) {
+              if (im.name !== undefined) existing.name = im.name;
+              if (im.color !== undefined) existing.color = im.color;
+            } else {
+              nextTimeline.push({ time: im.time, name: im.name || '', color: im.color || '' });
+            }
+          }
+          nextTimeline.sort((a, b) => a.time - b.time);
+        } else if (action === 'remove') {
+          if (inputMarks.length > 0) {
+            nextTimeline = nextTimeline.filter(ex => !inputMarks.some(im => Math.abs(ex.time - im.time) <= removeTol));
+          }
+          if (args && (args.minSec !== undefined || args.maxSec !== undefined)) {
+            const lo = args.minSec !== undefined ? Number(args.minSec) : -Infinity;
+            const hi = args.maxSec !== undefined ? Number(args.maxSec) : Infinity;
+            nextTimeline = nextTimeline.filter(ex => ex.time < lo || ex.time > hi);
+          }
+        } else if (action === 'clear') {
+          nextTimeline = [];
+        }
+
+        ps.beatmarks = nextTimeline.map(m => m.time);
+        const nextNames = {};
+        const nextColors = {};
+        for (let i = 0; i < nextTimeline.length; i++) {
+          const item = nextTimeline[i];
+          const key = String(item.time);
+          if (item.name) nextNames[key] = item.name;
+          if (item.color) nextColors[key] = item.color;
+        }
+        ps.markerNames = nextNames;
+        if (Object.keys(nextColors).length > 0 || (ps.markerColors && typeof ps.markerColors === 'object')) {
+          ps.markerColors = nextColors;
+        }
+      }
+
+      // 2. Mutate layer markers (layer.markers)
+      const affectedLayers = [];
+      if (affectsLayer) {
+        const layersToMutate = [];
+        if (args && args.layerId) {
+          if (targetLayer) layersToMutate.push(targetLayer);
+        } else if (scope === 'all' && (action === 'remove' || action === 'clear')) {
+          // For remove/clear with scope="all" and no explicit layerId, clean every layer carrying markers
+          const collectMarkerLayers = (arr) => {
+            if (!Array.isArray(arr)) return;
+            for (let i = 0; i < arr.length; i++) {
+              const l = arr[i];
+              if (!l) continue;
+              if (Array.isArray(l.markers) && l.markers.length > 0) layersToMutate.push(l);
+              if (Array.isArray(l.layers)) collectMarkerLayers(l.layers);
+            }
+          };
+          collectMarkerLayers(comp.layers);
+        } else if (targetLayer) {
+          layersToMutate.push(targetLayer);
+        }
+
+        for (let li = 0; li < layersToMutate.length; li++) {
+          const lyr = layersToMutate[li];
+          let nextLayer = readLayerMarkers(lyr).map(m => ({
+            time: m.time,
+            name: m.name || '',
+            color: m.color || ''
+          }));
+
+          if (action === 'set') {
+            nextLayer = [];
+            for (let i = 0; i < inputMarks.length; i++) {
+              const im = inputMarks[i];
+              const dup = nextLayer.find(ex => Math.abs(ex.time - im.time) <= tol);
+              if (dup) {
+                if (im.name !== undefined) dup.name = im.name;
+                if (im.color !== undefined) dup.color = im.color;
+              } else {
+                nextLayer.push({ time: im.time, name: im.name || '', color: im.color || '' });
+              }
+            }
+            nextLayer.sort((a, b) => a.time - b.time);
+          } else if (action === 'add') {
+            for (let i = 0; i < inputMarks.length; i++) {
+              const im = inputMarks[i];
+              const existing = nextLayer.find(ex => Math.abs(ex.time - im.time) <= tol);
+              if (existing) {
+                if (im.name !== undefined) existing.name = im.name;
+                if (im.color !== undefined) existing.color = im.color;
+              } else {
+                nextLayer.push({ time: im.time, name: im.name || '', color: im.color || '' });
+              }
+            }
+            nextLayer.sort((a, b) => a.time - b.time);
+          } else if (action === 'remove') {
+            if (inputMarks.length > 0) {
+              nextLayer = nextLayer.filter(ex => !inputMarks.some(im => Math.abs(ex.time - im.time) <= removeTol));
+            }
+            if (args && (args.minSec !== undefined || args.maxSec !== undefined)) {
+              const lo = args.minSec !== undefined ? Number(args.minSec) : -Infinity;
+              const hi = args.maxSec !== undefined ? Number(args.maxSec) : Infinity;
+              nextLayer = nextLayer.filter(ex => ex.time < lo || ex.time > hi);
+            }
+          } else if (action === 'clear') {
+            nextLayer = [];
+          }
+
+          lyr.markers = nextLayer.map(serializeLayerMarker);
+          delete lyr._cachedMarkerObj;
+          delete lyr._cachedMarkerLen;
+          delete lyr._cachedMarkerLast;
+          affectedLayers.push(lyr);
+        }
+      }
+
       if (typeof global.invalidateEffectivePropsCache === 'function') {
         try { global.invalidateEffectivePropsCache(); } catch (_) {}
       }
-      commitUI('manage_beatmarks', layer, ctx && ctx.inBatch);
-      return { layerId: layer.id, layerName: layer.name || layer.type, count: next.length, markers: next };
+      if (affectsTimeline) {
+        syncTimelineMarkersUI(ctx && ctx.inBatch);
+      }
+      commitUI('manage_beatmarks', affectedLayers[0] || null, ctx && ctx.inBatch);
+      return buildResponse(scope, targetLayer);
     },
 
     async list_fonts() {

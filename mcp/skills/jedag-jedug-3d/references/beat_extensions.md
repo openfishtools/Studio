@@ -1,22 +1,46 @@
 # Beat Extension & BeatMark Reference (`Extension/beat_effects.js`)
 
-Use Studio's native Beat Extension tools via MCP `run_extension_tool` instead of manually recreating shake/bounce expressions. Every Continuous Motion tool automatically creates a parented Null with expression sliders synced to `layer.markers`.
+Use Studio's native Beat Extension tools via MCP `run_extension_tool` instead of manually recreating shake/bounce expressions. Every Continuous Motion tool automatically creates a parented Null with expression sliders synced to timeline beatmarks (`thisComp.marker`) and/or `layer.markers`.
 
 ---
 
-## 1. Reading & Managing BeatMarks via MCP
+## 1. Reading & Managing BeatMarks and Named Markers via MCP
 
-Use the `manage_beatmarks` MCP tool on the audio layer (or reference layer):
+Studio stores UI beatmarks and named section markers (`Intro`, `Main`, `Drop`, `Loop`, `Outro`) on the composition timeline (`currentProjectState.beatmarks` + `markerNames`), while `AUTO_MARK` and layer-scoped operations may also populate `layer.markers`.
+
+- `get_project_state` (`studio://project/current`) includes `markers`, `namedMarkers`, `beatmarks`, and `markerNames` immediately on first inspection.
+- `manage_beatmarks` supports `scope: "all" | "timeline" | "layer"`:
+  - `action: "get"` defaults to `scope: "all"` and returns structured entries `{ time, timeSec, name?, label?, color?, source, layerId }` plus `namedMarkers`, `timelineMarkers`, and `layerMarkers`.
+  - `action: "set" | "add"` accepts either plain numeric timestamps (`number[]`) or marker objects (`{ time, name?, label?, color? }`), defaulting to `scope: "timeline"` when `layerId` is omitted (so markers render directly on the Studio UI ruler).
+  - `action: "remove" | "clear"` defaults to `scope: "all"` so deleted ranges are cleared from both timeline ruler and layers.
 
 ```json
-// Inspect existing beatmarks placed by user
-{ "tool": "manage_beatmarks", "args": { "layerId": "<audioLayerId>", "action": "get" } }
+// Inspect ALL existing timeline beatmarks, named markers, and layer markers
+{ "tool": "manage_beatmarks", "args": { "action": "get" } }
 
-// Set curated beatmarks strictly inside Main/Loop range (seconds)
-{ "tool": "manage_beatmarks", "args": { "layerId": "<audioLayerId>", "action": "set", "markers": [3.95, 4.42, 4.89, 5.36, 5.83, 6.30, 8.18] } }
+// Inspect strictly timeline/ruler markers (including named section markers)
+{ "tool": "manage_beatmarks", "args": { "action": "get", "scope": "timeline" } }
 
-// Clear markers outside Main/Loop if AUTO_MARK stamped Intro/Outro
-{ "tool": "manage_beatmarks", "args": { "layerId": "<audioLayerId>", "action": "remove", "minSec": 0, "maxSec": 3.90 } }
+// Set curated beatmarks & named section markers on the timeline ruler
+{
+  "tool": "manage_beatmarks",
+  "args": {
+    "action": "set",
+    "scope": "timeline",
+    "markers": [
+      { "time": 0, "name": "Intro" },
+      { "time": 3.95, "name": "Main Drop" },
+      4.42, 4.89, 5.36, 5.83, 6.30,
+      { "time": 8.18, "name": "Outro" }
+    ]
+  }
+}
+
+// Add or rename a marker at an existing timestamp
+{ "tool": "manage_beatmarks", "args": { "action": "add", "scope": "timeline", "markers": [{ "time": 4.42, "name": "Pulse" }] } }
+
+// Clear markers outside Main/Loop if AUTO_MARK stamped Intro/Outro (cleans both timeline & layers)
+{ "tool": "manage_beatmarks", "args": { "action": "remove", "minSec": 0, "maxSec": 3.90 } }
 ```
 
 Optional assistant (only when user requests auto-detection as a starting draft, then trim Intro/Outro):

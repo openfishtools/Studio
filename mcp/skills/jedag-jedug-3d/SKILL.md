@@ -18,9 +18,10 @@ Follow this exact 5-stage workflow when creating a 3D Jedag Jedug edit in OpenFi
 Never assume song structure, beatmark placement, precompose style, or beat-extension intensity. Before placing beatmarks or beat effects, ask the user:
 
 1. **Song Sections & BeatMarks**:
-   - Which timestamp ranges are **Intro**, **Main**, **Loop** (or Bridge), and **Outro**?
-   - Do beatmarks already exist on the audio layer (`manage_beatmarks({ action: "get" })`), or should the user place/confirm them first?
-   - **Rule**: Never blindly run `AUTO_MARK` across the entire track — `AUTO_MARK` is ~50/50 (not every song follows bass transients, and BPM grids stamp markers over Intro and Outro, which ruins the pacing). If `AUTO_MARK` is used as a helper, always trim markers outside the active **Main / Loop** ranges using `manage_beatmarks`.
+   - Call `get_project_state` first — it directly returns timeline `markers`, `namedMarkers` (e.g., `Intro`, `Main`, `Drop`, `Loop`, `Outro`), `beatmarks`, and `markerNames` placed by the user in the Studio UI.
+   - For the full combined view of timeline/named markers AND audio/visual layer markers, call `manage_beatmarks({ action: "get" })` (defaults to `scope: "all"` so timeline and named markers are never missed even when `layer.markers` is empty).
+   - If the user has not placed or named section markers yet, ask which timestamp ranges are **Intro**, **Main**, **Loop** (or Bridge), and **Outro**, and confirm beatmarks before animating.
+   - **Rule**: Never blindly run `AUTO_MARK` across the entire track — `AUTO_MARK` is ~50/50 (not every song follows bass transients, and BPM grids stamp markers over Intro and Outro, which ruins the pacing). If `AUTO_MARK` is used as a helper, always trim markers outside the active **Main / Loop** ranges using `manage_beatmarks({ action: "remove", minSec, maxSec })` (defaults to `scope: "all"` so both timeline and layer markers are cleaned).
 2. **Precompose Preference** *(user taste)*:
    - **Precompose (Clean/Tidy)**: Group the Base 3D Room + Master Swing Null into a Precomp (`group_layers`) before attaching Beat Extension shakes.
    - **Open Timeline (Visible Craft)**: Keep all layers expanded and attach Beat Extensions directly to the Master 3D Null / Camera.
@@ -31,7 +32,7 @@ Never assume song structure, beatmark placement, precompose style, or beat-exten
 
 ## Stage 1 — Build the Base 3D Room (Before Any Beat Animation)
 
-Always finish a clean, balanced **Base** before animating beats. Call `get_project_state` first to read `width`, `height`, and `coordinateSystem`.
+Always finish a clean, balanced **Base** before animating beats. Call `get_project_state` first to read `width`, `height`, `coordinateSystem`, and existing timeline `markers` / `namedMarkers`.
 
 ### 1.1 Deep 3D Room Shell
 - Use `threeDEngine: "classic"` for bright pastel/Y2K vibrant edits (no dark lighting falloff) or `"advance"` only when physically lit 3D geometry/reflections are requested.
@@ -81,7 +82,7 @@ Once the Base 3D Room and BeatMarks (`t[0], t[1], ..., t[N]`) are ready:
 Do **not** hand-keyframe basic shakes or bounce expressions when Studio's built-in **Beat Extension** (`Extension/beat_effects.js`) already creates beat-marker-synced expression controllers automatically via `run_extension_tool`.
 
 1. **Optional Precompose** *(per Stage 0 answer)*:
-   - If user wants a clean timeline, call `group_layers` on the Base 3D Room + `JJ_Master_Null` (and preserve audio/markers outside or on the reference track so beat expressions still read `layer.markers`).
+   - If user wants a clean timeline, call `group_layers` on the Base 3D Room + `JJ_Master_Null` (beat expressions read both composition timeline markers via `thisComp.marker` and layer markers via `thisLayer.marker`).
 2. **Layer Beat Extensions via `run_extension_tool`**:
    - Select the target layer (Precomp or `JJ_Master_Null`) using `selectLayerIds`, then invoke tools from [references/beat_extensions.md](./references/beat_extensions.md) (e.g., `OSCILLATE`, `PANNING_MIX_PR`, `Y_BEAT`, `SCALE_BEAT`, `SHAKY`, `FLASH`, `BLUR`, `WARP`).
    - Whenever applying horizontal/vertical shakes on a 2D precomp or clipped frame, attach `tile` (`mirror: 1`) **before** the shake effect so edges never leak black borders.

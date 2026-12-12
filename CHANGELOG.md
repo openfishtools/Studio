@@ -5,6 +5,15 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.6] - 2026-12-12
+
+### Improved
+- **MCP Project State & Layer Markers**: `get_project_state` (`studio://project/current`) dan `get_layer` kini langsung menyertakan timeline beatmarks dan named markers beserta label & sumbernya.
+- **MCP Beatmark Scope & Schema**: `manage_beatmarks` kini mendukung parameter `scope` (`all`, `timeline`, `layer`) serta input/output marker bernama dan berwarna (`{ time, name, color }`), lengkap dengan pembaruan skill `jedag-jedug-3d`.
+
+### Fixed
+- **MCP Beatmarks & Named Markers Read**: Perbaikan bug `manage_beatmarks({ action: "get" })` yang sebelumnya mengembalikan `count: 0` saat beatmark dan named markers ditambahkan melalui UI timeline editor.
+
 ## [0.9.5] - 2026-12-12
 
 ### Added

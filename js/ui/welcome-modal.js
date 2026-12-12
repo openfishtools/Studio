@@ -11,7 +11,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.9.5</span>
+          <span class="welcome-badge">v0.9.6</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -47,11 +47,40 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.9.6 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.9.6</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 12, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">MCP Project State &amp; Layer Markers</span>
+                  <span class="changelog-item-desc">\`get_project_state\` (\`studio://project/current\`) dan \`get_layer\` kini langsung menyertakan timeline beatmarks dan named markers beserta label &amp; sumbernya.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-improved">Improved</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">MCP Beatmark Scope &amp; Schema</span>
+                  <span class="changelog-item-desc">\`manage_beatmarks\` kini mendukung parameter \`scope\` (\`all\`, \`timeline\`, \`layer\`) serta input/output marker bernama dan berwarna (\`{ time, name, color }\`), lengkap dengan pembaruan skill \`jedag-jedug-3d\`.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">MCP Beatmarks &amp; Named Markers Read</span>
+                  <span class="changelog-item-desc">Perbaikan bug \`manage_beatmarks({ action: "get" })\` yang sebelumnya mengembalikan \`count: 0\` saat beatmark dan named markers ditambahkan melalui UI timeline editor.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.9.5 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.9.5</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 12, 2026</span>
               </div>
               <div class="welcome-changelog-item">
