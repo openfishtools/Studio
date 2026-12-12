@@ -5,6 +5,12 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.8] - 2026-12-12
+
+### Added
+- **MCP Media Pool Access**: Menambahkan tool MCP `list_media`, `get_media` (termasuk preview visual PNG inline untuk gambar/video/model 3D), resource `studio://project/media`, serta `mediaPool` / `mediaPoolCount` langsung pada `get_project_state` (`studio://project/current`).
+- **Standalone Version Detector & Settings Info**: Studio kini mendeteksi versi aplikasi Standalone secara independen (`minStandaloneVersion: 1.0.0`), menampilkan notifikasi update bila versi Standalone tidak cocok/tertinggal, serta menampilkan informasi versi Standalone, status kompatibilitas, dan tombol update di Settings Home maupun Editor/Desktop.
+
 ## [0.9.7] - 2026-12-12
 
 ### Added

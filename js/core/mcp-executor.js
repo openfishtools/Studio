@@ -23,6 +23,8 @@
     'list_projects',
     'list_layers',
     'get_layer',
+    'list_media',
+    'get_media',
     'list_effects',
     'list_fonts',
     'capture_frame',
@@ -295,6 +297,358 @@
     if (!skipPersist && typeof global.saveCurrentProjectBeatmarks === 'function') {
       try { global.saveCurrentProjectBeatmarks(true); } catch (_) {}
     }
+  }
+
+  let _cachedNativeStorageDir = undefined;
+
+  function getMcpHttpBaseUrl() {
+    try {
+      if (global.FishMCPBridge && typeof global.FishMCPBridge.getEndpointUrl === 'function') {
+        const ep = global.FishMCPBridge.getEndpointUrl();
+        if (typeof ep === 'string' && ep) {
+          return ep.replace(/\/mcp\/?$/, '');
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function getNativeStorageDirCached() {
+    if (_cachedNativeStorageDir !== undefined) return _cachedNativeStorageDir;
+    try {
+      if (global.OFTSNative && global.OFTSNative.storage && typeof global.OFTSNative.storage.getConfig === 'function') {
+        const cfg = await global.OFTSNative.storage.getConfig();
+        if (cfg && typeof cfg.storage_dir === 'string' && cfg.storage_dir.trim()) {
+          _cachedNativeStorageDir = cfg.storage_dir.trim().replace(/[\\/]+$/, '');
+          return _cachedNativeStorageDir;
+        }
+      }
+    } catch (_) {}
+    _cachedNativeStorageDir = null;
+    return null;
+  }
+
+  function inferMediaKind(item) {
+    if (!item) return 'image';
+    const rawType = String(item.type || '').toLowerCase();
+    if (rawType === 'image' || rawType === 'video' || rawType === 'audio' || rawType === '3d_model') {
+      return rawType;
+    }
+    const mime = String(item.mimeType || '').toLowerCase();
+    if (mime.startsWith('video/')) return 'video';
+    if (mime.startsWith('audio/')) return 'audio';
+    if (mime.startsWith('model/') || item._hasModelBin || item.modelData) return '3d_model';
+    return 'image';
+  }
+
+  function collectMediaUsageMap(ps) {
+    const usage = new Map();
+    const record = (mediaId, ownerId) => {
+      if (!mediaId || typeof mediaId !== 'string') return;
+      if (!usage.has(mediaId)) usage.set(mediaId, []);
+      const arr = usage.get(mediaId);
+      if (arr.indexOf(ownerId) === -1) arr.push(ownerId);
+    };
+    if (ps && ps.environmentMediaId) {
+      record(ps.environmentMediaId, 'project:environment');
+    }
+    const walk = (layers) => {
+      if (!Array.isArray(layers)) return;
+      for (let i = 0; i < layers.length; i++) {
+        const l = layers[i];
+        if (!l) continue;
+        if (l.mediaId) record(l.mediaId, l.id);
+        if (l.fillMediaId) record(l.fillMediaId, l.id);
+        if (l.environmentMediaId) record(l.environmentMediaId, l.id);
+        if (l.textProps && l.textProps.fillMediaId) record(l.textProps.fillMediaId, l.id);
+        if (l.shapeProps && l.shapeProps.fillMediaId) record(l.shapeProps.fillMediaId, l.id);
+        if (l.material3D && Array.isArray(l.material3D.slots)) {
+          for (let j = 0; j < l.material3D.slots.length; j++) {
+            const slot = l.material3D.slots[j];
+            if (slot && slot.mediaId) record(slot.mediaId, l.id);
+          }
+        }
+        if (Array.isArray(l.layers)) walk(l.layers);
+      }
+    };
+    if (ps && Array.isArray(ps.layers)) walk(ps.layers);
+    return usage;
+  }
+
+  function summarizeMediaItem(item, usageMap, httpBaseUrl, storageDir) {
+    const id = String(item.id || '');
+    const type = inferMediaKind(item);
+    const storedOnDisk = Boolean(
+      item._storedOnDisk ||
+      item._hasModelBin ||
+      (typeof item.dataUrl === 'string' && item.dataUrl.startsWith('/local-media/'))
+    );
+    const filePath = (storedOnDisk && storageDir && id)
+      ? `${storageDir}/media/${id}.bin`
+      : null;
+    const httpUrl = (httpBaseUrl && storedOnDisk && id)
+      ? `${httpBaseUrl}/local-media/${encodeURIComponent(id)}`
+      : null;
+    let thumbUrl = null;
+    if (httpUrl) {
+      if (type === 'image') thumbUrl = httpUrl;
+      else if (type === 'video' || type === '3d_model') thumbUrl = `${httpUrl}?thumb=1`;
+    } else if (typeof item.thumbUrl === 'string' && /^https?:\/\//i.test(item.thumbUrl)) {
+      thumbUrl = item.thumbUrl;
+    }
+    const rawDuration = (typeof item.duration === 'number' && Number.isFinite(item.duration) && item.duration > 0)
+      ? Number(item.duration.toFixed(4))
+      : null;
+    return {
+      id,
+      mediaId: id,
+      projectId: item.projectId || null,
+      name: item.name || id,
+      type,
+      mimeType: item.mimeType || null,
+      size: (typeof item.size === 'number' && Number.isFinite(item.size)) ? item.size : null,
+      width: (typeof item.width === 'number' && item.width > 0) ? item.width : null,
+      height: (typeof item.height === 'number' && item.height > 0) ? item.height : null,
+      duration: type === 'image' ? null : rawDuration,
+      fps: (typeof item.fps === 'number' && item.fps > 0) ? item.fps : null,
+      createdAt: item.createdAt || null,
+      usedByLayerIds: (usageMap && usageMap.get(id)) ? usageMap.get(id).slice() : [],
+      storedOnDisk,
+      httpUrl,
+      thumbUrl,
+      filePath
+    };
+  }
+
+  async function collectProjectMediaPool(projectId, opts) {
+    const options = opts || {};
+    const includeAll = Boolean(options.includeAllProjects);
+    const ps = global.currentProjectState || null;
+    const targetProjectId = projectId || (ps ? ps.id : null);
+    const usageMap = collectMediaUsageMap(ps);
+    const merged = new Map();
+
+    const mergeItem = (m) => {
+      if (!m || !m.id) return;
+      const id = String(m.id);
+      const prev = merged.get(id);
+      if (!prev) {
+        merged.set(id, m);
+      } else {
+        merged.set(id, Object.assign({}, prev, m, {
+          width: m.width || prev.width || null,
+          height: m.height || prev.height || null,
+          duration: m.duration || prev.duration || null,
+          mimeType: m.mimeType || prev.mimeType || null,
+          size: m.size || prev.size || null
+        }));
+      }
+    };
+
+    try {
+      if (includeAll && global.OFTSNative && global.OFTSNative.storage && typeof global.OFTSNative.storage.listMedia === 'function') {
+        const allNative = (await global.OFTSNative.storage.listMedia(null, false)) || [];
+        allNative.forEach(mergeItem);
+      } else if (targetProjectId && global.FishDatabase && typeof global.FishDatabase.getProjectMedia === 'function') {
+        const dbItems = (await global.FishDatabase.getProjectMedia(targetProjectId, false)) || [];
+        dbItems.forEach(mergeItem);
+      }
+    } catch (_) {}
+
+    if (global._activeMediaMap && typeof global._activeMediaMap.forEach === 'function') {
+      global._activeMediaMap.forEach((m) => {
+        if (!m || !m.id) return;
+        const mid = String(m.id);
+        const matchesProject = includeAll || !targetProjectId || !m.projectId || m.projectId === targetProjectId || usageMap.has(mid);
+        if (matchesProject) mergeItem(m);
+      });
+    }
+
+    // Ensure any media referenced by current layers is included even if stored under another projectId
+    if (global.FishDatabase && typeof global.FishDatabase.getMedia === 'function') {
+      for (const refId of usageMap.keys()) {
+        if (merged.has(refId)) continue;
+        if (refId.startsWith('mtex_') || refId.startsWith('builtin_env:')) continue;
+        try {
+          const rec = await global.FishDatabase.getMedia(refId, false);
+          if (rec && rec.id) mergeItem(rec);
+        } catch (_) {}
+      }
+    }
+
+    const httpBaseUrl = getMcpHttpBaseUrl();
+    const storageDir = await getNativeStorageDirCached();
+    const typeFilter = (options.type && options.type !== 'all') ? String(options.type).toLowerCase() : null;
+    const searchNeedle = options.search ? String(options.search).trim().toLowerCase() : '';
+
+    let summaries = [];
+    merged.forEach((item) => {
+      const s = summarizeMediaItem(item, usageMap, httpBaseUrl, storageDir);
+      if (typeFilter && s.type !== typeFilter) return;
+      if (searchNeedle && !s.name.toLowerCase().includes(searchNeedle) && !s.id.toLowerCase().includes(searchNeedle)) return;
+      summaries.push(s);
+    });
+
+    summaries.sort((a, b) => {
+      const ta = a.createdAt ? Date.parse(a.createdAt) : 0;
+      const tb = b.createdAt ? Date.parse(b.createdAt) : 0;
+      if (ta !== tb) return (ta || 0) - (tb || 0);
+      return a.id.localeCompare(b.id);
+    });
+
+    return summaries;
+  }
+
+  async function resolveMediaItemById(mediaId, hydrateBlob) {
+    if (!mediaId) return null;
+    const id = String(mediaId);
+    let item = (global._activeMediaMap && global._activeMediaMap.get(id)) || null;
+    if (item && (!hydrateBlob || item.blob || (typeof item.dataUrl === 'string' && item.dataUrl))) {
+      return item;
+    }
+    if (global.FishDatabase && typeof global.FishDatabase.getMedia === 'function') {
+      try {
+        const rec = await global.FishDatabase.getMedia(id, Boolean(hydrateBlob));
+        if (rec) {
+          item = item ? Object.assign({}, item, rec) : rec;
+        }
+      } catch (_) {}
+    }
+    if (!item && global.FishDatabase && typeof global.FishDatabase.getProjectMedia === 'function' && global.currentProjectState) {
+      try {
+        const list = (await global.FishDatabase.getProjectMedia(global.currentProjectState.id, Boolean(hydrateBlob))) || [];
+        item = list.find(m => m && String(m.id) === id) || null;
+      } catch (_) {}
+    }
+    return item;
+  }
+
+  async function renderMediaPreviewBase64(item, maxDim) {
+    if (!item || typeof document === 'undefined') return null;
+    const kind = inferMediaKind(item);
+    if (kind === 'audio') return null;
+    const cap = Math.max(64, Math.min(1920, Number(maxDim) || 640));
+
+    const drawImageUrl = async (srcUrl) => {
+      if (!srcUrl || typeof Image === 'undefined') return null;
+      return await new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const natW = img.naturalWidth || img.width || 0;
+            const natH = img.naturalHeight || img.height || 0;
+            if (!natW || !natH) { resolve(null); return; }
+            const scale = Math.min(1, cap / Math.max(natW, natH));
+            const outW = Math.max(16, Math.round(natW * scale));
+            const outH = Math.max(16, Math.round(natH * scale));
+            const cv = document.createElement('canvas');
+            cv.width = outW;
+            cv.height = outH;
+            const c = cv.getContext('2d');
+            c.drawImage(img, 0, 0, outW, outH);
+            const dataUrl = cv.toDataURL('image/png');
+            const base64 = dataUrl.replace(/^data:image\/png;base64,/, '');
+            resolve({
+              base64,
+              mimeType: 'image/png',
+              previewWidth: outW,
+              previewHeight: outH,
+              naturalWidth: natW,
+              naturalHeight: natH
+            });
+          } catch (_) {
+            resolve(null);
+          }
+        };
+        img.onerror = () => resolve(null);
+        img.src = srcUrl;
+      });
+    };
+
+    if (kind === '3d_model') {
+      if (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('data:image/')) {
+        return await drawImageUrl(item.thumbUrl);
+      }
+      return null;
+    }
+
+    let objUrl = null;
+    try {
+      let src = null;
+      if (item.blob && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+        objUrl = URL.createObjectURL(item.blob);
+        src = objUrl;
+      } else if (typeof item.dataUrl === 'string' && item.dataUrl) {
+        src = item.dataUrl;
+      } else if (item._storedOnDisk && item.id) {
+        src = '/local-media/' + encodeURIComponent(String(item.id));
+      }
+
+      if (kind === 'image') {
+        return await drawImageUrl(src);
+      }
+
+      if (kind === 'video') {
+        if (typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('data:image/')) {
+          const thumbRes = await drawImageUrl(item.thumbUrl);
+          if (thumbRes) return thumbRes;
+        }
+        if (!src) return null;
+        return await new Promise((resolve) => {
+          const vid = document.createElement('video');
+          vid.preload = 'auto';
+          vid.muted = true;
+          vid.playsInline = true;
+          vid.crossOrigin = 'anonymous';
+          let settled = false;
+          const done = (val) => {
+            if (settled) return;
+            settled = true;
+            try { vid.pause(); vid.removeAttribute('src'); vid.load(); } catch (_) {}
+            resolve(val);
+          };
+          const timer = setTimeout(() => done(null), 5000);
+          const grab = () => {
+            clearTimeout(timer);
+            try {
+              const natW = vid.videoWidth || 0;
+              const natH = vid.videoHeight || 0;
+              if (!natW || !natH) { done(null); return; }
+              const scale = Math.min(1, cap / Math.max(natW, natH));
+              const outW = Math.max(16, Math.round(natW * scale));
+              const outH = Math.max(16, Math.round(natH * scale));
+              const cv = document.createElement('canvas');
+              cv.width = outW;
+              cv.height = outH;
+              cv.getContext('2d').drawImage(vid, 0, 0, outW, outH);
+              const dataUrl = cv.toDataURL('image/png');
+              done({
+                base64: dataUrl.replace(/^data:image\/png;base64,/, ''),
+                mimeType: 'image/png',
+                previewWidth: outW,
+                previewHeight: outH,
+                naturalWidth: natW,
+                naturalHeight: natH
+              });
+            } catch (_) {
+              done(null);
+            }
+          };
+          vid.onloadeddata = () => {
+            if (vid.readyState >= 2) grab();
+          };
+          vid.onseeked = grab;
+          vid.onerror = () => { clearTimeout(timer); done(null); };
+          vid.src = src;
+        });
+      }
+    } finally {
+      if (objUrl && typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+        try { URL.revokeObjectURL(objUrl); } catch (_) {}
+      }
+    }
+    return null;
   }
 
   function findLayer(layerId) {
@@ -843,6 +1197,12 @@
       const timelineMarkers = readTimelineMarkers();
       const namedMarkers = timelineMarkers.filter(m => Boolean(m.name));
       const allLayerMarkers = collectAllLayerMarkers(comp.layers);
+      let mediaPool = [];
+      try {
+        mediaPool = await collectProjectMediaPool(ps.id);
+      } catch (_) {
+        mediaPool = [];
+      }
       return {
         inEditor: true,
         id: ps.id,
@@ -868,6 +1228,8 @@
         markers: timelineMarkers,
         namedMarkers: namedMarkers,
         layerMarkersCount: allLayerMarkers.length,
+        mediaPoolCount: mediaPool.length,
+        mediaPool: mediaPool,
         coordinateSystem: {
           canvasWidth: w,
           canvasHeight: h,
@@ -1076,13 +1438,27 @@
         const lt = args.lightType === 'directional' ? 'sun' : (args.lightType || 'point');
         created = global.addLightLayer(lt, opts);
       } else if (args.type === 'image' || args.type === 'video' || args.type === 'audio') {
-        if (!args.mediaId) throw new Error(`type="${args.type}" requires mediaId (from import_media or Media Pool).`);
-        let mediaItem = (global._activeMediaMap && global._activeMediaMap.get(args.mediaId)) || null;
-        if (!mediaItem && global.FishDatabase && typeof global.FishDatabase.getProjectMedia === 'function') {
-          const all = (await global.FishDatabase.getProjectMedia(global.currentProjectState.id)) || [];
-          mediaItem = all.find(m => m && m.id === args.mediaId) || null;
-        }
+        if (!args.mediaId) throw new Error(`type="${args.type}" requires mediaId (from list_media, import_media, or Media Pool).`);
+        let mediaItem = await resolveMediaItemById(args.mediaId, false);
         if (!mediaItem) throw new Error(`Media Pool item not found: "${args.mediaId}"`);
+        global._activeMediaMap = global._activeMediaMap || new Map();
+        if (!global._activeMediaMap.has(mediaItem.id)) {
+          global._activeMediaMap.set(mediaItem.id, mediaItem);
+        }
+        if (args.type === 'image' && (!mediaItem.width || !mediaItem.height) && typeof Image !== 'undefined' && mediaItem.dataUrl) {
+          await new Promise((resolve) => {
+            const probe = new Image();
+            probe.onload = () => {
+              if (probe.naturalWidth > 0 && probe.naturalHeight > 0) {
+                mediaItem.width = probe.naturalWidth;
+                mediaItem.height = probe.naturalHeight;
+              }
+              resolve();
+            };
+            probe.onerror = () => resolve();
+            probe.src = mediaItem.dataUrl;
+          });
+        }
         const [cw, ch] = getCompDimensions();
         const pps = getPps();
         const w = mediaItem.width || 500;
@@ -1770,6 +2146,86 @@
         ? global.FishCustomFonts.getAll().map(f => ({ id: f.id, family: f.family, fileName: f.fileName }))
         : [];
       return { builtIn, custom };
+    },
+
+    async list_media(args) {
+      const a = args || {};
+      const ps = global.currentProjectState || null;
+      const targetProjectId = a.projectId || (ps ? ps.id : null);
+      if (!targetProjectId && !a.includeAllProjects) {
+        throw new Error('No active project open in editor. Pass projectId or includeAllProjects=true, or open a project first.');
+      }
+      const media = await collectProjectMediaPool(targetProjectId, {
+        type: a.type || 'all',
+        search: a.search || '',
+        includeAllProjects: Boolean(a.includeAllProjects)
+      });
+      const countsByType = { image: 0, video: 0, audio: 0, '3d_model': 0 };
+      for (let i = 0; i < media.length; i++) {
+        const t = media[i].type;
+        if (countsByType[t] !== undefined) countsByType[t]++;
+      }
+      return {
+        projectId: targetProjectId,
+        count: media.length,
+        countsByType,
+        media
+      };
+    },
+
+    async get_media(args) {
+      const a = args || {};
+      const mediaId = a.mediaId || a.id;
+      if (!mediaId) throw new Error('get_media requires mediaId (from list_media or get_project_state.mediaPool).');
+      const includePreview = a.includePreview !== false;
+      const item = await resolveMediaItemById(mediaId, includePreview || Boolean(a.saveToDisk || a.outputPath));
+      if (!item) throw new Error(`Media Pool item not found: "${mediaId}"`);
+
+      const ps = global.currentProjectState || null;
+      const usageMap = collectMediaUsageMap(ps);
+      const httpBaseUrl = getMcpHttpBaseUrl();
+      const storageDir = await getNativeStorageDirCached();
+      const summary = summarizeMediaItem(item, usageMap, httpBaseUrl, storageDir);
+
+      let preview = null;
+      if (includePreview) {
+        preview = await renderMediaPreviewBase64(item, a.maxDimension || 640);
+        if (preview) {
+          if (!summary.width && preview.naturalWidth) summary.width = preview.naturalWidth;
+          if (!summary.height && preview.naturalHeight) summary.height = preview.naturalHeight;
+        }
+      }
+
+      let savedExport = null;
+      if (a.saveToDisk || a.outputPath) {
+        let outBlob = null;
+        if (item.blob && typeof item.blob.arrayBuffer === 'function') {
+          outBlob = item.blob;
+        } else if (typeof item.dataUrl === 'string' && item.dataUrl && typeof fetch === 'function') {
+          const resp = await fetch(item.dataUrl);
+          if (resp.ok) outBlob = await resp.blob();
+        } else if (preview && preview.base64 && typeof Blob !== 'undefined') {
+          const bin = atob(preview.base64);
+          const u8 = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+          outBlob = new Blob([u8], { type: preview.mimeType || 'image/png' });
+        }
+        if (outBlob && outBlob.size > 0) {
+          const outName = summary.name || (summary.id + '.png');
+          savedExport = await saveBlobToLocalServer(outBlob, outName, a.outputPath || null);
+        }
+      }
+
+      const result = Object.assign({}, summary, {
+        previewWidth: preview ? preview.previewWidth : null,
+        previewHeight: preview ? preview.previewHeight : null,
+        savedPath: savedExport ? savedExport.savedPath : null
+      });
+      if (preview && preview.base64) {
+        result.base64 = preview.base64;
+        result.previewMimeType = preview.mimeType;
+      }
+      return result;
     },
 
     async import_media(args, ctx) {

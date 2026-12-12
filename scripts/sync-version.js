@@ -185,9 +185,21 @@ function syncVersion(specifiedVersion) {
   targetVersion = String(targetVersion).trim().replace(/^v\.?/i, '');
   console.log(`[SyncVersion] Synchronizing OpenFishTools Studio to v${targetVersion}...`);
 
-  // 1. Update version.json (only write if changed to avoid triggering dev-server watcher loops)
-  const nextVersionJson = JSON.stringify({ version: targetVersion }, null, 2) + '\n';
+  // 1. Update version.json (preserve minStandaloneVersion & only write if changed)
+  let existingMeta = {};
   const prevVersionJson = fs.existsSync(versionJsonPath) ? fs.readFileSync(versionJsonPath, 'utf8') : '';
+  if (prevVersionJson) {
+    try { existingMeta = JSON.parse(prevVersionJson) || {}; } catch (_) {}
+  }
+  const minStandaloneArg = process.argv.find(a => a.startsWith('--min-standalone='));
+  const minStandaloneVersion = minStandaloneArg
+    ? minStandaloneArg.split('=')[1].trim().replace(/^v\.?/i, '')
+    : (existingMeta.minStandaloneVersion ? String(existingMeta.minStandaloneVersion).trim().replace(/^v\.?/i, '') : '1.0.0');
+  const nextVersionObj = Object.assign({}, existingMeta, {
+    version: targetVersion,
+    minStandaloneVersion
+  });
+  const nextVersionJson = JSON.stringify(nextVersionObj, null, 2) + '\n';
   if (prevVersionJson !== nextVersionJson) {
     fs.writeFileSync(versionJsonPath, nextVersionJson, 'utf8');
   }
@@ -279,6 +291,28 @@ function syncVersion(specifiedVersion) {
 
     if (changelogInfo && changelogInfo.version === targetVersion) {
       syncHtmlChangelogFeed(welcomeModalPath, changelogInfo);
+    }
+  }
+
+  // 4b. Sync Standalone Version Detector & Project Settings modal Studio version
+  const standaloneVerPath = path.join(ROOT, 'js', 'core', 'standalone-version.js');
+  if (fs.existsSync(standaloneVerPath)) {
+    const origSv = fs.readFileSync(standaloneVerPath, 'utf8');
+    let nextSv = origSv.replace(/const STUDIO_VERSION = '[^']*';/, `const STUDIO_VERSION = '${targetVersion}';`);
+    if (minStandaloneVersion) {
+      nextSv = nextSv.replace(/const MIN_STANDALONE_VERSION = '[^']*';/, `const MIN_STANDALONE_VERSION = '${minStandaloneVersion}';`);
+    }
+    if (nextSv !== origSv) {
+      fs.writeFileSync(standaloneVerPath, nextSv, 'utf8');
+    }
+  }
+
+  const projectSettingsUiPath = path.join(ROOT, 'js', 'ui', 'modules', 'project-settings-modal.js');
+  if (fs.existsSync(projectSettingsUiPath)) {
+    const origPs = fs.readFileSync(projectSettingsUiPath, 'utf8');
+    const nextPs = origPs.replace(/(<span[^>]*id="editor-settings-studio-version"[^>]*>)([^<]*)(<\/span>)/g, `$1v${targetVersion}$3`);
+    if (nextPs !== origPs) {
+      fs.writeFileSync(projectSettingsUiPath, nextPs, 'utf8');
     }
   }
 

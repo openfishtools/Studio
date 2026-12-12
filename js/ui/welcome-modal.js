@@ -11,7 +11,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.9.7</span>
+          <span class="welcome-badge">v0.9.8</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -47,11 +47,33 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.9.8 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.9.8</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 12, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">MCP Media Pool Access</span>
+                  <span class="changelog-item-desc">Menambahkan tool MCP \`list_media\`, \`get_media\` (termasuk preview visual PNG inline untuk gambar/video/model 3D), resource \`studio://project/media\`, serta \`mediaPool\` / \`mediaPoolCount\` langsung pada \`get_project_state\` (\`studio://project/current\`).</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Standalone Version Detector &amp; Settings Info</span>
+                  <span class="changelog-item-desc">Studio kini mendeteksi versi aplikasi Standalone secara independen (\`minStandaloneVersion: 1.0.0\`), menampilkan notifikasi update bila versi Standalone tidak cocok/tertinggal, serta menampilkan informasi versi Standalone, status kompatibilitas, dan tombol update di Settings Home maupun Editor/Desktop.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.9.7 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.9.7</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 12, 2026</span>
               </div>
               <div class="welcome-changelog-item">

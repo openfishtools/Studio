@@ -366,6 +366,25 @@
             </div>
           </div>
         </section>
+
+        <!-- APP & STANDALONE VERSION INFO -->
+        <div class="settings-group settings-group-info editor-settings-app-info" id="editor-settings-app-info">
+          <div class="settings-info-row">
+            <span class="settings-info-label">Studio Version</span>
+            <span class="settings-info-val" id="editor-settings-studio-version">v0.9.8</span>
+          </div>
+          <div class="settings-info-row is-hidden" id="editor-settings-standalone-row">
+            <span class="settings-info-label">Standalone App</span>
+            <span class="settings-info-val-group">
+              <span class="settings-info-val" id="editor-settings-standalone-version">--</span>
+              <span class="standalone-version-badge is-hidden" id="editor-settings-standalone-badge"></span>
+            </span>
+          </div>
+          <div class="settings-info-row settings-standalone-actions is-hidden" id="editor-settings-standalone-actions">
+            <button type="button" class="settings-action-btn" id="btn-editor-standalone-update">Check App Update</button>
+            <button type="button" class="settings-action-btn" id="btn-editor-standalone-cache">Runtime &amp; Cache</button>
+          </div>
+        </div>
       </div>
 
       <!-- 5. Save & Export Buttons (Compact Square Icon for OFTS + Save Settings) -->
@@ -396,6 +415,9 @@
     if (typeof document === 'undefined' || !document.body) return;
     for (let i = 0; i < BLOCKS.length; i++) {
       mountBlock(BLOCKS[i].id, BLOCKS[i].html);
+    }
+    if (global.FishStandaloneDetector && typeof global.FishStandaloneDetector.syncSettingsUI === 'function') {
+      global.FishStandaloneDetector.syncSettingsUI();
     }
   }
 

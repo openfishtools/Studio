@@ -27,17 +27,17 @@
   </script>
 
   <!-- Separated CSS: Theme (Colors & Variables, Cal Sans Font), Layout, and Modular Modal -->
-  <link rel="stylesheet" href="css/tokens/theme.css?v=0.9.7">
-  <link rel="stylesheet" href="css/layout/layout.css?v=0.9.7">
-  <link rel="stylesheet" href="css/panels/extensions.css?v=0.9.7">
-  <link rel="stylesheet" href="css/components/modal.css?v=0.9.7">
-  <link rel="stylesheet" href="css/components/popover.css?v=0.9.7">
-  <link rel="stylesheet" href="css/components/mcp-status.css?v=0.9.7">
-  <link rel="stylesheet" href="css/components/color-picker.css?v=0.9.7">
-  <link rel="stylesheet" href="css/components/context-menu.css?v=0.9.7">
-  <link rel="stylesheet" href="css/fixes/safari.css?v=0.9.7">
-  <link rel="stylesheet" href="fticons/fticons.css?v=0.9.7">
-  <script src="js/ui/sync-height.js?v=0.9.7"></script>
+  <link rel="stylesheet" href="css/tokens/theme.css?v=0.9.8">
+  <link rel="stylesheet" href="css/layout/layout.css?v=0.9.8">
+  <link rel="stylesheet" href="css/panels/extensions.css?v=0.9.8">
+  <link rel="stylesheet" href="css/components/modal.css?v=0.9.8">
+  <link rel="stylesheet" href="css/components/popover.css?v=0.9.8">
+  <link rel="stylesheet" href="css/components/mcp-status.css?v=0.9.8">
+  <link rel="stylesheet" href="css/components/color-picker.css?v=0.9.8">
+  <link rel="stylesheet" href="css/components/context-menu.css?v=0.9.8">
+  <link rel="stylesheet" href="css/fixes/safari.css?v=0.9.8">
+  <link rel="stylesheet" href="fticons/fticons.css?v=0.9.8">
+  <script src="js/ui/sync-height.js?v=0.9.8"></script>
 </head>
 <body oncontextmenu="return false;" onselectstart="return false;">
 
@@ -50,7 +50,7 @@
         <h1 class="brand-title">FishTools</h1>
         <div class="brand-subtitle-row">
           <span class="brand-subtitle">Studio</span>
-          <span class="badge-pre-alpha" id="studio-version-badge">0.9.7</span>
+          <span class="badge-pre-alpha" id="studio-version-badge">0.9.8</span>
         </div>
 
         <!-- Desktop Folders Shelf in Photo 2 area -->
@@ -1181,51 +1181,63 @@
           </div>
         </div>
 
-        <!-- 4. Studio Application Info -->
+        <!-- 4. Studio & Standalone Application Info -->
         <div class="settings-group settings-group-info">
           <div class="settings-info-row">
             <span class="settings-info-label">Application</span>
             <span class="settings-info-val">FishTools Studio</span>
           </div>
           <div class="settings-info-row">
-            <span class="settings-info-label">Version</span>
-            <span class="settings-info-val" id="settings-version-tag">v0.9.7</span>
+            <span class="settings-info-label">Studio Version</span>
+            <span class="settings-info-val" id="settings-version-tag">v0.9.8</span>
+          </div>
+          <div class="settings-info-row is-hidden" id="settings-standalone-version-row">
+            <span class="settings-info-label">Standalone App</span>
+            <span class="settings-info-val-group">
+              <span class="settings-info-val" id="settings-standalone-version-val">--</span>
+              <span class="standalone-version-badge is-hidden" id="settings-standalone-version-badge"></span>
+            </span>
+          </div>
+          <div class="settings-info-row settings-standalone-actions is-hidden" id="settings-standalone-actions-row">
+            <button type="button" class="settings-action-btn" id="btn-settings-standalone-update">Check App Update</button>
+            <button type="button" class="settings-action-btn" id="btn-settings-standalone-cache">Runtime &amp; Cache</button>
           </div>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="js/core/vendor-loader.js?v=0.9.7"></script>
-  <script src="js/storage/db.js?v=0.9.7"></script>
-  <script src="js/core/custom-fonts.js?v=0.9.7"></script>
-  <script src="js/core/mcp-executor.js?v=0.9.7"></script>
-  <script src="js/core/mcp-bridge.js?v=0.9.7"></script>
-  <script src="js/core/fishtool-engine.js?v=0.9.7"></script>
-  <script src="js/ui/modal.js?v=0.9.7"></script>
-  <script src="js/ui/welcome-modal.js?v=0.9.7"></script>
-  <script src="js/ui/progress-modals.js?v=0.9.7"></script>
-  <script src="js/ui/folderanim.js?v=0.9.7"></script>
-  <script src="js/ui/popover.js?v=0.9.7"></script>
-  <script src="js/ui/color-picker.js?v=0.9.7"></script>
-  <script src="js/ui/context-menu.js?v=0.9.7"></script>
-  <script src="js/ui/elements/slider.js?v=0.9.7"></script>
-  <script src="js/ui/elements/card-builder.js?v=0.9.7"></script>
-  <script src="Extension/stopwatch.js?v=0.9.7"></script>
-  <script src="Extension/sticky_note.js?v=0.9.7"></script>
-  <script src="Extension/todo_list.js?v=0.9.7"></script>
-  <script src="Extension/anchor_point.js?v=0.9.7"></script>
-  <script src="Extension/cut_trim.js?v=0.9.7"></script>
-  <script src="Extension/align.js?v=0.9.7"></script>
-  <script src="Extension/actions.js?v=0.9.7"></script>
-  <script src="Extension/format.js?v=0.9.7"></script>
-  <script src="Extension/toolbox.js?v=0.9.7"></script>
-  <script src="Extension/velocity.js?v=0.9.7"></script>
-  <script src="Extension/beat_effects.js?v=0.9.7"></script>
-  <script src="Extension/cube_generator.js?v=0.9.7"></script>
-  <script src="Extension/generator_3d.js?v=0.9.7"></script>
-  <script src="Extension/auto_mark.js?v=0.9.7"></script>
-  <script src="js/extensions/extension-manager.js?v=0.9.7"></script>
-  <script src="js/app/main.js?v=0.9.7"></script>
+  <script src="js/core/vendor-loader.js?v=0.9.8"></script>
+  <script src="js/storage/db.js?v=0.9.8"></script>
+  <script src="js/core/custom-fonts.js?v=0.9.8"></script>
+  <script src="js/core/mcp-executor.js?v=0.9.8"></script>
+  <script src="js/core/mcp-bridge.js?v=0.9.8"></script>
+  <script src="js/core/standalone-version.js?v=0.9.8"></script>
+  <script src="js/core/fishtool-engine.js?v=0.9.8"></script>
+  <script src="js/ui/modal.js?v=0.9.8"></script>
+  <script src="js/ui/welcome-modal.js?v=0.9.8"></script>
+  <script src="js/ui/progress-modals.js?v=0.9.8"></script>
+  <script src="js/ui/folderanim.js?v=0.9.8"></script>
+  <script src="js/ui/popover.js?v=0.9.8"></script>
+  <script src="js/ui/color-picker.js?v=0.9.8"></script>
+  <script src="js/ui/context-menu.js?v=0.9.8"></script>
+  <script src="js/ui/elements/slider.js?v=0.9.8"></script>
+  <script src="js/ui/elements/card-builder.js?v=0.9.8"></script>
+  <script src="Extension/stopwatch.js?v=0.9.8"></script>
+  <script src="Extension/sticky_note.js?v=0.9.8"></script>
+  <script src="Extension/todo_list.js?v=0.9.8"></script>
+  <script src="Extension/anchor_point.js?v=0.9.8"></script>
+  <script src="Extension/cut_trim.js?v=0.9.8"></script>
+  <script src="Extension/align.js?v=0.9.8"></script>
+  <script src="Extension/actions.js?v=0.9.8"></script>
+  <script src="Extension/format.js?v=0.9.8"></script>
+  <script src="Extension/toolbox.js?v=0.9.8"></script>
+  <script src="Extension/velocity.js?v=0.9.8"></script>
+  <script src="Extension/beat_effects.js?v=0.9.8"></script>
+  <script src="Extension/cube_generator.js?v=0.9.8"></script>
+  <script src="Extension/generator_3d.js?v=0.9.8"></script>
+  <script src="Extension/auto_mark.js?v=0.9.8"></script>
+  <script src="js/extensions/extension-manager.js?v=0.9.8"></script>
+  <script src="js/app/main.js?v=0.9.8"></script>
 </body>
 </html>

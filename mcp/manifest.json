@@ -24,7 +24,7 @@
     },
     {
       "name": "get_project_state",
-      "description": "Get full summary of the currently open Studio project: canvas dimensions, fps, duration, background color, 3D engine (classic/advance), current playhead time, selection, timeline beatmarks & named markers (markers, namedMarkers, beatmarks, markerNames), exact 2D/3D/Camera coordinateSystem specification, and layer overview.",
+      "description": "Get full summary of the currently open Studio project: canvas dimensions, fps, duration, background color, 3D engine (classic/advance), current playhead time, selection, timeline beatmarks & named markers (markers, namedMarkers, beatmarks, markerNames), Media Pool assets (mediaPoolCount, mediaPool with id/name/type/dimensions/duration/httpUrl/filePath), exact 2D/3D/Camera coordinateSystem specification, and layer overview.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -324,7 +324,7 @@
           },
           "mediaId": {
             "type": "string",
-            "description": "For type=\"image\"|\"video\"|\"audio\": existing Media Pool item ID."
+            "description": "For type=\"image\"|\"video\"|\"audio\": existing Media Pool item ID (read from list_media, get_project_state.mediaPool, studio://project/media, or import_media)."
           },
           "fillType": {
             "type": "string",
@@ -929,6 +929,78 @@
       }
     },
     {
+      "name": "list_media",
+      "description": "List all media assets currently stored in the active project's Media Pool (images, videos, audio, 3D models) with id/mediaId, name, type, mimeType, dimensions (width/height), duration, size, usedByLayerIds, loopback HTTP URL (httpUrl/thumbUrl), and local disk filePath. Pass mediaId directly to create_layer or get_media.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "all",
+              "image",
+              "video",
+              "audio",
+              "3d_model"
+            ],
+            "description": "Optional media type filter (default: \"all\")."
+          },
+          "search": {
+            "type": "string",
+            "description": "Optional case-insensitive substring filter matched against asset name or mediaId."
+          },
+          "projectId": {
+            "type": "string",
+            "description": "Optional project ID override (defaults to the currently open project)."
+          },
+          "includeAllProjects": {
+            "type": "boolean",
+            "description": "If true, list media across all projects in storage instead of only the active project (default: false)."
+          }
+        }
+      }
+    },
+    {
+      "name": "get_media",
+      "description": "Inspect a specific Media Pool item by mediaId. Returns full metadata (id, name, type, mimeType, width, height, duration, size, usedByLayerIds, httpUrl, filePath) plus an inline visual preview image (PNG) for images, videos, and 3D models so the AI can see the asset directly before placing it on the timeline.",
+      "inputSchema": {
+        "type": "object",
+        "required": [
+          "mediaId"
+        ],
+        "properties": {
+          "sessionId": {
+            "type": "string",
+            "description": "Optional Studio browser tab sessionId (defaults to the most recently focused editor tab)."
+          },
+          "mediaId": {
+            "type": "string",
+            "description": "Media Pool item ID (from list_media or get_project_state.mediaPool)."
+          },
+          "includePreview": {
+            "type": "boolean",
+            "description": "Include an inline resized PNG preview image for visual assets (default: true)."
+          },
+          "maxDimension": {
+            "type": "number",
+            "description": "Maximum width/height in pixels for the returned preview image (default: 640, max: 1920)."
+          },
+          "saveToDisk": {
+            "type": "boolean",
+            "description": "Optional: materialize a copy with its real filename extension to the local exports folder and return savedPath (default: false)."
+          },
+          "outputPath": {
+            "type": "string",
+            "description": "Optional absolute local path to write the materialized media copy (implies saveToDisk=true)."
+          }
+        }
+      }
+    },
+    {
       "name": "import_media",
       "description": "Import an image, video, audio, or 3D model into Studio Media Pool from a local filePath (loopback only, allowlisted extensions <= 150MB) or a base64 dataUrl, and optionally add it directly as a layer on the timeline.",
       "inputSchema": {
@@ -1203,6 +1275,12 @@
       "uri": "studio://project/layers",
       "name": "Active Composition Layers",
       "description": "Hierarchical layer list with timing, transform summary, effects, and keyframe properties.",
+      "mimeType": "application/json"
+    },
+    {
+      "uri": "studio://project/media",
+      "name": "Project Media Pool",
+      "description": "All media assets (images, videos, audio, 3D models) in the active project's Media Pool with IDs, dimensions, duration, usage, loopback HTTP URLs, and disk paths.",
       "mimeType": "application/json"
     },
     {

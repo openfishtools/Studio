@@ -430,18 +430,75 @@ try {
     Array.isArray(bmTool.inputSchema.properties.markers.items.oneOf) && bmTool.inputSchema.properties.markers.items.oneOf.length >= 2,
     'manifest manage_beatmarks markers items must support number and object via oneOf'
   );
+  assert(
+    mcpManifest.tools.some(t => t.name === 'list_media'),
+    'manifest must expose list_media tool'
+  );
+  assert(
+    mcpManifest.tools.some(t => t.name === 'get_media'),
+    'manifest must expose get_media tool'
+  );
+  assert(
+    Array.isArray(mcpManifest.resources) && mcpManifest.resources.some(r => r.uri === 'studio://project/media'),
+    'manifest must expose studio://project/media resource'
+  );
 
   let uiSyncCalls = 0;
   let saveCalls = 0;
-  const mockAudioLayer = { id: 'lyr_audio_1', name: 'Song.mp3', type: 'audio', startSec: 0, durationSec: 12, markers: [] };
+  const mockAudioLayer = { id: 'lyr_audio_1', name: 'Song.mp3', type: 'audio', mediaId: 'med_audio_1', startSec: 0, durationSec: 12, markers: [] };
   const mockImgLayer = {
     id: 'lyr_img_1',
     name: 'Hero.png',
     type: 'image',
+    mediaId: 'med_photo_1',
     startSec: 0,
     durationSec: 12,
     markers: [{ time: 2.0, name: 'Vocal', color: '#ff00aa' }]
   };
+  const mockDbMedia = [
+    {
+      id: 'med_audio_1',
+      projectId: 'prj_mcp_markers_test',
+      name: 'Song.mp3',
+      type: 'audio',
+      mimeType: 'audio/mpeg',
+      size: 183110,
+      duration: 12.0,
+      dataUrl: '/local-media/med_audio_1',
+      thumbUrl: '',
+      _storedOnDisk: true,
+      createdAt: '2026-12-12T03:00:00.000Z'
+    },
+    {
+      id: 'med_photo_1',
+      projectId: 'prj_mcp_markers_test',
+      name: 'Portrait_Hero.png',
+      type: 'image',
+      mimeType: 'image/png',
+      size: 2476627,
+      width: 1152,
+      height: 2048,
+      duration: 5,
+      dataUrl: '/local-media/med_photo_1',
+      thumbUrl: 'blob:ofts://ofts.localhost/dead-blob-url',
+      _storedOnDisk: true,
+      createdAt: '2026-12-12T03:21:00.000Z'
+    },
+    {
+      id: 'med_photo_2',
+      projectId: 'prj_mcp_markers_test',
+      name: 'Portrait_Intro.png',
+      type: 'image',
+      mimeType: 'image/png',
+      size: 2100000,
+      width: 1152,
+      height: 1920,
+      dataUrl: '/local-media/med_photo_2',
+      thumbUrl: 'blob:ofts://ofts.localhost/dead-blob-url-2',
+      _storedOnDisk: true,
+      createdAt: '2026-12-12T03:22:00.000Z'
+    }
+  ];
   const mockGlobal = {
     console,
     Math,
@@ -460,6 +517,21 @@ try {
     parseInt,
     isNaN,
     isFinite,
+    encodeURIComponent,
+    FishMCPBridge: {
+      getEndpointUrl: () => 'http://127.0.0.1:3000/mcp'
+    },
+    OFTSNative: {
+      storage: {
+        getConfig: async () => ({ storage_dir: '/Users/test/Documents/OpenFishTools Studio' }),
+        listMedia: async () => mockDbMedia
+      }
+    },
+    FishDatabase: {
+      getProjectMedia: async (pid) => mockDbMedia.filter(m => m.projectId === pid),
+      getMedia: async (id) => mockDbMedia.find(m => m.id === id) || null
+    },
+    _activeMediaMap: new Map(),
     currentProjectState: {
       id: 'prj_mcp_markers_test',
       name: 'JJ Marker Test',
@@ -552,7 +624,97 @@ try {
     assert.strictEqual(afterRemove.count, 1);
     assert.strictEqual(afterRemove.markers[0].time, 2.5);
 
-    console.log('  PASS: MCP Executor beatmarks, named markers, get_project_state, get_layer, and manifest schema verified.');
+    // Media Pool exposure in get_project_state, list_media, get_media, and create_layer
+    assert.strictEqual(stateRes.mediaPoolCount, 3, 'get_project_state must expose mediaPoolCount=3');
+    assert.strictEqual(stateRes.mediaPool.length, 3, 'get_project_state must expose mediaPool array');
+    const statePhoto1 = stateRes.mediaPool.find(m => m.id === 'med_photo_1');
+    assert(statePhoto1, 'med_photo_1 must appear in get_project_state.mediaPool');
+    assert.strictEqual(statePhoto1.width, 1152);
+    assert.strictEqual(statePhoto1.height, 2048);
+    assert.strictEqual(statePhoto1.duration, null, 'Image mediaPool entry must not report bogus duration');
+    assert.strictEqual(statePhoto1.httpUrl, 'http://127.0.0.1:3000/local-media/med_photo_1');
+    assert.strictEqual(statePhoto1.thumbUrl, 'http://127.0.0.1:3000/local-media/med_photo_1', 'Dead blob:ofts:// thumbUrl must be replaced with loopback HTTP URL');
+    assert.strictEqual(statePhoto1.filePath, '/Users/test/Documents/OpenFishTools Studio/media/med_photo_1.bin');
+    assert.deepStrictEqual(Array.from(statePhoto1.usedByLayerIds), ['lyr_img_1']);
+
+    const listAllMedia = await exec('list_media', {});
+    assert.strictEqual(listAllMedia.count, 3, 'list_media must return all 3 Media Pool assets');
+    assert.strictEqual(listAllMedia.countsByType.image, 2);
+    assert.strictEqual(listAllMedia.countsByType.audio, 1);
+
+    const listOnlyImages = await exec('list_media', { type: 'image', search: 'intro' });
+    assert.strictEqual(listOnlyImages.count, 1, 'list_media type + search filter must match Portrait_Intro.png');
+    assert.strictEqual(listOnlyImages.media[0].id, 'med_photo_2');
+    assert.deepStrictEqual(Array.from(listOnlyImages.media[0].usedByLayerIds), []);
+
+    const mediaDetail = await exec('get_media', { mediaId: 'med_photo_2', includePreview: false });
+    assert.strictEqual(mediaDetail.id, 'med_photo_2');
+    assert.strictEqual(mediaDetail.name, 'Portrait_Intro.png');
+    assert.strictEqual(mediaDetail.httpUrl, 'http://127.0.0.1:3000/local-media/med_photo_2');
+    assert.strictEqual(mediaDetail.filePath, '/Users/test/Documents/OpenFishTools Studio/media/med_photo_2.bin');
+
+    const createdFromPool = await exec('create_layer', { type: 'image', mediaId: 'med_photo_2', startSec: 0, durationSec: 1.65 });
+    assert(createdFromPool && createdFromPool.layerId, 'create_layer must succeed directly from existing Media Pool mediaId');
+    assert.strictEqual(createdFromPool.layer.mediaId, 'med_photo_2');
+
+    console.log('  PASS: MCP Executor beatmarks, named markers, mediaPool (list_media/get_media), get_project_state, get_layer, and manifest schema verified.');
+
+    // 5f. Standalone Version Detector & Mismatch Compatibility Guard
+    const svSrc = fs.readFileSync(path.join(__dirname, '../js/core/standalone-version.js'), 'utf8');
+    const verJson = JSON.parse(fs.readFileSync(path.join(__dirname, '../version.json'), 'utf8'));
+    assert(verJson.minStandaloneVersion && /^\d+\.\d+\.\d+/.test(verJson.minStandaloneVersion), 'version.json must specify minStandaloneVersion');
+
+    const runSvCase = async (appInfoObj) => {
+      const svGlobal = {
+        console,
+        Math,
+        Number,
+        String,
+        Boolean,
+        Array,
+        Object,
+        Promise,
+        Error,
+        parseInt,
+        isNaN,
+        setTimeout,
+        clearTimeout,
+        __OFT_NATIVE_APP__: Boolean(appInfoObj),
+        OFTSNative: appInfoObj ? { isNative: true, platform: appInfoObj.platform || 'macos', getInfo: async () => appInfoObj } : undefined
+      };
+      svGlobal.window = svGlobal;
+      svGlobal.globalThis = svGlobal;
+      vm.runInNewContext(svSrc, svGlobal);
+      assert(svGlobal.FishStandaloneDetector, 'FishStandaloneDetector must register on global');
+      return {
+        det: svGlobal.FishStandaloneDetector,
+        res: await svGlobal.FishStandaloneDetector.detect(true)
+      };
+    };
+
+    const webCase = await runSvCase(null);
+    assert.strictEqual(webCase.det.MIN_STANDALONE_VERSION, verJson.minStandaloneVersion, 'standalone-version.js MIN_STANDALONE_VERSION must match version.json');
+    assert.strictEqual(webCase.det.compareSemver('0.9.6', '1.0.0'), -1);
+    assert.strictEqual(webCase.det.compareSemver('1.0', '1.0.0'), 0);
+    assert.strictEqual(webCase.det.compareSemver('1.1.0', '1.0.0'), 1);
+    assert.strictEqual(webCase.res.isStandalone, false);
+    assert.strictEqual(webCase.res.isMismatch, false);
+    assert.strictEqual(webCase.res.status, 'web');
+
+    const outdatedCase = await runSvCase({ version: '0.9.6', platform: 'macos', arch: 'aarch64' });
+    assert.strictEqual(outdatedCase.res.isStandalone, true);
+    assert.strictEqual(outdatedCase.res.installedVersion, '0.9.6');
+    assert.strictEqual(outdatedCase.res.isMismatch, true, 'Standalone 0.9.6 must be flagged as mismatch when minStandaloneVersion is 1.0.0');
+    assert.strictEqual(outdatedCase.res.status, 'outdated');
+    assert.strictEqual(outdatedCase.res.platformLabel, 'macOS');
+
+    const compatCase = await runSvCase({ version: '1.0.0', platform: 'macos', arch: 'aarch64' });
+    assert.strictEqual(compatCase.res.isStandalone, true);
+    assert.strictEqual(compatCase.res.installedVersion, '1.0.0');
+    assert.strictEqual(compatCase.res.isMismatch, false, 'Standalone 1.0.0 must be compatible');
+    assert.strictEqual(compatCase.res.status, 'compatible');
+
+    console.log('  PASS: Standalone Version Detector, semver mismatch guard, and version.json parity verified.');
     console.log('\n========================================');
     console.log('ALL TESTS PASSED SUCCESSFULLY! (100%)');
     console.log('========================================\n');

@@ -17,8 +17,9 @@ Follow this exact 5-stage workflow when creating a 3D Jedag Jedug edit in OpenFi
 
 Never assume song structure, beatmark placement, precompose style, or beat-extension intensity. Before placing beatmarks or beat effects, ask the user:
 
-1. **Song Sections & BeatMarks**:
-   - Call `get_project_state` first — it directly returns timeline `markers`, `namedMarkers` (e.g., `Intro`, `Main`, `Drop`, `Loop`, `Outro`), `beatmarks`, and `markerNames` placed by the user in the Studio UI.
+1. **Song Sections, BeatMarks & Media Pool Assets**:
+   - Call `get_project_state` first — it directly returns timeline `markers`, `namedMarkers` (e.g., `Intro`, `Main`, `Drop`, `Loop`, `Outro`), `beatmarks`, `markerNames`, AND the project's existing **`mediaPool`** (`mediaPoolCount`, `mediaPool` with `mediaId`, `name`, `type`, `width`, `height`, `duration`, `httpUrl`, `filePath`).
+   - Always check `mediaPool` (or call `list_media` / read `studio://project/media`) and inspect photos visually via `get_media({ mediaId })` **before** asking the user for local file paths — if the user already imported photos/videos/audio into the Studio Media Pool, place them directly with `create_layer({ type: "image"|"video"|"audio", mediaId })`!
    - For the full combined view of timeline/named markers AND audio/visual layer markers, call `manage_beatmarks({ action: "get" })` (defaults to `scope: "all"` so timeline and named markers are never missed even when `layer.markers` is empty).
    - If the user has not placed or named section markers yet, ask which timestamp ranges are **Intro**, **Main**, **Loop** (or Bridge), and **Outro**, and confirm beatmarks before animating.
    - **Rule**: Never blindly run `AUTO_MARK` across the entire track — `AUTO_MARK` is ~50/50 (not every song follows bass transients, and BPM grids stamp markers over Intro and Outro, which ruins the pacing). If `AUTO_MARK` is used as a helper, always trim markers outside the active **Main / Loop** ranges using `manage_beatmarks({ action: "remove", minSec, maxSec })` (defaults to `scope: "all"` so both timeline and layer markers are cleaned).
