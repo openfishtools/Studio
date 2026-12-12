@@ -59,6 +59,11 @@
       this._startSeq = 0;
       this._decodeQueue = [];
       this._decoding = false;
+      this._clockWatchWallMs = 0;
+      this._clockWatchCtxTime = 0;
+      this._recoverAttempts = 0;
+      this._lastRecoverWallMs = 0;
+      this._inRecovery = false;
       const isMobile = (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || ''));
       this.budgetBytes = isMobile ? 192 * 1024 * 1024 : 640 * 1024 * 1024;
       this.maxFileBytes = isMobile ? 120 * 1024 * 1024 : 600 * 1024 * 1024;
@@ -129,7 +134,13 @@
     handles(layer, parentLayer = null) {
       if (!this.isEnabled()) return false;
       if (!this._isSupportedLayer(layer, parentLayer)) return false;
-      return this.buffers.has(this.mediaKey(layer));
+      if (!this.buffers.has(this.mediaKey(layer))) return false;
+      if (this.playing && this._recoverAttempts >= 3) {
+        const eng = window.FishAudioEngine;
+        const ctx = eng ? eng.ctx : null;
+        if (!ctx || ctx.state !== 'running') return false;
+      }
+      return true;
     }
 
     isClockRunning() {
@@ -198,15 +209,31 @@
       if (blob.size > this.maxFileBytes) throw new Error('file too large for in-memory decode');
 
       let buf = null;
-      const sharedCtx = (window.FishAudioEngine && window.FishAudioEngine.ctx) ? window.FishAudioEngine.ctx : null;
+      const sharedCtx = (window.FishAudioEngine && window.FishAudioEngine.ctx && window.FishAudioEngine.ctx.state !== 'closed')
+        ? window.FishAudioEngine.ctx
+        : null;
       // Prefer decoding on the shared AudioContext when already alive to avoid spawning/closing extra
-      // CoreAudio AudioContexts on macOS WKWebView (which causes hardware pipeline stalls).
+      // CoreAudio AudioContexts on macOS WKWebView. When no live AudioContext exists yet (e.g. project
+      // load prefetch before any user gesture), decode via OfflineAudioContext so we never create a
+      // suspended/autoplay-locked hardware AudioContext on macOS WKWebView before the user clicks Play.
       if (sharedCtx && typeof sharedCtx.decodeAudioData === 'function') {
         try {
           const ab = await blob.arrayBuffer();
           buf = await decodeWithCtx(sharedCtx, ab.slice(0));
         } catch (_) {
           buf = null;
+        }
+      }
+      if (!buf || !buf.numberOfChannels) {
+        const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+        if (OfflineCtx) {
+          try {
+            const offCtx = new OfflineCtx(1, 1, 48000);
+            const ab = await blob.arrayBuffer();
+            buf = await decodeWithCtx(offCtx, ab.slice(0));
+          } catch (_) {
+            buf = null;
+          }
         }
       }
       if ((!buf || !buf.numberOfChannels) && typeof window.decodeAudioFromBlob === 'function') {
@@ -596,15 +623,106 @@
     }
 
     // ── Transport ─────────────────────────────────────────────────────────────
+    _attachResumeReanchor(ctx, seq, startWallMs, startCtxAtCall) {
+      if (!ctx || typeof ctx.resume !== 'function') return;
+      const eng = window.FishAudioEngine;
+      try {
+        const resP = ctx.resume();
+        if (resP && typeof resP.then === 'function') {
+          resP.then(() => {
+            if (!this.playing || this._startSeq !== seq) return;
+            const liveCtx = this._ctx();
+            if (!liveCtx || liveCtx.state !== 'running') return;
+            if (eng && typeof eng.ensureAudible === 'function') {
+              try { eng.ensureAudible(); } catch (_) {}
+            }
+            if (eng && typeof eng._startKeepAlive === 'function') {
+              try { eng._startKeepAlive(); } catch (_) {}
+            }
+            if (eng && typeof eng._bumpKeepAliveIdle === 'function') {
+              try { eng._bumpKeepAliveIdle(); } catch (_) {}
+            }
+            const nowWall = perfNow();
+            const elapsedWallSec = (nowWall - startWallMs) / 1000;
+            const ctxAdvancedSec = Math.max(0, liveCtx.currentTime - startCtxAtCall);
+            const clockPassedAnchor = (liveCtx.currentTime >= this.anchorCtx - 0.002);
+            const clockStillAtStart = (elapsedWallSec > 0.005 && Math.abs(liveCtx.currentTime - startCtxAtCall) < 0.0005);
+            const clockLaggedWall = (elapsedWallSec > 0.015 && (elapsedWallSec - ctxAdvancedSec) > 0.015);
+            // On macOS WKWebView, waking a suspended/interrupted AudioContext can stall ctx.currentTime
+            // or drop BufferSources scheduled before CoreAudio entered 'running'. Re-anchor cleanly once
+            // running so audio always starts on the live hardware clock and stays locked to the playhead.
+            if (this.voices.size === 0 || clockPassedAnchor || clockStillAtStart || clockLaggedWall) {
+              const liveSec = (typeof window.activePlaybackSec === 'number' && isFinite(window.activePlaybackSec) && window.activePlaybackSec >= this.playStartSec)
+                ? window.activePlaybackSec
+                : (this.playStartSec + elapsedWallSec * this.rate);
+              this._stopVoices();
+              this.anchorCtx = liveCtx.currentTime + START_LEAD_SEC;
+              this.anchorSec = Math.max(0, liveSec);
+              this.playStartSec = this.anchorSec;
+              this._clockWatchWallMs = nowWall;
+              this._clockWatchCtxTime = liveCtx.currentTime;
+              this._tick();
+            }
+          }).catch(() => {});
+        }
+      } catch (_) {}
+    }
+
+    _tryRecoverStalledContext(reason) {
+      if (this._inRecovery || !this.playing) return false;
+      const eng = window.FishAudioEngine;
+      if (!eng || typeof eng.recoverContext !== 'function') return false;
+      const nowWall = perfNow();
+      if (this._lastRecoverWallMs && (nowWall - this._lastRecoverWallMs) < 1500) return false;
+      if (this._recoverAttempts >= 3) return false;
+
+      this._inRecovery = true;
+      this._recoverAttempts++;
+      this._lastRecoverWallMs = nowWall;
+      try {
+        this._stopVoices();
+        const newCtx = eng.recoverContext(reason);
+        if (!newCtx) return false;
+        const seq = this._startSeq;
+        const liveSec = (typeof window.activePlaybackSec === 'number' && isFinite(window.activePlaybackSec))
+          ? Math.max(0, window.activePlaybackSec)
+          : this.anchorSec;
+        const startCtxAtCall = newCtx.currentTime || 0;
+        this.anchorCtx = startCtxAtCall + START_LEAD_SEC;
+        this.anchorSec = liveSec;
+        this.playStartSec = liveSec;
+        this._clockWatchWallMs = nowWall;
+        this._clockWatchCtxTime = startCtxAtCall;
+        if (newCtx.state === 'suspended' || newCtx.state === 'interrupted') {
+          this._attachResumeReanchor(newCtx, seq, nowWall, startCtxAtCall);
+        }
+        this._tick();
+        return true;
+      } finally {
+        this._inRecovery = false;
+      }
+    }
+
     start(layers, sec, pixelsPerSecond = 80, rate = 1) {
       if (!this.isEnabled()) return false;
-      const ctx = this._ctx();
+      const eng = window.FishAudioEngine;
+      if (eng && typeof eng.ensureAudible === 'function') {
+        try { eng.ensureAudible(); } catch (_) {}
+      }
+      let ctx = this._ctx();
+      if (ctx && ctx.state === 'closed' && eng && typeof eng.recoverContext === 'function') {
+        ctx = eng.recoverContext('closed-on-start');
+      }
       if (!ctx) return false;
       const seq = ++this._startSeq;
       const wasSuspended = (ctx.state === 'suspended' || ctx.state === 'interrupted');
       const startWallMs = perfNow();
-      const startCtxAtCall = ctx.currentTime;
-      const eng = window.FishAudioEngine;
+      const startCtxAtCall = ctx.currentTime || 0;
+      // Trigger ctx.resume() synchronously at the top of start() while the user activation gesture
+      // (click / keydown) is active on macOS WKWebView, before scheduling voices.
+      if (wasSuspended) {
+        this._attachResumeReanchor(ctx, seq, startWallMs, startCtxAtCall);
+      }
       if (eng && typeof eng._startKeepAlive === 'function') {
         try { eng._startKeepAlive(); } catch (_) {}
       }
@@ -614,42 +732,18 @@
       this._stopVoices();
       this.pps = pixelsPerSecond || 80;
       this.rate = clampRate(rate);
-      this.anchorCtx = ctx.currentTime + START_LEAD_SEC;
+      this.anchorCtx = startCtxAtCall + START_LEAD_SEC;
       this.anchorSec = Math.max(0, Number(sec) || 0);
       this.playStartSec = this.anchorSec;
+      this._clockWatchWallMs = startWallMs;
+      this._clockWatchCtxTime = startCtxAtCall;
+      this._recoverAttempts = 0;
       if (eng && typeof eng.invalidateLayerCache === 'function') {
         eng.invalidateLayerCache();
       }
       this.playing = true;
       this.prefetch(layers);
       this._tick();
-      if (wasSuspended && typeof ctx.resume === 'function') {
-        try {
-          const resP = ctx.resume();
-          if (resP && typeof resP.then === 'function') {
-            resP.then(() => {
-              if (!this.playing || this._startSeq !== seq || ctx.state !== 'running') return;
-              if (eng && typeof eng._startKeepAlive === 'function') {
-                try { eng._startKeepAlive(); } catch (_) {}
-              }
-              const elapsedWallSec = (perfNow() - startWallMs) / 1000;
-              const ctxAdvancedSec = Math.max(0, ctx.currentTime - startCtxAtCall);
-              // On macOS WKWebView, waking a suspended AudioContext can stall ctx.currentTime while wall-clock
-              // playhead advances. Re-anchor cleanly once running so audio never plays behind the playhead.
-              if (elapsedWallSec > 0.035 && (elapsedWallSec - ctxAdvancedSec) > 0.03) {
-                const liveSec = (typeof window.activePlaybackSec === 'number' && isFinite(window.activePlaybackSec) && window.activePlaybackSec >= this.playStartSec)
-                  ? window.activePlaybackSec
-                  : (this.playStartSec + elapsedWallSec * this.rate);
-                this._stopVoices();
-                this.anchorCtx = ctx.currentTime + START_LEAD_SEC;
-                this.anchorSec = Math.max(0, liveSec);
-                this.playStartSec = this.anchorSec;
-                this._tick();
-              }
-            }).catch(() => {});
-          }
-        } catch (_) {}
-      }
       if (this._timer) clearInterval(this._timer);
       this._timer = setInterval(() => this._tick(), TICK_MS);
       return true;
@@ -657,12 +751,27 @@
 
     seek(sec) {
       if (!this.playing) return;
-      const ctx = this._ctx();
+      const eng = window.FishAudioEngine;
+      if (eng && typeof eng.ensureAudible === 'function') {
+        try { eng.ensureAudible(); } catch (_) {}
+      }
+      let ctx = this._ctx();
+      if (ctx && ctx.state === 'closed' && eng && typeof eng.recoverContext === 'function') {
+        ctx = eng.recoverContext('closed-on-seek');
+      }
       if (!ctx) return;
+      if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && typeof ctx.resume === 'function') {
+        try {
+          const rp = ctx.resume();
+          if (rp && typeof rp.catch === 'function') rp.catch(() => {});
+        } catch (_) {}
+      }
       this._stopVoices();
-      this.anchorCtx = ctx.currentTime + START_LEAD_SEC;
+      this.anchorCtx = (ctx.currentTime || 0) + START_LEAD_SEC;
       this.anchorSec = Math.max(0, Number(sec) || 0);
       this.playStartSec = this.anchorSec;
+      this._clockWatchWallMs = perfNow();
+      this._clockWatchCtxTime = ctx.currentTime || 0;
       this._tick();
     }
 
@@ -700,6 +809,9 @@
     stop() {
       this._startSeq++;
       this.playing = false;
+      this._clockWatchWallMs = 0;
+      this._clockWatchCtxTime = 0;
+      this._recoverAttempts = 0;
       if (this._timer) {
         clearInterval(this._timer);
         this._timer = null;
@@ -755,6 +867,38 @@
       if (!this.playing) return;
       const ctx = this._ctx();
       if (!ctx) return;
+      const eng = window.FishAudioEngine;
+      if (eng && !window.isTimelineScrubbing && eng.masterGain && eng.masterGain.gain) {
+        if (eng.isScrubbing || eng.masterGain.gain.value < 0.99) {
+          if (typeof eng.ensureAudible === 'function') eng.ensureAudible();
+        }
+      }
+      if (ctx.state === 'closed') {
+        if (this._tryRecoverStalledContext('closed-in-tick')) return;
+      }
+      if ((ctx.state === 'suspended' || ctx.state === 'interrupted') && typeof ctx.resume === 'function') {
+        try {
+          const rp = ctx.resume();
+          if (rp && typeof rp.catch === 'function') rp.catch(() => {});
+        } catch (_) {}
+      }
+      // macOS WKWebView CoreAudio watchdog: detect zombie 'running' (frozen currentTime) or stuck
+      // 'suspended'/'interrupted' AudioContext during active playback and transparently recover it.
+      if (!this._inRecovery) {
+        const nowWall = perfNow();
+        const curCtxTime = ctx.currentTime || 0;
+        if (this._clockWatchWallMs <= 0) {
+          this._clockWatchWallMs = nowWall;
+          this._clockWatchCtxTime = curCtxTime;
+        } else if (Math.abs(curCtxTime - this._clockWatchCtxTime) >= 0.001) {
+          this._clockWatchWallMs = nowWall;
+          this._clockWatchCtxTime = curCtxTime;
+          this._recoverAttempts = 0;
+        } else if ((nowWall - this._clockWatchWallMs) >= 450 && (this.voices.size > 0 || this.buffers.size > 0)) {
+          const reason = (ctx.state === 'running') ? 'zombie-frozen-clock' : ('stuck-' + (ctx.state || 'unknown'));
+          if (this._tryRecoverStalledContext(reason)) return;
+        }
+      }
       const layers = (window.currentProjectState && Array.isArray(window.currentProjectState.layers))
         ? window.currentProjectState.layers
         : [];
@@ -823,7 +967,31 @@
       if (dur <= 0.002) return null;
 
       const src = ctx.createBufferSource();
-      src.buffer = buf;
+      try {
+        src.buffer = buf;
+      } catch (_) {
+        // Defensive fallback if an AudioBuffer decoded on another/recovered context is rejected
+        if (typeof ctx.createBuffer === 'function' && typeof buf.getChannelData === 'function') {
+          try {
+            const chCount = buf.numberOfChannels || 1;
+            const cloned = ctx.createBuffer(chCount, buf.length, buf.sampleRate || ctx.sampleRate || 48000);
+            for (let ch = 0; ch < chCount; ch++) {
+              cloned.getChannelData(ch).set(buf.getChannelData(ch));
+            }
+            if (kin.isReverse) {
+              try { cloned._isReversed = true; } catch (__) {}
+              rec.reversedBuffer = cloned;
+            } else {
+              rec.buffer = cloned;
+            }
+            src.buffer = cloned;
+          } catch (__) {
+            return null;
+          }
+        } else {
+          return null;
+        }
+      }
       src.playbackRate.value = clampRate(speed * this.rate);
       try {
         src.playbackRate.setValueAtTime(clampRate(speed * this.rate), when);

@@ -2587,7 +2587,13 @@
       { id: 'sakura-milk', name: 'Sakura Milk' },
       { id: 'crimson-noir', name: 'Crimson' },
       { id: 'peach-glow', name: 'Peach Glow' },
-      { id: 'lemon-soda', name: 'Lemon Soda' }
+      { id: 'lemon-soda', name: 'Lemon Soda' },
+      { id: 'light-sage', name: 'Light Sage' },
+      { id: 'paper-white', name: 'Paper White' },
+      { id: 'cloud-blue', name: 'Cloud Blue' },
+      { id: 'sakura-latte', name: 'Sakura Latte' },
+      { id: 'lavender-mist', name: 'Lavender Mist' },
+      { id: 'warm-sand', name: 'Warm Sand' }
     ];
 
     function renderEditorThemePicker() {
@@ -2648,6 +2654,13 @@
           } else {
             document.documentElement.removeAttribute('data-theme');
           }
+          try {
+            const metaTheme = document.querySelector('meta[name="theme-color"]');
+            if (metaTheme) {
+              const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+              if (bg) metaTheme.setAttribute('content', bg);
+            }
+          } catch (_) {}
           grid.querySelectorAll('.theme-card-item').forEach(c => {
             const selected = c.getAttribute('data-theme-val') === val;
             c.classList.toggle('is-selected', selected);
@@ -2781,6 +2794,11 @@
         if (!isKnown) {
           localStorage.setItem('oft_theme', 'default');
           document.documentElement.removeAttribute('data-theme');
+        }
+        const metaTheme = document.querySelector('meta[name="theme-color"]');
+        if (metaTheme) {
+          const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+          if (bg) metaTheme.setAttribute('content', bg);
         }
       } catch (_) {}
     }

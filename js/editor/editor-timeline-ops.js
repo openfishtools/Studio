@@ -5070,7 +5070,7 @@ function initTimelineOperations() {
                   window.isTimelinePanning = false;
                   window.isTimelineScrubbing = false;
                   const isPlayingActive = Boolean(window.isTimelinePlaying || (typeof isPlaying !== 'undefined' && isPlaying));
-                  if (!isPlayingActive && window.FishAudioEngine) {
+                  if (window.FishAudioEngine) {
                     window.FishAudioEngine.stopScrub();
                   }
                   const vp = document.getElementById('timeline-layers-viewport');

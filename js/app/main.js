@@ -3009,7 +3009,13 @@ const STUDIO_THEMES = [
   { id: 'sakura-milk', name: 'Sakura Milk' },
   { id: 'crimson-noir', name: 'Crimson' },
   { id: 'peach-glow', name: 'Peach Glow' },
-  { id: 'lemon-soda', name: 'Lemon Soda' }
+  { id: 'lemon-soda', name: 'Lemon Soda' },
+  { id: 'light-sage', name: 'Light Sage' },
+  { id: 'paper-white', name: 'Paper White' },
+  { id: 'cloud-blue', name: 'Cloud Blue' },
+  { id: 'sakura-latte', name: 'Sakura Latte' },
+  { id: 'lavender-mist', name: 'Lavender Mist' },
+  { id: 'warm-sand', name: 'Warm Sand' }
 ];
 window.STUDIO_THEMES = STUDIO_THEMES;
 
@@ -3051,6 +3057,13 @@ function setStudioTheme(themeId) {
   } else {
     document.documentElement.removeAttribute('data-theme');
   }
+  try {
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+      if (bg) metaTheme.setAttribute('content', bg);
+    }
+  } catch (_) {}
 
   // Sync UI state in modal-settings
   const labelEl = document.getElementById('settings-current-theme-label');
@@ -3083,6 +3096,13 @@ function initTheme() {
   } else {
     document.documentElement.removeAttribute('data-theme');
   }
+  try {
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg-canvas').trim();
+      if (bg) metaTheme.setAttribute('content', bg);
+    }
+  } catch (_) {}
 }
 
 // ==========================================================================

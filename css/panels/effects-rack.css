@@ -334,7 +334,7 @@
 }
 
 .effects-rack-item.is-selected .effects-item-action-btn:hover {
-  background-color: rgba(0, 0, 0, 0.15);
+  background-color: var(--on-primary-subtle-bg, rgba(0, 0, 0, 0.15));
 }
 
 .effects-item-action-btn svg {
@@ -1389,7 +1389,7 @@ i.fticon.effects-card-caret::before {
 }
 
 .custom-dropdown-layer-item.is-selected .layer-dropdown-tag {
-  background-color: rgba(0, 0, 0, 0.28);
+  background-color: var(--on-primary-badge-bg, rgba(0, 0, 0, 0.28));
   color: var(--bg-canvas);
 }
 

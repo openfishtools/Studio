@@ -1833,7 +1833,9 @@
       this._lastTimelineSyncMs = 0;
 
       if (window.FishAudioEngine) {
-        if (!window.FishAudioEngine.isUnlocked) {
+        if (typeof window.FishAudioEngine.wakeForPlayback === 'function') {
+          window.FishAudioEngine.wakeForPlayback();
+        } else if (!window.FishAudioEngine.isUnlocked) {
           window.FishAudioEngine.unlock();
         }
       }

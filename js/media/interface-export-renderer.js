@@ -195,7 +195,8 @@
 
   var VALID_THEME_IDS = [
     'default', 'amoled', 'amoled-matcha', 'graphite', 'matcha-tea', 'mint-pop',
-    'sky-candy', 'lavender-night', 'sakura-milk', 'crimson-noir', 'peach-glow', 'lemon-soda'
+    'sky-candy', 'lavender-night', 'sakura-milk', 'crimson-noir', 'peach-glow', 'lemon-soda',
+    'light-sage', 'paper-white', 'cloud-blue', 'sakura-latte', 'lavender-mist', 'warm-sand'
   ];
 
   function syncDocumentThemeFromStorage() {

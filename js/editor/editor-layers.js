@@ -5703,10 +5703,22 @@
               : null;
 
             if (!audioBuffer) {
-              const sharedCtx = (window.FishAudioEngine && window.FishAudioEngine.ctx && typeof window.FishAudioEngine.ctx.decodeAudioData === 'function')
+              const sharedCtx = (window.FishAudioEngine && window.FishAudioEngine.ctx && window.FishAudioEngine.ctx.state !== 'closed' && typeof window.FishAudioEngine.ctx.decodeAudioData === 'function')
                 ? window.FishAudioEngine.ctx
                 : null;
               let decodeCtx = sharedCtx;
+              if (!decodeCtx) {
+                // Prefer OfflineAudioContext so waveform extraction on project load never creates/closes
+                // a hardware CoreAudio AudioContext on macOS WKWebView before user interaction.
+                const OfflineCtx = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+                if (OfflineCtx) {
+                  try {
+                    decodeCtx = new OfflineCtx(1, 1, 48000);
+                  } catch (_) {
+                    decodeCtx = null;
+                  }
+                }
+              }
               if (!decodeCtx) {
                 const AudioCtx = window.AudioContext || window.webkitAudioContext;
                 if (!AudioCtx) throw new Error('No AudioContext');
@@ -5789,6 +5801,20 @@
       window.getAudioPeaksForLayer = getAudioPeaksForLayer;
 
       let _cachedWaveformColors = null;
+      if (typeof window !== 'undefined' && !window._waveformThemeListenerBound) {
+        window._waveformThemeListenerBound = true;
+        window.addEventListener('theme-changed', () => {
+          _cachedWaveformColors = null;
+          if (typeof window.currentProjectState === 'object' && window.currentProjectState && Array.isArray(window.currentProjectState.layers)) {
+            window.currentProjectState.layers.forEach(l => {
+              if (l && l.type === 'audio') {
+                const clipEl = document.querySelector(`.timeline-clip-block.clip-audio[data-layer-id="${l.id}"]`);
+                if (clipEl) renderAudioClipWaveform(l, clipEl);
+              }
+            });
+          }
+        });
+      }
 
       function renderBeatmarkWaveform(layer) {
         const canvas = document.getElementById('beatmark-waveform-canvas');
@@ -5905,15 +5931,17 @@
         }
 
         const isSelected = clipEl.classList.contains('is-selected') || (window.selectedLayerId === layer.id);
+        const computedStyle = getComputedStyle(clipEl);
 
         if (isSelected) {
-          const computedStyle = getComputedStyle(clipEl);
           const trackAudio = computedStyle.getPropertyValue('--track-audio').trim() || '#bbf29b';
           ctx.fillStyle = trackAudio;
           ctx.globalAlpha = 0.65;
         } else {
-          ctx.fillStyle = 'rgba(14, 16, 21, 0.32)';
-          ctx.globalAlpha = 1.0;
+          // Adaptive polarity: --bg-canvas is dark on light clips (Dark Mode) and light on deep clips (Light Mode)
+          const contrastInk = computedStyle.getPropertyValue('--bg-canvas').trim() || '#0e1015';
+          ctx.fillStyle = contrastInk;
+          ctx.globalAlpha = 0.36;
         }
 
         const mediaDur = Math.max(0.1, layer.mediaDuration || (layer.durationSec || 5));

@@ -1588,10 +1588,10 @@ html, body {
   font-family: var(--font-brand);
   font-size: 0.7813rem;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--folder-label-color, #ffffff);
   text-align: center;
   line-height: 1.25;
-  text-shadow: 0 1px 0.1875rem rgba(0, 0, 0, 0.95), 0 0.125rem 0.375rem rgba(0, 0, 0, 0.85);
+  text-shadow: var(--folder-label-shadow, 0 1px 0.1875rem rgba(0, 0, 0, 0.95), 0 0.125rem 0.375rem rgba(0, 0, 0, 0.85));
   white-space: nowrap;
   padding: 1px 0.25rem;
   border-radius: 0.25rem;

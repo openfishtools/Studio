@@ -7069,7 +7069,7 @@
   flex: 1;
   min-width: 0;
   height: 100%;
-  background-color: rgba(0, 0, 0, 0.28);
+  background-color: var(--scrollbar-track-bg, rgba(0, 0, 0, 0.28));
   position: relative;
   cursor: pointer;
   box-sizing: border-box;
@@ -7081,7 +7081,7 @@
   bottom: 0.125rem;
   left: 0;
   min-width: 1.75rem;
-  background-color: rgba(255, 255, 255, 0.2);
+  background-color: var(--scrollbar-thumb-bg, rgba(255, 255, 255, 0.2));
   border-radius: 0.25rem;
   cursor: grab;
   will-change: transform, width;
@@ -7090,7 +7090,7 @@
 }
 
 .desktop-scrollbar-thumb:hover {
-  background-color: rgba(255, 255, 255, 0.35);
+  background-color: var(--scrollbar-thumb-hover-bg, rgba(255, 255, 255, 0.35));
 }
 
 .desktop-scrollbar-thumb:active,

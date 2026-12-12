@@ -36,7 +36,7 @@
 }
 
 .mcp-status-pill.is-connected .mcp-status-dot {
-  background-color: #4ade80;
+  background-color: var(--mcp-dot-connected, #4ade80);
 }
 
 .mcp-status-pill.is-connected {
@@ -48,7 +48,7 @@
 }
 
 .mcp-status-pill.is-paused .mcp-status-dot {
-  background-color: #f59e0b;
+  background-color: var(--mcp-dot-busy, #f59e0b);
 }
 
 .mcp-status-popover {

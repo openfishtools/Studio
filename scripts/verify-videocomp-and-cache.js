@@ -981,10 +981,130 @@ console.log('✓ Algoritma 5: Temporal Occupancy Partitioning, Virtual Void Cach
   assert.strictEqual(realEngine._keepAliveSource, null, 'Keep-alive source must stop and release cleanly');
   global.window.__OFT_NATIVE_APP__ = prevNativeFlag;
 
+  // 9. Stuck scrub-mute recovery: starting playback without stopScrub() must restore masterGain to 1
+  realEngine.masterGain = { gain: mockParam(), connect() {}, disconnect() {} };
+  realEngine.startScrub();
+  assert.strictEqual(realEngine.isScrubbing, true, 'startScrub must mark isScrubbing');
+  assert.strictEqual(realEngine.masterGain.gain.value, 0, 'startScrub on running context must ramp masterGain to 0');
+  global.window.currentProjectState = { layers: [audLayer] };
+  realEngine.invalidateLayerCache();
+  assert.strictEqual(sched.start([audLayer], 3.0, 80, 1), true, 'start() must succeed even after unclosed startScrub()');
+  assert.strictEqual(realEngine.isScrubbing, false, 'start() must clear stale isScrubbing flag');
+  assert.strictEqual(realEngine.masterGain.gain.value, 1, 'start() must unconditionally restore masterGain to 1');
+  sched.stop();
+
+  // 10. startScrub() while AudioContext is suspended must NOT schedule a deferred fade-to-0 ramp
+  mockCtx.state = 'suspended';
+  realEngine.masterGain.gain.value = 1;
+  realEngine.masterGain.gain.ramps = [];
+  realEngine.startScrub();
+  assert.strictEqual(realEngine.masterGain.gain.ramps.length, 0, 'startScrub on suspended context must not schedule deferred mute ramp');
+  assert.strictEqual(realEngine.masterGain.gain.value, 1, 'masterGain must stay at 1 while suspended');
+  realEngine.stopScrub();
+  assert.strictEqual(realEngine.isScrubbing, false, 'stopScrub must clear isScrubbing');
+  assert.strictEqual(realEngine.masterGain.gain.value, 1, 'stopScrub on suspended context must leave masterGain at 1');
+  mockCtx.state = 'running';
+
+  // 11. macOS WKWebView zombie frozen-clock watchdog: auto-recovers AudioContext & reschedules active voice
+  {
+    const savedAudioCtxCtor = global.window.AudioContext;
+    const savedActiveSec = global.window.activePlaybackSec;
+    const savedEnsureCtx = realEngine._ensureContext;
+    const freshStarted = [];
+    let closedOldCtx = false;
+    mockCtx.close = () => { closedOldCtx = true; mockCtx.state = 'closed'; return Promise.resolve(); };
+    const freshCtx = {
+      currentTime: 0.1,
+      state: 'running',
+      sampleRate: 48000,
+      outputLatency: 0,
+      baseLatency: 0,
+      destination: {},
+      addEventListener() {},
+      resume() { return Promise.resolve(); },
+      close() { freshCtx.state = 'closed'; return Promise.resolve(); },
+      createBuffer: mockCtx.createBuffer,
+      createGain() { return { gain: mockParam(), connect() {}, disconnect() {} }; },
+      createBufferSource() {
+        const n = {
+          buffer: null,
+          playbackRate: mockParam(),
+          onended: null,
+          connect() {}, disconnect() {}, stop() {},
+          start(when, offset, dur) { freshStarted.push({ when, offset, dur, node: n }); }
+        };
+        return n;
+      }
+    };
+    global.window.AudioContext = function MockFreshAudioContext() { return freshCtx; };
+    delete realEngine._ensureContext; // use real prototype _ensureContext
+    global.window.currentProjectState = { layers: [audLayer] };
+    realEngine.invalidateLayerCache();
+    sched.start([audLayer], 3.0, 80, 1);
+    assert.strictEqual(realEngine.ctx, mockCtx, 'Playback starts on existing AudioContext');
+    // Simulate frozen CoreAudio clock: 600ms wall time elapsed while mockCtx.currentTime did not move
+    global.window.activePlaybackSec = 4.25;
+    sched._clockWatchWallMs -= 600;
+    sched._tick();
+    assert.strictEqual(closedOldCtx, true, 'Watchdog must close the zombie frozen AudioContext');
+    assert.strictEqual(realEngine.ctx, freshCtx, 'Watchdog must swap in a freshly created AudioContext');
+    assert.strictEqual(realEngine.masterGain.gain.value, 1, 'Recovered AudioContext must have masterGain = 1');
+    assert.strictEqual(freshStarted.length, 1, 'Watchdog recovery must reschedule active voice on the new AudioContext');
+    near(freshStarted[0].offset, 3.25, 'Recovered voice must re-anchor at current window.activePlaybackSec (1 + (4.25 - 2))');
+    sched.stop();
+    realEngine._ensureContext = savedEnsureCtx;
+    realEngine.ctx = mockCtx;
+    mockCtx.state = 'running';
+    global.window.AudioContext = savedAudioCtxCtor;
+    global.window.activePlaybackSec = savedActiveSec;
+  }
+
+  // 12. syncPlayback() must NOT permanently detach an attached MediaElementAudioSourceNode on FX-off or mute
+  {
+    const savedGetMedia = global.window.getOrLoadLayerMedia;
+    let sourceDisconnectCalls = 0;
+    mockCtx.createMediaElementSource = () => ({
+      connect() {},
+      disconnect() { sourceDisconnectCalls++; }
+    });
+    realEngine.isUnlocked = true;
+    realEngine.masterGain = { gain: mockParam(), connect() {}, disconnect() {} };
+    const mockEl = {
+      tagName: 'AUDIO',
+      muted: false,
+      paused: true,
+      volume: 1,
+      currentTime: 0,
+      duration: 20,
+      playbackRate: 1,
+      addEventListener() {},
+      setAttribute() {},
+      play() { mockEl.paused = false; return Promise.resolve(); },
+      pause() { mockEl.paused = true; }
+    };
+    const legacyAudLayer = { id: 'aud_legacy_fx', type: 'audio', mediaId: 'med_unbuffered', startSec: 0, durationSec: 10, volume: 1, audioEffects: [] };
+    global.window.getOrLoadLayerMedia = () => ({ el: mockEl });
+    realEngine.attachMediaElement(mockEl);
+    assert.strictEqual(realEngine.sources.has(mockEl), true, 'Element must be attached to Web Audio graph');
+    // Disable FX: source must stay connected (not permanently detached!)
+    realEngine.syncPlayback([legacyAudLayer], 1.0, 80, 1.0);
+    assert.strictEqual(realEngine.sources.has(mockEl), true, 'Removing audio effects must NOT detach MediaElementAudioSourceNode');
+    assert.strictEqual(sourceDisconnectCalls, 0, 'MediaElementAudioSourceNode must not be disconnected when FX are disabled');
+    // Mute layer: source must stay connected with gain 0 (not permanently detached!)
+    const mutedLegacyLayer = Object.assign({}, legacyAudLayer, { isMuted: true });
+    realEngine.invalidateLayerCache();
+    realEngine.syncPlayback([mutedLegacyLayer], 1.5, 80, 1.0);
+    assert.strictEqual(realEngine.sources.has(mockEl), true, 'Muting layer must NOT permanently detach MediaElementAudioSourceNode');
+    assert.strictEqual(realEngine.sources.get(mockEl).gainNode.gain.value, 0, 'Muted attached element must be silenced via GainNode');
+    assert.strictEqual(sourceDisconnectCalls, 0, 'MediaElementAudioSourceNode must not be disconnected on mute');
+    realEngine.detachMediaElement(mockEl);
+    global.window.getOrLoadLayerMedia = savedGetMedia;
+  }
+
   global.window.FishAudioEngine = savedEngine;
   global.localStorage = savedLS;
   global.window.currentProjectState = savedPS;
-  console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, seedBuffer, WebKit keep-alive, AudioContext clock, rate continuity, seek, stop).');
+  console.log('✓ FishAudioScheduler verified (default-enabled, root/precomp/reverse/time-remap/audio-fx scheduling, seedBuffer, WebKit keep-alive, scrub-mute safety, zombie-clock auto-recovery, MediaElementSource preservation, AudioContext clock, rate continuity, seek, stop).');
 }
 
 // Test: Legacy pre-v0.8.6 precomp 3D/AO/Environment/MotionBlur auto-migration (FishDatabase.migrateLegacyPrecompSettings)

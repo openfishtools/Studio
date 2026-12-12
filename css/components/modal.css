@@ -758,7 +758,7 @@ body > .custom-dropdown-menu.is-portal-open.is-portal-camview .custom-dropdown-i
 
 .modal-color-swatch.swatch-transparent {
   background-color: var(--bg-preview);
-  background-image: url('../../assets/checkerboard.svg');
+  background-image: var(--checkerboard-img, url('../../assets/checkerboard.svg'));
   background-size: 0.625rem 0.625rem;
   background-repeat: repeat;
 }

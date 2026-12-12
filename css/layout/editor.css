@@ -1017,7 +1017,7 @@ body.is-exporting .template-scrubber-wrap {
 
 .preview-canvas-box.is-transparent-bg {
   background-color: var(--bg-preview);
-  background-image: url('../../assets/checkerboard.svg');
+  background-image: var(--checkerboard-img, url('../../assets/checkerboard.svg'));
   background-size: 1rem 1rem;
   background-repeat: repeat;
 }
@@ -2548,10 +2548,10 @@ body.has-active-drawer .timeline-layers-viewport {
 .timeline-clip-block.is-reverse {
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(0, 0, 0, 0.3) 0,
-    rgba(0, 0, 0, 0.3) 0.5rem,
-    rgba(255, 255, 255, 0.14) 0.5rem,
-    rgba(255, 255, 255, 0.14) 1rem
+    var(--reverse-stripe-dark, rgba(0, 0, 0, 0.3)) 0,
+    var(--reverse-stripe-dark, rgba(0, 0, 0, 0.3)) 0.5rem,
+    var(--reverse-stripe-light, rgba(255, 255, 255, 0.14)) 0.5rem,
+    var(--reverse-stripe-light, rgba(255, 255, 255, 0.14)) 1rem
   ) !important;
 }
 
@@ -2559,8 +2559,8 @@ body.has-active-drawer .timeline-layers-viewport {
   background-color: var(--bg-canvas) !important;
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(255, 255, 255, 0.18) 0,
-    rgba(255, 255, 255, 0.18) 0.5rem,
+    var(--reverse-selected-stripe, rgba(255, 255, 255, 0.18)) 0,
+    var(--reverse-selected-stripe, rgba(255, 255, 255, 0.18)) 0.5rem,
     transparent 0.5rem,
     transparent 1rem
   ) !important;
@@ -2575,23 +2575,23 @@ body.has-active-drawer .timeline-layers-viewport {
   z-index: 1;
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(0, 0, 0, 0.32) 0,
-    rgba(0, 0, 0, 0.32) 0.5rem,
-    rgba(255, 255, 255, 0.15) 0.5rem,
-    rgba(255, 255, 255, 0.15) 1rem
+    var(--reverse-stripe-dark, rgba(0, 0, 0, 0.32)) 0,
+    var(--reverse-stripe-dark, rgba(0, 0, 0, 0.32)) 0.5rem,
+    var(--reverse-stripe-light, rgba(255, 255, 255, 0.15)) 0.5rem,
+    var(--reverse-stripe-light, rgba(255, 255, 255, 0.15)) 1rem
   );
-  border-left: 1px dashed rgba(255, 255, 255, 0.3);
-  border-right: 1px dashed rgba(255, 255, 255, 0.3);
+  border-left: 1px dashed var(--border-subtle);
+  border-right: 1px dashed var(--border-subtle);
   box-sizing: border-box;
 }
 
 .timeline-clip-block.is-selected .timeline-clip-reverse-zone {
   background-image: repeating-linear-gradient(
     -45deg,
-    rgba(255, 255, 255, 0.2) 0,
-    rgba(255, 255, 255, 0.2) 0.5rem,
-    rgba(0, 0, 0, 0.28) 0.5rem,
-    rgba(0, 0, 0, 0.28) 1rem
+    var(--reverse-selected-stripe, rgba(255, 255, 255, 0.2)) 0,
+    var(--reverse-selected-stripe, rgba(255, 255, 255, 0.2)) 0.5rem,
+    transparent 0.5rem,
+    transparent 1rem
   );
   border-left: 1px solid var(--clip-outline, var(--color-primary));
   border-right: 1px solid var(--clip-outline, var(--color-primary));
@@ -3431,7 +3431,7 @@ body.has-active-drawer .timeline-layers-viewport {
   font-size: 0.6875rem;
   padding: 0 0.375rem;
   border-radius: 0.375rem;
-  border-top: 1px dashed rgba(255, 255, 255, 0.2);
+  border-top: 1px dashed var(--border-subtle);
 }
 
 .timeline-clip-block.is-precomp-child .timeline-clip-tag {
@@ -4079,7 +4079,7 @@ body.has-active-drawer .timeline-fab-add {
 .export-progress-preview-canvas.is-transparent-bg,
 #export-preview-canvas.is-transparent-bg {
   background-color: var(--bg-preview);
-  background-image: url('../../assets/checkerboard.svg');
+  background-image: var(--checkerboard-img, url('../../assets/checkerboard.svg'));
   background-size: 0.75rem 0.75rem;
   background-repeat: repeat;
 }

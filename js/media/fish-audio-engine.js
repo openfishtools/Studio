@@ -66,7 +66,17 @@
     }
 
     _ensureContext(e) {
-      if (this.ctx) return true;
+      if (this.ctx && this.ctx.state !== 'closed') return true;
+      if (this.ctx && this.ctx.state === 'closed') {
+        this._stopKeepAlive();
+        this.ctx = null;
+        this.masterGain = null;
+        this._keepAliveBuffer = null;
+        this._impulseCache.clear();
+        this._stateChangeBound = false;
+        this.sources.clear();
+        this.isUnlocked = false;
+      }
 
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return false;
@@ -78,7 +88,7 @@
           this.ctx = new AudioCtx();
         }
         this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.setValueAtTime(1, this.ctx.currentTime);
+        this.masterGain.gain.setValueAtTime(1, this.ctx.currentTime || 0);
         this.masterGain.connect(this.ctx.destination);
         this._bindContextStateChange();
         return true;
@@ -90,20 +100,93 @@
     _bindContextStateChange() {
       if (!this.ctx || this._stateChangeBound) return;
       if (typeof this.ctx.addEventListener !== 'function') return;
+      const boundCtx = this.ctx;
       this._stateChangeBound = true;
-      this.ctx.addEventListener('statechange', () => {
-        if (!this.ctx) return;
-        if (this.ctx.state === 'running') {
+      boundCtx.addEventListener('statechange', () => {
+        if (this.ctx !== boundCtx) return;
+        if (boundCtx.state === 'running') {
           this.isUnlocked = true;
+          if (!this.isScrubbing) {
+            this.ensureAudible();
+          }
           this._flushPendingElements();
           this._startKeepAlive();
           this._bumpKeepAliveIdle();
-        } else if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+        } else if (boundCtx.state === 'suspended' || boundCtx.state === 'interrupted' || boundCtx.state === 'closed') {
           this.isUnlocked = false;
           this._stopKeepAlive();
           this._bindGestureUnlock();
         }
       });
+    }
+
+    ensureAudible() {
+      this.isScrubbing = false;
+      if (this.ctx && this.masterGain && this.masterGain.gain) {
+        try {
+          const now = this.ctx.currentTime || 0;
+          if (typeof this.masterGain.gain.cancelScheduledValues === 'function') {
+            this.masterGain.gain.cancelScheduledValues(0);
+          }
+          if (typeof this.masterGain.gain.setValueAtTime === 'function') {
+            this.masterGain.gain.setValueAtTime(1, now);
+          }
+          this.masterGain.gain.value = 1;
+        } catch (_) {}
+      }
+    }
+
+    recoverContext(reason = 'stalled') {
+      if (this._recovering) return this.ctx;
+      this._recovering = true;
+      try {
+        const oldCtx = this.ctx;
+        this._stopKeepAlive();
+        this.ctx = null;
+        this.masterGain = null;
+        this._keepAliveBuffer = null;
+        this._impulseCache.clear();
+        this._stateChangeBound = false;
+        this.sources.clear();
+        this.isUnlocked = false;
+
+        if (oldCtx && oldCtx.state !== 'closed' && typeof oldCtx.close === 'function') {
+          try {
+            const cp = oldCtx.close();
+            if (cp && typeof cp.catch === 'function') cp.catch(() => {});
+          } catch (_) {}
+        }
+
+        if (!this._ensureContext()) return null;
+        this.ensureAudible();
+        if (this.ctx) {
+          if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
+            try {
+              const rp = this.ctx.resume();
+              if (rp && typeof rp.then === 'function') {
+                rp.then(() => {
+                  if (this.ctx && this.ctx.state === 'running') {
+                    this.isUnlocked = true;
+                    this.ensureAudible();
+                    this._startKeepAlive();
+                    this._bumpKeepAliveIdle();
+                  }
+                }).catch(() => {});
+              }
+            } catch (_) {}
+          } else if (this.ctx.state === 'running') {
+            this.isUnlocked = true;
+            this._startKeepAlive();
+            this._bumpKeepAliveIdle();
+          }
+        }
+        try {
+          console.warn('[FishAudioEngine] Recovered AudioContext (' + reason + ')');
+        } catch (_) {}
+        return this.ctx;
+      } finally {
+        this._recovering = false;
+      }
     }
 
     _startKeepAlive() {
@@ -201,10 +284,17 @@
     }
 
     wakeForPlayback(e) {
+      this.ensureAudible();
+      if (this.ctx && this.ctx.state === 'closed') {
+        this.recoverContext('closed-at-wake');
+      }
       this.unlock(e);
       if (this.ctx) {
         if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
-          try { this.ctx.resume().catch(() => {}); } catch (_) {}
+          try {
+            const rp = this.ctx.resume();
+            if (rp && typeof rp.catch === 'function') rp.catch(() => {});
+          } catch (_) {}
         } else if (this.ctx.state === 'running') {
           this._startKeepAlive();
           this._bumpKeepAliveIdle();
@@ -221,17 +311,25 @@
       if (!this._ensureContext(e)) return;
 
       if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
-        this.ctx.resume().then(() => {
-          if (this.ctx && this.ctx.state === 'running') {
-            this.isUnlocked = true;
-            this._flushPendingElements();
-            this._startKeepAlive();
-            this._bumpKeepAliveIdle();
-            this._removeGestureListeners();
+        const targetCtx = this.ctx;
+        try {
+          const rp = targetCtx.resume();
+          if (rp && typeof rp.then === 'function') {
+            rp.then(() => {
+              if (this.ctx === targetCtx && targetCtx.state === 'running') {
+                this.isUnlocked = true;
+                if (!this.isScrubbing) this.ensureAudible();
+                this._flushPendingElements();
+                this._startKeepAlive();
+                this._bumpKeepAliveIdle();
+                this._removeGestureListeners();
+              }
+            }).catch(() => {});
           }
-        }).catch(() => {});
+        } catch (_) {}
       } else if (this.ctx && this.ctx.state === 'running') {
         this.isUnlocked = true;
+        if (!this.isScrubbing) this.ensureAudible();
         this._flushPendingElements();
         this._startKeepAlive();
         this._bumpKeepAliveIdle();
@@ -248,7 +346,7 @@
       };
 
       const opts = { passive: true, capture: true };
-      ['click', 'touchend', 'keydown', 'pointerdown', 'mousedown'].forEach(evt => {
+      ['click', 'mouseup', 'touchend', 'keydown', 'pointerdown', 'mousedown'].forEach(evt => {
         window.addEventListener(evt, this._gestureHandler, opts);
       });
     }
@@ -256,7 +354,7 @@
     _removeGestureListeners() {
       if (!this._gestureHandler) return;
       const opts = { passive: true, capture: true };
-      ['click', 'touchend', 'keydown', 'pointerdown', 'mousedown'].forEach(evt => {
+      ['click', 'mouseup', 'touchend', 'keydown', 'pointerdown', 'mousedown'].forEach(evt => {
         window.removeEventListener(evt, this._gestureHandler, opts);
       });
       this._gestureHandler = null;
@@ -608,22 +706,36 @@
 
     startScrub() {
       this.isScrubbing = true;
-      if (this.ctx && this.masterGain) {
-        // Instant micro-fade to 0 gain to prevent clicks/pops
-        const now = this.ctx.currentTime;
-        this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
-        this.masterGain.gain.linearRampToValueAtTime(0, now + 0.015);
+      // Only ramp masterGain down when the AudioContext clock is actively running.
+      // Scheduling a linearRampToValueAtTime(0, now + 0.015) on a suspended/interrupted
+      // WebKit AudioContext leaves a deferred mute ramp at t=0.015s that silences playback
+      // immediately after the context resumes!
+      if (this.ctx && this.ctx.state === 'running' && this.masterGain && this.masterGain.gain) {
+        try {
+          const now = this.ctx.currentTime || 0;
+          const cur = isFinite(this.masterGain.gain.value) ? Math.max(0, Math.min(1, this.masterGain.gain.value)) : 1;
+          this.masterGain.gain.cancelScheduledValues(0);
+          this.masterGain.gain.setValueAtTime(cur, now);
+          this.masterGain.gain.linearRampToValueAtTime(0, now + 0.015);
+        } catch (_) {}
       }
     }
 
     stopScrub() {
       this.isScrubbing = false;
-      if (this.ctx && this.masterGain) {
-        const now = this.ctx.currentTime;
-        this.masterGain.gain.cancelScheduledValues(now);
-        this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
-        this.masterGain.gain.linearRampToValueAtTime(1, now + 0.04);
+      if (this.ctx && this.masterGain && this.masterGain.gain) {
+        try {
+          const now = this.ctx.currentTime || 0;
+          this.masterGain.gain.cancelScheduledValues(0);
+          if (this.ctx.state === 'running') {
+            const cur = isFinite(this.masterGain.gain.value) ? Math.max(0, Math.min(1, this.masterGain.gain.value)) : 0;
+            this.masterGain.gain.setValueAtTime(cur, now);
+            this.masterGain.gain.linearRampToValueAtTime(1, now + 0.025);
+          } else {
+            this.masterGain.gain.setValueAtTime(1, now);
+            this.masterGain.gain.value = 1;
+          }
+        } catch (_) {}
       }
     }
 
@@ -860,13 +972,24 @@
         this._lastMediaSessionSuppressMs = nowWall;
         FishAudioEngine.suppressMediaSession();
       }
+      if (this.ctx && this.ctx.state === 'closed') {
+        this.recoverContext('closed-in-sync');
+      }
       if (!this.isUnlocked) {
         if (this._hasUserActivation()) {
           this.unlock();
         }
-      } else if (this.ctx && this.ctx.state === 'suspended') {
+      } else if (this.ctx && (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted')) {
         if (this._hasUserActivation()) {
-          this.ctx.resume().catch(() => {});
+          try {
+            const rp = this.ctx.resume();
+            if (rp && typeof rp.catch === 'function') rp.catch(() => {});
+          } catch (_) {}
+        }
+      }
+      if (window.isTimelinePlaying && !window.isTimelineScrubbing && this.masterGain && this.masterGain.gain) {
+        if (this.isScrubbing || this.masterGain.gain.value < 0.99) {
+          this.ensureAudible();
         }
       }
 
@@ -896,7 +1019,11 @@
         if (isMuted) {
           el.muted = true;
           if (this.sources.has(el)) {
-            this.detachMediaElement(el);
+            // Never disconnect an already-attached MediaElementAudioSourceNode on mute:
+            // once createMediaElementSource() has been called, disconnecting it permanently
+            // silences the element (it does not revert to native output and cannot be re-attached).
+            this.applyAudioEffects(el, []);
+            this.setElementGain(el, 0);
           }
           if (this.pendingMediaElements && this.pendingMediaElements.has(el)) {
             this.pendingMediaElements.delete(el);
@@ -905,12 +1032,13 @@
         } else {
           // Only attach to Web Audio API graph if layer has enabled audio effects.
           // Clean layers play natively to bypass WebKit AudioSourceProviderAVFObjC ring buffer underruns.
+          // If already attached earlier, keep the source connected and bypass the FX chain cleanly.
           const hasFx = Array.isArray(layer.audioEffects) && layer.audioEffects.some(fx => !fx.disabled);
           if (hasFx) {
             this.attachMediaElement(el);
             this.applyAudioEffects(el, layer.audioEffects);
           } else if (this.sources.has(el)) {
-            this.detachMediaElement(el);
+            this.applyAudioEffects(el, []);
           }
         }
 
@@ -1184,6 +1312,9 @@
       });
       this.invalidateLayerCache();
       this._masterAudioElement = null;
+      if (!window.isTimelineScrubbing) {
+        this.ensureAudible();
+      }
       FishAudioEngine.suppressMediaSession();
     }
   }

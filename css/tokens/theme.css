@@ -61,6 +61,8 @@ textarea,
 }
 
 :root {
+  color-scheme: dark;
+
   /* --- Brand & Primary Accent Colors (Default: Studio Sage) --- */
   --color-primary: #c7dc9c;
   --color-primary-hover: #d8e9b5;
@@ -140,6 +142,23 @@ textarea,
   --kf-selected-bg: #ffffff;
   --kf-selected-border: #0f140b;
   --kf-selected-dot: #9cb477;
+
+  /* --- Polarity-Adaptive Surface & Overlay Tokens (Dark defaults) --- */
+  --checkerboard-img: url('../../assets/checkerboard.svg');
+  --checker-tile-color: rgba(255, 255, 255, 0.055);
+  --scrollbar-track-bg: rgba(0, 0, 0, 0.28);
+  --scrollbar-thumb-bg: rgba(255, 255, 255, 0.20);
+  --scrollbar-thumb-hover-bg: rgba(255, 255, 255, 0.35);
+  --folder-label-color: #ffffff;
+  --folder-label-shadow: 0 1px 0.1875rem rgba(0, 0, 0, 0.95), 0 0.125rem 0.375rem rgba(0, 0, 0, 0.85);
+  --reverse-stripe-dark: rgba(0, 0, 0, 0.30);
+  --reverse-stripe-light: rgba(255, 255, 255, 0.14);
+  --reverse-selected-stripe: rgba(255, 255, 255, 0.18);
+  --pill-count-bg: rgba(255, 255, 255, 0.08);
+  --on-primary-subtle-bg: rgba(0, 0, 0, 0.15);
+  --on-primary-badge-bg: rgba(0, 0, 0, 0.24);
+  --mcp-dot-connected: #4ade80;
+  --mcp-dot-busy: #f59e0b;
 
   /* --- Font Families --- */
   --font-brand: 'Cal Sans', sans-serif;
@@ -784,6 +803,386 @@ textarea,
 }
 
 /* ==========================================================================
+   LIGHT MODE THEMES (Daylight Studio Palettes)
+   Shared light polarity tokens + 6 curated light palettes.
+   ========================================================================== */
+[data-theme="light-sage"],
+[data-theme="paper-white"],
+[data-theme="cloud-blue"],
+[data-theme="sakura-latte"],
+[data-theme="lavender-mist"],
+[data-theme="warm-sand"] {
+  color-scheme: light;
+  --color-danger: #dc2626;
+  --color-danger-hover: #b91c1c;
+  --color-danger-bg: rgba(220, 38, 38, 0.12);
+  --color-danger-text: #ffffff;
+  --checkerboard-img: url('../../assets/checkerboard-light.svg');
+  --checker-tile-color: rgba(0, 0, 0, 0.075);
+  --scrollbar-track-bg: rgba(0, 0, 0, 0.07);
+  --scrollbar-thumb-bg: rgba(0, 0, 0, 0.20);
+  --scrollbar-thumb-hover-bg: rgba(0, 0, 0, 0.36);
+  --folder-label-color: var(--text-primary);
+  --folder-label-shadow: none;
+  --reverse-stripe-dark: rgba(0, 0, 0, 0.22);
+  --reverse-stripe-light: rgba(255, 255, 255, 0.22);
+  --reverse-selected-stripe: rgba(0, 0, 0, 0.09);
+  --pill-count-bg: rgba(0, 0, 0, 0.07);
+  --on-primary-subtle-bg: rgba(255, 255, 255, 0.18);
+  --on-primary-badge-bg: rgba(255, 255, 255, 0.22);
+  --mcp-dot-connected: #16a34a;
+  --mcp-dot-busy: #d97706;
+}
+
+/* 13. Light Sage (Daylight Studio Sage: Crisp Ivory-Sage + Deep Botanical Green) */
+[data-theme="light-sage"] {
+  --bg-canvas: #f4f7f1;
+  --bg-dashboard: #ebf0e6;
+  --bg-panel: #ffffff;
+  --bg-panel-hover: #e2ebd9;
+  --bg-panel-active: #dae6ce;
+  --bg-panel-inner: #eef3e9;
+  --bg-panel-inner-hover: #e2ebd9;
+  --bg-timeline: #edf2e8;
+  --bg-preview: #dfe6d8;
+  --overlay-backdrop: rgba(24, 34, 20, 0.42);
+  --border-panel: #ced9c5;
+  --border-subtle: rgba(52, 82, 36, 0.20);
+  --border-focus: #3d6329;
+  --color-primary: #3d6329;
+  --color-primary-hover: #2f4f1f;
+  --color-primary-active: #4c7834;
+  --color-accent: #4c7834;
+  --color-accent-subtle: #8ba878;
+  --accent-subtle: rgba(61, 99, 41, 0.12);
+  --badge-prealpha-bg: #e2ebd9;
+  --badge-prealpha-text: #2f4f1f;
+  --badge-count-bg: #3d6329;
+  --badge-count-text: #ffffff;
+  --track-video: #3d6329;
+  --track-video-dark: #9db88a;
+  --track-image: #4a7433;
+  --track-image-dark: #9db88a;
+  --track-audio: #547f3c;
+  --track-audio-dark: #9db88a;
+  --track-adj: #648750;
+  --track-adj-dark: #b3c7a5;
+  --track-color: #345622;
+  --track-color-dark: #8ca87a;
+  --track-text: #456d2f;
+  --track-text-dark: #9db88a;
+  --grid-line-thin: rgba(61, 99, 41, 0.12);
+  --grid-line-major: rgba(61, 99, 41, 0.28);
+  --grid-crosshair: #3d6329;
+  --grid-dot: rgba(61, 99, 41, 0.36);
+  --logo-base: #f4f7f1;
+  --logo-surface: #ffffff;
+  --logo-shadow: #789a62;
+  --logo-accent: #3d6329;
+  --text-primary: #1a2415;
+  --text-secondary: #2d3d25;
+  --text-muted: #53664a;
+  --text-dim: #738768;
+  --kf-default-bg: #ffffff;
+  --kf-default-border: #53664a;
+  --kf-active-bg: #3d6329;
+  --kf-active-border: #ffffff;
+  --kf-selected-bg: #1a2415;
+  --kf-selected-border: #ffffff;
+  --kf-selected-dot: #c7dc9c;
+}
+
+/* 14. Paper White (Crisp Monochrome Studio White + Deep Charcoal Ink) */
+[data-theme="paper-white"] {
+  --bg-canvas: #f5f5f7;
+  --bg-dashboard: #eceef0;
+  --bg-panel: #ffffff;
+  --bg-panel-hover: #e4e6ea;
+  --bg-panel-active: #dcdde2;
+  --bg-panel-inner: #f1f2f4;
+  --bg-panel-inner-hover: #e4e6ea;
+  --bg-timeline: #eeeff2;
+  --bg-preview: #dfe1e6;
+  --overlay-backdrop: rgba(18, 18, 22, 0.42);
+  --border-panel: #d4d4d8;
+  --border-subtle: rgba(24, 24, 27, 0.16);
+  --border-focus: #18181b;
+  --color-primary: #18181b;
+  --color-primary-hover: #27272a;
+  --color-primary-active: #3f3f46;
+  --color-accent: #3f3f46;
+  --color-accent-subtle: #a1a1aa;
+  --accent-subtle: rgba(24, 24, 27, 0.09);
+  --badge-prealpha-bg: #e4e4e7;
+  --badge-prealpha-text: #18181b;
+  --badge-count-bg: #18181b;
+  --badge-count-text: #ffffff;
+  --track-video: #27272a;
+  --track-video-dark: #a1a1aa;
+  --track-image: #3f3f46;
+  --track-image-dark: #a1a1aa;
+  --track-audio: #484850;
+  --track-audio-dark: #a1a1aa;
+  --track-adj: #52525b;
+  --track-adj-dark: #b4b4bc;
+  --track-color: #18181b;
+  --track-color-dark: #a1a1aa;
+  --track-text: #323238;
+  --track-text-dark: #a1a1aa;
+  --grid-line-thin: rgba(24, 24, 27, 0.09);
+  --grid-line-major: rgba(24, 24, 27, 0.22);
+  --grid-crosshair: #18181b;
+  --grid-dot: rgba(24, 24, 27, 0.30);
+  --logo-base: #f5f5f7;
+  --logo-surface: #ffffff;
+  --logo-shadow: #71717a;
+  --logo-accent: #18181b;
+  --text-primary: #111113;
+  --text-secondary: #27272a;
+  --text-muted: #52525b;
+  --text-dim: #71717a;
+  --kf-default-bg: #ffffff;
+  --kf-default-border: #52525b;
+  --kf-active-bg: #18181b;
+  --kf-active-border: #ffffff;
+  --kf-selected-bg: #18181b;
+  --kf-selected-border: #ffffff;
+  --kf-selected-dot: #e4e4e7;
+}
+
+/* 15. Cloud Blue (Airy Daylight Blue + Crisp Cobalt Accent) */
+[data-theme="cloud-blue"] {
+  --bg-canvas: #f2f6fb;
+  --bg-dashboard: #e8eff8;
+  --bg-panel: #ffffff;
+  --bg-panel-hover: #dce7f6;
+  --bg-panel-active: #d1dff2;
+  --bg-panel-inner: #edf2f9;
+  --bg-panel-inner-hover: #dce7f6;
+  --bg-timeline: #eaf0f8;
+  --bg-preview: #dce4f0;
+  --overlay-backdrop: rgba(16, 29, 51, 0.42);
+  --border-panel: #c6d5ea;
+  --border-subtle: rgba(29, 95, 214, 0.18);
+  --border-focus: #1d5fd6;
+  --color-primary: #1d5fd6;
+  --color-primary-hover: #174eb4;
+  --color-primary-active: #2e71eb;
+  --color-accent: #2e71eb;
+  --color-accent-subtle: #7fa7e8;
+  --accent-subtle: rgba(29, 95, 214, 0.11);
+  --badge-prealpha-bg: #dce7f6;
+  --badge-prealpha-text: #174eb4;
+  --badge-count-bg: #1d5fd6;
+  --badge-count-text: #ffffff;
+  --track-video: #1d5fd6;
+  --track-video-dark: #8eb2ec;
+  --track-image: #296de2;
+  --track-image-dark: #8eb2ec;
+  --track-audio: #3274e5;
+  --track-audio-dark: #8eb2ec;
+  --track-adj: #487ed4;
+  --track-adj-dark: #a6c2ef;
+  --track-color: #174eb4;
+  --track-color-dark: #7fa7e8;
+  --track-text: #2564d4;
+  --track-text-dark: #8eb2ec;
+  --grid-line-thin: rgba(29, 95, 214, 0.11);
+  --grid-line-major: rgba(29, 95, 214, 0.25);
+  --grid-crosshair: #1d5fd6;
+  --grid-dot: rgba(29, 95, 214, 0.34);
+  --logo-base: #f2f6fb;
+  --logo-surface: #ffffff;
+  --logo-shadow: #6e9ce6;
+  --logo-accent: #1d5fd6;
+  --text-primary: #101d33;
+  --text-secondary: #233859;
+  --text-muted: #4b6182;
+  --text-dim: #6e83a3;
+  --kf-default-bg: #ffffff;
+  --kf-default-border: #4b6182;
+  --kf-active-bg: #1d5fd6;
+  --kf-active-border: #ffffff;
+  --kf-selected-bg: #101d33;
+  --kf-selected-border: #ffffff;
+  --kf-selected-dot: #93c5fd;
+}
+
+/* 16. Sakura Latte (Soft Blush Cream + Deep Berry Rose) */
+[data-theme="sakura-latte"] {
+  --bg-canvas: #fbf3f6;
+  --bg-dashboard: #f5e8ee;
+  --bg-panel: #ffffff;
+  --bg-panel-hover: #f1dce6;
+  --bg-panel-active: #ead0dc;
+  --bg-panel-inner: #f7ecf1;
+  --bg-panel-inner-hover: #f1dce6;
+  --bg-timeline: #f4e7ed;
+  --bg-preview: #ead8e1;
+  --overlay-backdrop: rgba(45, 18, 30, 0.40);
+  --border-panel: #e3c4d3;
+  --border-subtle: rgba(184, 50, 106, 0.19);
+  --border-focus: #b8326a;
+  --color-primary: #b8326a;
+  --color-primary-hover: #992656;
+  --color-primary-active: #cf447e;
+  --color-accent: #cf447e;
+  --color-accent-subtle: #d68bab;
+  --accent-subtle: rgba(184, 50, 106, 0.11);
+  --badge-prealpha-bg: #f1dce6;
+  --badge-prealpha-text: #992656;
+  --badge-count-bg: #b8326a;
+  --badge-count-text: #ffffff;
+  --track-video: #b8326a;
+  --track-video-dark: #dc9bb7;
+  --track-image: #c74078;
+  --track-image-dark: #dc9bb7;
+  --track-audio: #cc4b81;
+  --track-audio-dark: #dc9bb7;
+  --track-adj: #b55a80;
+  --track-adj-dark: #e2b0c6;
+  --track-color: #992656;
+  --track-color-dark: #d68bab;
+  --track-text: #be3870;
+  --track-text-dark: #dc9bb7;
+  --grid-line-thin: rgba(184, 50, 106, 0.11);
+  --grid-line-major: rgba(184, 50, 106, 0.25);
+  --grid-crosshair: #b8326a;
+  --grid-dot: rgba(184, 50, 106, 0.34);
+  --logo-base: #fbf3f6;
+  --logo-surface: #ffffff;
+  --logo-shadow: #d87ea4;
+  --logo-accent: #b8326a;
+  --text-primary: #2d121e;
+  --text-secondary: #4a2133;
+  --text-muted: #784b5f;
+  --text-dim: #9a6c80;
+  --kf-default-bg: #ffffff;
+  --kf-default-border: #784b5f;
+  --kf-active-bg: #b8326a;
+  --kf-active-border: #ffffff;
+  --kf-selected-bg: #2d121e;
+  --kf-selected-border: #ffffff;
+  --kf-selected-dot: #ffb3d1;
+}
+
+/* 17. Lavender Mist (Soft Pastel Lilac + Deep Royal Violet) */
+[data-theme="lavender-mist"] {
+  --bg-canvas: #f5f3fb;
+  --bg-dashboard: #ece8f7;
+  --bg-panel: #ffffff;
+  --bg-panel-hover: #e3dcf5;
+  --bg-panel-active: #d9cff0;
+  --bg-panel-inner: #f0ecf9;
+  --bg-panel-inner-hover: #e3dcf5;
+  --bg-timeline: #ede8f7;
+  --bg-preview: #dfd9ee;
+  --overlay-backdrop: rgba(28, 21, 51, 0.42);
+  --border-panel: #d0c6ea;
+  --border-subtle: rgba(98, 70, 189, 0.19);
+  --border-focus: #6246bd;
+  --color-primary: #6246bd;
+  --color-primary-hover: #4f35a3;
+  --color-primary-active: #785cd1;
+  --color-accent: #785cd1;
+  --color-accent-subtle: #a796dc;
+  --accent-subtle: rgba(98, 70, 189, 0.11);
+  --badge-prealpha-bg: #e3dcf5;
+  --badge-prealpha-text: #4f35a3;
+  --badge-count-bg: #6246bd;
+  --badge-count-text: #ffffff;
+  --track-video: #6246bd;
+  --track-video-dark: #afa0df;
+  --track-image: #7256cb;
+  --track-image-dark: #afa0df;
+  --track-audio: #7a60cf;
+  --track-audio-dark: #afa0df;
+  --track-adj: #7e6ab8;
+  --track-adj-dark: #c0b4e7;
+  --track-color: #4f35a3;
+  --track-color-dark: #a796dc;
+  --track-text: #6a4ec4;
+  --track-text-dark: #afa0df;
+  --grid-line-thin: rgba(98, 70, 189, 0.11);
+  --grid-line-major: rgba(98, 70, 189, 0.26);
+  --grid-crosshair: #6246bd;
+  --grid-dot: rgba(98, 70, 189, 0.34);
+  --logo-base: #f5f3fb;
+  --logo-surface: #ffffff;
+  --logo-shadow: #9b88d8;
+  --logo-accent: #6246bd;
+  --text-primary: #1c1533;
+  --text-secondary: #322657;
+  --text-muted: #5a4e80;
+  --text-dim: #7c71a1;
+  --kf-default-bg: #ffffff;
+  --kf-default-border: #5a4e80;
+  --kf-active-bg: #6246bd;
+  --kf-active-border: #ffffff;
+  --kf-selected-bg: #1c1533;
+  --kf-selected-border: #ffffff;
+  --kf-selected-dot: #d0bfff;
+}
+
+/* 18. Warm Sand (Sunlit Cream Paper + Rich Espresso Amber) */
+[data-theme="warm-sand"] {
+  --bg-canvas: #faf6ef;
+  --bg-dashboard: #f3ece0;
+  --bg-panel: #fffefb;
+  --bg-panel-hover: #ece1cf;
+  --bg-panel-active: #e3d4bc;
+  --bg-panel-inner: #f5efe4;
+  --bg-panel-inner-hover: #ece1cf;
+  --bg-timeline: #f2eadc;
+  --bg-preview: #e5dac7;
+  --overlay-backdrop: rgba(41, 27, 14, 0.42);
+  --border-panel: #dcd0ba;
+  --border-subtle: rgba(156, 86, 24, 0.19);
+  --border-focus: #9c5618;
+  --color-primary: #9c5618;
+  --color-primary-hover: #804410;
+  --color-primary-active: #b86a24;
+  --color-accent: #b86a24;
+  --color-accent-subtle: #c9996b;
+  --accent-subtle: rgba(156, 86, 24, 0.12);
+  --badge-prealpha-bg: #ece1cf;
+  --badge-prealpha-text: #804410;
+  --badge-count-bg: #9c5618;
+  --badge-count-text: #ffffff;
+  --track-video: #9c5618;
+  --track-video-dark: #cfa57c;
+  --track-image: #ad6320;
+  --track-image-dark: #cfa57c;
+  --track-audio: #b56c28;
+  --track-audio-dark: #cfa57c;
+  --track-adj: #9c7249;
+  --track-adj-dark: #d9ba9a;
+  --track-color: #804410;
+  --track-color-dark: #c9996b;
+  --track-text: #a45c1c;
+  --track-text-dark: #cfa57c;
+  --grid-line-thin: rgba(156, 86, 24, 0.12);
+  --grid-line-major: rgba(156, 86, 24, 0.27);
+  --grid-crosshair: #9c5618;
+  --grid-dot: rgba(156, 86, 24, 0.35);
+  --logo-base: #faf6ef;
+  --logo-surface: #fffefb;
+  --logo-shadow: #c28d5b;
+  --logo-accent: #9c5618;
+  --text-primary: #291b0e;
+  --text-secondary: #47301b;
+  --text-muted: #75583d;
+  --text-dim: #96795d;
+  --kf-default-bg: #fffefb;
+  --kf-default-border: #75583d;
+  --kf-active-bg: #9c5618;
+  --kf-active-border: #fffefb;
+  --kf-selected-bg: #291b0e;
+  --kf-selected-border: #fffefb;
+  --kf-selected-dot: #ffc49b;
+}
+
+/* ==========================================================================
    COLOR PALETTE SWATCH TOKENS FOR THEME PICKER BUTTONS
    ========================================================================== */
 [data-theme-val="default"]        { --swatch-bg: #151b10; --swatch-surface: #2b3622; --swatch-accent: #c7dc9c; --swatch-check: #151b10; }
@@ -798,3 +1197,9 @@ textarea,
 [data-theme-val="crimson-noir"]   { --swatch-bg: #170d10; --swatch-surface: #352026; --swatch-accent: #ff8fa3; --swatch-check: #170d10; }
 [data-theme-val="peach-glow"]     { --swatch-bg: #18120e; --swatch-surface: #362921; --swatch-accent: #ffc49b; --swatch-check: #18120e; }
 [data-theme-val="lemon-soda"]     { --swatch-bg: #16140c; --swatch-surface: #342f1c; --swatch-accent: #ffe45e; --swatch-check: #16140c; }
+[data-theme-val="light-sage"]     { --swatch-bg: #f4f7f1; --swatch-surface: #dfe8d7; --swatch-accent: #3d6329; --swatch-check: #ffffff; }
+[data-theme-val="paper-white"]    { --swatch-bg: #ffffff; --swatch-surface: #e4e4e7; --swatch-accent: #18181b; --swatch-check: #ffffff; }
+[data-theme-val="cloud-blue"]     { --swatch-bg: #f2f6fb; --swatch-surface: #dce7f6; --swatch-accent: #1d5fd6; --swatch-check: #ffffff; }
+[data-theme-val="sakura-latte"]   { --swatch-bg: #fbf3f6; --swatch-surface: #f1dce6; --swatch-accent: #b8326a; --swatch-check: #ffffff; }
+[data-theme-val="lavender-mist"]  { --swatch-bg: #f5f3fb; --swatch-surface: #e3dcf5; --swatch-accent: #6246bd; --swatch-check: #ffffff; }
+[data-theme-val="warm-sand"]      { --swatch-bg: #faf6ef; --swatch-surface: #ece1cf; --swatch-accent: #9c5618; --swatch-check: #ffffff; }

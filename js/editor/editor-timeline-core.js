@@ -2745,6 +2745,7 @@
           panPointerId = null;
           window.isTimelinePanning = false;
           window.isTimelineScrubbing = false;
+          if (window.FishAudioEngine) window.FishAudioEngine.stopScrub();
           if (rulerViewport) rulerViewport.classList.remove('is-dragging');
           if (layersViewport) layersViewport.classList.remove('is-dragging');
           return;
@@ -2768,7 +2769,7 @@
         window.isTimelinePanning = false;
         window.isTimelineScrubbing = false;
 
-        if (window.FishAudioEngine && !isPlaying && !window.isTimelinePlaying) {
+        if (window.FishAudioEngine) {
           window.FishAudioEngine.stopScrub();
         }
 

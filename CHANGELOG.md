@@ -5,6 +5,14 @@ All notable changes to OpenFishTools Studio are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.7] - 2026-12-12
+
+### Added
+- **Light Mode Themes**: Menambahkan 6 tema terang baru (`Light Sage`, `Paper White`, `Cloud Blue`, `Sakura Latte`, `Lavender Mist`, `Warm Sand`) di Settings Home, Editor, Desktop, serta Interface Export lengkap dengan adaptasi checkerboard transparan, warna waveform, scrollbar, dan kontras label folder.
+
+### Fixed
+- **macOS Standalone Audio Silence**: Perbaikan audio yang kadang hilang di macOS Standalone (`WKWebView`) lewat proteksi `masterGain` saat scrub/pinch/Spacebar (`ensureAudible`), decode background via `OfflineAudioContext` sebelum gesture, watchdog auto-recovery `AudioContext` yang beku/interrupted, serta menjaga koneksi `MediaElementAudioSourceNode` saat mute atau mematikan efek audio.
+
 ## [0.9.6] - 2026-12-12
 
 ### Improved

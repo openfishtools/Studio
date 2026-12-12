@@ -606,13 +606,13 @@
   border-radius: 0.625rem;
   font-size: 0.625rem;
   font-weight: 700;
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--pill-count-bg, rgba(255, 255, 255, 0.08));
   color: inherit;
   transition: background 0.15s ease;
 }
 
 .media-filter-pill.is-active .media-filter-count {
-  background: rgba(0, 0, 0, 0.22);
+  background: var(--on-primary-badge-bg, rgba(0, 0, 0, 0.22));
   color: var(--bg-canvas);
 }
 

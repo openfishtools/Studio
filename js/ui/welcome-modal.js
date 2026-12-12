@@ -11,7 +11,7 @@
       <header class="welcome-modal-header">
         <div class="welcome-header-title-box">
           <h3 class="modal-title">FishTools Studio</h3>
-          <span class="welcome-badge">v0.9.6</span>
+          <span class="welcome-badge">v0.9.7</span>
         </div>
         <button type="button" class="modal-btn-close" aria-label="Close" onclick="closeWelcomeModal()">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
@@ -47,11 +47,33 @@
             </a>
           </div>
           <div class="welcome-changelog-feed">
+            <!-- Version 0.9.7 -->
+            <div class="welcome-version-block">
+              <div class="welcome-version-header">
+                <span class="welcome-version-pill">v0.9.7</span>
+                <span class="welcome-version-badge-latest">Latest</span>
+                <span class="welcome-version-date">Dec 12, 2026</span>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-new">New</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">Light Mode Themes</span>
+                  <span class="changelog-item-desc">Menambahkan 6 tema terang baru (\`Light Sage\`, \`Paper White\`, \`Cloud Blue\`, \`Sakura Latte\`, \`Lavender Mist\`, \`Warm Sand\`) di Settings Home, Editor, Desktop, serta Interface Export lengkap dengan adaptasi checkerboard transparan, warna waveform, scrollbar, dan kontras label folder.</span>
+                </div>
+              </div>
+              <div class="welcome-changelog-item">
+                <span class="changelog-badge badge-fixed">Fixed</span>
+                <div class="changelog-item-content">
+                  <span class="changelog-item-title">macOS Standalone Audio Silence</span>
+                  <span class="changelog-item-desc">Perbaikan audio yang kadang hilang di macOS Standalone (\`WKWebView\`) lewat proteksi \`masterGain\` saat scrub/pinch/Spacebar (\`ensureAudible\`), decode background via \`OfflineAudioContext\` sebelum gesture, watchdog auto-recovery \`AudioContext\` yang beku/interrupted, serta menjaga koneksi \`MediaElementAudioSourceNode\` saat mute atau mematikan efek audio.</span>
+                </div>
+              </div>
+            </div>
+
             <!-- Version 0.9.6 -->
             <div class="welcome-version-block">
               <div class="welcome-version-header">
                 <span class="welcome-version-pill">v0.9.6</span>
-                <span class="welcome-version-badge-latest">Latest</span>
                 <span class="welcome-version-date">Dec 12, 2026</span>
               </div>
               <div class="welcome-changelog-item">
