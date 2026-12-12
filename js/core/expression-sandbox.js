@@ -435,34 +435,74 @@
     var implicitVars = [];
     var implicitSet = new Set();
 
-    // Pass 1: find explicitly declared identifiers (`var`, `let`, `const`, `function`)
+    // Pre-pass: mark token indices belonging to function parameter lists and bodies so
+    // function-local `var`/`let`/`const` declarations (e.g. `for (var i = 0; ...)` inside
+    // helper `function bezier(...)`) never pollute outer-scope `declaredVars` or `implicitVars`.
+    var inFuncScope = new Uint8Array(tokens.length);
+    for (var fi = 0; fi < tokens.length; fi++) {
+      var ft = tokens[fi];
+      if (ft.type === 'ident' && !ft.afterDot && ft.value === 'function') {
+        var fj = fi + 1;
+        while (fj < tokens.length && tokens[fj].type === 'ws') fj++;
+        // Register top-level named function identifier in outer declaredVars
+        if (!inFuncScope[fi] && fj < tokens.length && tokens[fj].type === 'ident' && !tokens[fj].afterDot) {
+          declaredVars.add(tokens[fj].value);
+          fj++;
+          while (fj < tokens.length && tokens[fj].type === 'ws') fj++;
+        }
+        // Mark parameter list (...)
+        if (fj < tokens.length && tokens[fj].type === 'punct' && tokens[fj].value === '(') {
+          var fpDepth = 0;
+          while (fj < tokens.length) {
+            inFuncScope[fj] = 1;
+            if (tokens[fj].type === 'punct') {
+              if (tokens[fj].value === '(') fpDepth++;
+              else if (tokens[fj].value === ')') {
+                fpDepth--;
+                if (fpDepth === 0) { fj++; break; }
+              }
+            }
+            fj++;
+          }
+          while (fj < tokens.length && tokens[fj].type === 'ws') fj++;
+          // Mark function body {...}
+          if (fj < tokens.length && tokens[fj].type === 'punct' && tokens[fj].value === '{') {
+            var fbDepth = 0;
+            while (fj < tokens.length) {
+              inFuncScope[fj] = 1;
+              if (tokens[fj].type === 'punct') {
+                if (tokens[fj].value === '{') fbDepth++;
+                else if (tokens[fj].value === '}') {
+                  fbDepth--;
+                  if (fbDepth === 0) { fj++; break; }
+                }
+              }
+              fj++;
+            }
+          }
+        }
+      }
+    }
+
+    // Pass 1: find explicitly declared top-level identifiers (`var`, `let`, `const`)
+    var braceDepthP1 = 0;
     for (var i = 0; i < tokens.length; i++) {
       var t = tokens[i];
-      if (t.type === 'ident' && !t.afterDot && (t.value === 'var' || t.value === 'let' || t.value === 'const' || t.value === 'function')) {
+      if (inFuncScope[i]) continue;
+      if (t.type === 'punct') {
+        if (t.value === '{') braceDepthP1++;
+        else if (t.value === '}') braceDepthP1 = Math.max(0, braceDepthP1 - 1);
+        continue;
+      }
+      if (t.type === 'ident' && !t.afterDot && (t.value === 'var' || t.value === 'let' || t.value === 'const')) {
         var kw = t.value;
+        // Block-scoped `let`/`const` inside `{ ... }` does not declare in the outer top-level scope
+        if (kw !== 'var' && braceDepthP1 > 0) continue;
         var j = i + 1;
         var depth = 0;
         while (j < tokens.length) {
           var tj = tokens[j];
           if (tj.type === 'ws') { j++; continue; }
-          if (kw === 'function') {
-            if (tj.type === 'ident') declaredVars.add(tj.value);
-            if (tj.value === '(') {
-              // also register function parameter names
-              j++;
-              var pDepth = 1;
-              while (j < tokens.length && pDepth > 0) {
-                var tp = tokens[j];
-                if (tp.value === '(') pDepth++;
-                else if (tp.value === ')') pDepth--;
-                else if (pDepth === 1 && tp.type === 'ident' && !tp.afterDot) {
-                  declaredVars.add(tp.value);
-                }
-                j++;
-              }
-            }
-            break;
-          }
           if (tj.value === '(' || tj.value === '[' || tj.value === '{') depth++;
           else if (tj.value === ')' || tj.value === ']' || tj.value === '}') {
             if (depth === 0) break;
@@ -498,7 +538,7 @@
         continue;
       }
 
-      if (tok.type === 'ident' && !tok.afterDot && !JS_KEYWORDS.has(tok.value) && !declaredVars.has(tok.value)) {
+      if (!inFuncScope[k] && tok.type === 'ident' && !tok.afterDot && !JS_KEYWORDS.has(tok.value) && !declaredVars.has(tok.value)) {
         var nextSig = null;
         for (var n = k + 1; n < tokens.length; n++) {
           if (tokens[n].type !== 'ws') { nextSig = tokens[n]; break; }
