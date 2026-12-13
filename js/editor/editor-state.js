@@ -1724,7 +1724,7 @@
                 effectsDisabled: !!l.effectsDisabled,
                 effects: Array.isArray(clonedEffects) ? clonedEffects : undefined,
                 thumbUrl: '',
-                dataUrl: (l.mediaId ? '' : (l.dataUrl || '')),
+                dataUrl: (l.mediaId || (typeof l.dataUrl === 'string' && l.dataUrl.startsWith('blob:'))) ? '' : (l.dataUrl || ''),
                 mediaWidth: l.mediaWidth || null,
                 mediaHeight: l.mediaHeight || null,
                 _userResized: !!l._userResized,
@@ -1765,7 +1765,9 @@
                 fillGradStops: Array.isArray(clonedGradStops) ? clonedGradStops : undefined,
                 fillMediaId: l.fillMediaId || undefined,
                 fillMediaName: l.fillMediaName || undefined,
-                fillMediaUrl: l.fillMediaUrl || undefined,
+                fillMediaUrl: ((l.fillMediaId || l.mediaId) && typeof l.fillMediaUrl === 'string' && (l.fillMediaUrl.startsWith('data:') || l.fillMediaUrl.startsWith('blob:')))
+                  ? ''
+                  : ((typeof l.fillMediaUrl === 'string' && l.fillMediaUrl.startsWith('blob:')) ? '' : (l.fillMediaUrl || undefined)),
                 isSolid: !!l.isSolid,
                 transformScaleX: (typeof l.transformScaleX === 'number' && !isNaN(l.transformScaleX)) ? l.transformScaleX : 1.0,
                 transformScaleY: (typeof l.transformScaleY === 'number' && !isNaN(l.transformScaleY)) ? l.transformScaleY : 1.0,
@@ -3639,10 +3641,54 @@
       currentProjectState.name = (currentProject && currentProject.name) || nameParam || 'New_Project';
       currentProjectState.aspectRatio = (currentProject && currentProject.aspectRatio) || aspectParam || '16:9';
       currentProjectState.resolution = (currentProject && currentProject.resolution) || resParam || '1080p';
+      // Sync _baseW/_baseH immediately from the loaded project's dimensions BEFORE any resize/updatePreviewCanvas
+      // call so stale boot-default 16:9 dimensions never trigger a bogus camera scaleW/scaleH stretch.
+      if (typeof window.getProjectDimensions === 'function') {
+        const initDims = window.getProjectDimensions(currentProjectState.resolution, currentProjectState.aspectRatio);
+        if (initDims && initDims[0] > 0 && initDims[1] > 0) {
+          currentProjectState._baseW = initDims[0];
+          currentProjectState._baseH = initDims[1];
+          currentProjectState.baseW = initDims[0];
+          currentProjectState.baseH = initDims[1];
+        }
+      }
       currentProjectState.fps = parseInt((currentProject && currentProject.fps) || fpsParam || 60, 10);
       currentProjectState.defaultDuration = parseFloat((currentProject && currentProject.defaultDuration) || durParam || 5);
       currentProjectState.bgColor = (currentProject && currentProject.bgColor) || bgParam || 'transparent';
       currentProjectState.layers = (currentProject && Array.isArray(currentProject.layers)) ? currentProject.layers : [];
+      // Auto-heal camera layers previously stretched by the boot-default 16:9 -> non-16:9 double-rescale bug
+      if (currentProjectState._baseW > 0 && currentProjectState._baseH > 0) {
+        const bw = currentProjectState._baseW;
+        const bh = currentProjectState._baseH;
+        const compAspect = bw / bh;
+        const defaultAspect = 16 / 9;
+        if (Math.abs(compAspect - defaultAspect) > 0.05) {
+          const factor = compAspect / defaultAspect; // e.g. (9/16)/(16/9) = 0.3164
+          const knownDistortions = [factor, factor * factor, 1 / factor, 1 / (factor * factor)];
+          const healCameras = (list) => {
+            if (!Array.isArray(list)) return;
+            list.forEach(l => {
+              if (!l) return;
+              if (l.type === 'camera' && typeof l.scaleW === 'number' && typeof l.scaleH === 'number' && l.scaleW > 0 && l.scaleH > 0) {
+                const kfs = l.keyframes || {};
+                const hasScaleKf = (Array.isArray(kfs.scaleW) && kfs.scaleW.length > 0) || (Array.isArray(kfs.scaleH) && kfs.scaleH.length > 0);
+                if (!hasScaleKf) {
+                  const rx = l.scaleW / bw;
+                  const ry = l.scaleH / bh;
+                  const aniso = rx / ry;
+                  if (knownDistortions.some(d => Math.abs(aniso - d) / Math.max(0.01, d) < 0.03)) {
+                    const uniformZoom = Math.sqrt(rx * ry);
+                    l.scaleW = Number((bw * uniformZoom).toFixed(2));
+                    l.scaleH = Number((bh * uniformZoom).toFixed(2));
+                  }
+                }
+              }
+              if (Array.isArray(l.layers)) healCameras(l.layers);
+            });
+          };
+          healCameras(currentProjectState.layers);
+        }
+      }
       const hydrateLayerTrims = (layerList) => {
         if (!Array.isArray(layerList)) return;
         layerList.forEach(l => {
@@ -4037,14 +4083,16 @@
           currentProjectState.aspectRatio,
           currentProjectState.resolution,
           currentProjectState.fps,
-          currentProjectState.bgColor
+          currentProjectState.bgColor,
+          { isInitialLoad: true }
         );
       } else if (typeof window.updatePreviewCanvas === 'function') {
         window.updatePreviewCanvas(
           currentProjectState.aspectRatio,
           currentProjectState.resolution,
           currentProjectState.fps,
-          currentProjectState.bgColor
+          currentProjectState.bgColor,
+          { isInitialLoad: true }
         );
       }
 
@@ -4772,7 +4820,9 @@
             }
             if (m) {
               if (m.dataUrl) l.dataUrl = m.dataUrl;
-              if (m.thumbUrl) l.thumbUrl = m.thumbUrl;
+              const isBloatedMThumb = m.type === 'image' && typeof m.thumbUrl === 'string' && m.thumbUrl.startsWith('data:') && m.thumbUrl.length > 65536 && m.dataUrl && !m.dataUrl.startsWith('data:');
+              if (isBloatedMThumb) l.thumbUrl = m.dataUrl;
+              else if (m.thumbUrl) l.thumbUrl = m.thumbUrl;
               if (!l.mediaDuration && m.duration) l.mediaDuration = m.duration;
               if (!l.mediaWidth && m.width) l.mediaWidth = m.width;
               if (!l.mediaHeight && m.height) l.mediaHeight = m.height;
@@ -4805,11 +4855,12 @@
             }
             if (fm) {
               l.fillMediaId = fm.id;
-              const freshUrl = fm.thumbUrl || fm.dataUrl;
+              const isBloatedFmThumb = fm.type === 'image' && typeof fm.thumbUrl === 'string' && fm.thumbUrl.startsWith('data:') && fm.thumbUrl.length > 65536 && fm.dataUrl && !fm.dataUrl.startsWith('data:');
+              const freshUrl = isBloatedFmThumb ? fm.dataUrl : (fm.thumbUrl || fm.dataUrl);
               if (freshUrl) {
                 l.fillMediaUrl = freshUrl;
-                if (!l.dataUrl || l.dataUrl.startsWith('blob:')) l.dataUrl = fm.dataUrl || freshUrl;
-                if (!l.thumbUrl || l.thumbUrl.startsWith('blob:')) l.thumbUrl = fm.thumbUrl || freshUrl;
+                if (!l.dataUrl || l.dataUrl.startsWith('blob:') || l.dataUrl.startsWith('data:')) l.dataUrl = fm.dataUrl || freshUrl;
+                if (!l.thumbUrl || l.thumbUrl.startsWith('blob:') || l.thumbUrl.startsWith('data:')) l.thumbUrl = isBloatedFmThumb ? fm.dataUrl : (fm.thumbUrl || freshUrl);
               }
               if (fm.name) l.fillMediaName = fm.name;
               l._fillDirty = true;

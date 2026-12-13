@@ -3808,11 +3808,12 @@
     }
 
     // Function to apply aspect ratio, resolution, fps and background to preview canvas
-    function updatePreviewCanvas(aspectStr, resStr, fpsVal, bgVal) {
+    function updatePreviewCanvas(aspectStr, resStr, fpsVal, bgVal, options = null) {
       const box = document.getElementById('editor-preview-canvas');
       const canvas = document.getElementById('editor-active-canvas');
       if (!box || !canvas) return;
 
+      const isInitialLoad = !!(options && options.isInitialLoad);
       const aspect = aspectStr || currentProjectState.aspectRatio || '16:9';
       const res = resStr || currentProjectState.resolution || '1080p';
       const fps = fpsVal ? parseInt(fpsVal, 10) : currentProjectState.fps || 60;
@@ -3831,13 +3832,15 @@
       }
       currentProjectState.bgColor = bg;
 
-      // Sync existing camera layers scaleW & scaleH to new project resolution & aspect ratio
+      // Sync existing camera layers scaleW & scaleH to new project resolution & aspect ratio.
+      // NEVER rescale cameras during initial project load (stale boot default 16:9 _baseW/_baseH
+      // would otherwise double-stretch 9:16/1:1/4:5 cameras on every open/import).
       const baseDims = window.getProjectDimensions(res, aspect);
       const baseW = baseDims[0];
       const baseH = baseDims[1];
       const prevBaseW = currentProjectState._baseW || currentProjectState.baseW || baseW;
       const prevBaseH = currentProjectState._baseH || currentProjectState.baseH || baseH;
-      const resChanged = (prevBaseW !== baseW || prevBaseH !== baseH) && prevBaseW > 0 && prevBaseH > 0;
+      const resChanged = !isInitialLoad && (prevBaseW !== baseW || prevBaseH !== baseH) && prevBaseW > 0 && prevBaseH > 0;
       currentProjectState._baseW = baseW;
       currentProjectState._baseH = baseH;
       currentProjectState.baseW = baseW;
