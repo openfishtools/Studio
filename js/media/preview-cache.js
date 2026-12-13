@@ -930,6 +930,24 @@
       return null;
     }
 
+    _hasActiveVideoLayers() {
+      const ps = (typeof window !== 'undefined') ? window.currentProjectState : null;
+      const list = (typeof window !== 'undefined' && window.currentActivePrecomp && Array.isArray(window.currentActivePrecomp.layers))
+        ? window.currentActivePrecomp.layers
+        : (ps && Array.isArray(ps.layers) ? ps.layers : null);
+      if (!list || !list.length) return false;
+      const check = (arr) => {
+        for (let i = 0; i < arr.length; i++) {
+          const l = arr[i];
+          if (!l || l.hidden) continue;
+          if (l.type === 'video' || l.mediaType === 'video') return true;
+          if (l.type === 'precomp' && Array.isArray(l.layers) && check(l.layers)) return true;
+        }
+        return false;
+      };
+      return check(list);
+    }
+
     _demoteHotFramesIfNeeded(compId = null) {
       if (typeof createImageBitmap !== 'function') return;
       const targetComp = compId || this.activeCompId || 'root';
@@ -961,6 +979,14 @@
       }
 
       if (hotCount <= hotLimit || worstIdx === -1) return;
+      // On Android/mobile during live playback (especially with video), never stall the main thread
+      // with synchronous canvas.toBlob() WebP compression; drop the furthest frame if over soft slack.
+      if (this._isMobile && isPlayingNow) {
+        if (hotCount > hotLimit + 10) {
+          this.deleteFrame(worstIdx, false, targetComp);
+        }
+        return;
+      }
       const entry = pool.get(worstIdx);
       if (!entry || !entry.bitmap) return;
 
@@ -1432,9 +1458,18 @@
       try {
         const srcW = sourceCanvas.width;
         const srcH = sourceCanvas.height;
+        // On Android/mobile, cap cached preview bitmaps to 720p max dimension (2.25x less RAM/VRAM &
+        // 2.25x faster createImageBitmap/toBlob than 1080p; export never uses PreviewCache).
+        let cacheW = srcW;
+        let cacheH = srcH;
+        if (this._isMobile && Math.max(srcW, srcH) > 1280) {
+          const s = 1280 / Math.max(srcW, srcH);
+          cacheW = Math.max(2, Math.round(srcW * s));
+          cacheH = Math.max(2, Math.round(srcH * s));
+        }
         let stagingCanvas = sourceCanvas;
         if (sourceCanvas.id === 'editor-active-canvas' && typeof document !== 'undefined') {
-          acquiredSlot = this._acquireScratchCanvas(srcW, srcH);
+          acquiredSlot = this._acquireScratchCanvas(cacheW, cacheH);
           if (!acquiredSlot) {
             if (!this._missedPlaybackFrames) this._missedPlaybackFrames = new Set();
             this._missedPlaybackFrames.add(frameIndex);
@@ -1444,7 +1479,7 @@
           const sCtx = stagingCanvas._cachedCtx || (stagingCanvas._cachedCtx = stagingCanvas.getContext('2d'));
           if (sCtx) {
             sCtx.globalCompositeOperation = 'copy';
-            sCtx.drawImage(sourceCanvas, 0, 0);
+            sCtx.drawImage(sourceCanvas, 0, 0, cacheW, cacheH);
             sCtx.globalCompositeOperation = 'source-over';
           }
         }
@@ -1461,8 +1496,8 @@
           bitmap: stagingCanvas,
           isDraft,
           isPendingBitmap: true,
-          width: srcW,
-          height: srcH,
+          width: cacheW,
+          height: cacheH,
           _contentHash: contentHash,
           _refCount: 1
         };
@@ -1474,7 +1509,10 @@
         this._scheduleRulerUpdate();
 
         if (typeof createImageBitmap === 'function') {
-          const bitmap = await createImageBitmap(stagingCanvas);
+          const needsBmpResize = (stagingCanvas.width !== cacheW || stagingCanvas.height !== cacheH);
+          const bitmap = needsBmpResize
+            ? await createImageBitmap(stagingCanvas, { resizeWidth: cacheW, resizeHeight: cacheH, resizeQuality: 'low' })
+            : await createImageBitmap(stagingCanvas);
           if (acquiredSlot) {
             acquiredSlot._busy = false;
             acquiredSlot = null;
@@ -2655,9 +2693,9 @@
       const hasRealIdleApi = (typeof requestIdleCallback === 'function');
       const tStart = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       const budgetMs = hasRealIdleApi ? (this._isMobile ? 3.0 : 5.0) : (this._isMobile ? 2.5 : 4.0);
-      // Without requestIdleCallback (Safari/macOS WKWebView), bake at most 1 frame per tick
-      // so the main thread stays responsive for clicks, menus, and scrubbing.
-      const maxBatch = hasRealIdleApi ? (this._isMobile ? 2 : 3) : 1;
+      // On mobile or without requestIdleCallback (Safari/WKWebView), bake at most 1 frame per tick
+      // so the main thread & GPU stay responsive for touch, scrubbing, and video decoding.
+      const maxBatch = (hasRealIdleApi && !this._isMobile) ? 3 : 1;
       let cachedInBatch = 0;
       let sawUnready = false;
       let lastFrameCostMs = 0;
@@ -2752,7 +2790,7 @@
 
         if (targetFrame === -1) {
           if (sawUnready) {
-            const delay = this.hasActiveBakingTasks() ? 350 : 100;
+            const delay = (this.hasActiveBakingTasks() || this._isMobile) ? 350 : 120;
             if (this._unreadyFrames) this._unreadyFrames.clear();
             this._scheduleNextIdleTick(delay);
             return;
@@ -2803,10 +2841,10 @@
       }
 
       if (this.isIdleRunning) {
-        // Give the main thread proportional breathing room (especially on WebKit without requestIdleCallback)
-        const adaptiveDelay = hasRealIdleApi
+        // Give the main thread proportional breathing room (especially on Android/mobile & WebKit)
+        const adaptiveDelay = (hasRealIdleApi && !this._isMobile)
           ? Math.max(60, Math.min(200, Math.round(lastFrameCostMs * 1.5)))
-          : Math.max(85, Math.min(350, Math.round(lastFrameCostMs * 2.5)));
+          : Math.max(120, Math.min(400, Math.round(lastFrameCostMs * 2.5)));
         this._scheduleNextIdleTick(adaptiveDelay);
       }
     }
@@ -2886,6 +2924,9 @@
       if (typeof window !== 'undefined' && window.isExporting) return;
       if (!this.idleCacheEnabled || window.isPreviewCacheEnabled === false) return;
       if (typeof document === 'undefined') return;
+      // On Android/mobile with video layers, skip background lookahead baking during active playback:
+      // double-rendering offscreen frames while MediaCodec is decoding saturates the mobile GPU & main thread.
+      if (this._isMobile && this._hasActiveVideoLayers()) return;
 
       // PLAYBACK path: never render synchronously inside the rAF tick. A single uncached frame with heavy
       // effects (20-60ms) rendered here blocks the displayed frame => periodic stutter while the green bar
