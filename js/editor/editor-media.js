@@ -893,7 +893,11 @@
     function getFillRenderKey(layer) {
       if (!layer) return '';
       const stopsKey = Array.isArray(layer.fillGradStops) ? layer.fillGradStops.map(s => `${s.offset}_${s.color}`).join(';') : '';
-      return `${layer.fillType || 'none'}:${layer.fillColor || ''}:${layer.fillGradType || ''}:${layer.fillGradAngle || ''}:${stopsKey}:${layer.fillGradColor1 || ''}:${layer.fillGradColor2 || ''}:${layer.fillMediaId || ''}:${layer.fillMediaUrl || layer.dataUrl || ''}:${layer.mediaWidth || ''}:${layer.mediaHeight || ''}:${layer.fillMediaFit || 'fill'}`;
+      const rawUrl = layer.fillMediaUrl || layer.dataUrl || '';
+      const urlKey = (typeof rawUrl === 'string' && rawUrl.startsWith('data:') && rawUrl.length > 256)
+        ? `data:${rawUrl.length}:${rawUrl.slice(0, 64)}:${rawUrl.slice(-32)}`
+        : rawUrl;
+      return `${layer.fillType || 'none'}:${layer.fillColor || ''}:${layer.fillGradType || ''}:${layer.fillGradAngle || ''}:${stopsKey}:${layer.fillGradColor1 || ''}:${layer.fillGradColor2 || ''}:${layer.fillMediaId || ''}:${urlKey}:${layer.mediaWidth || ''}:${layer.mediaHeight || ''}:${layer.fillMediaFit || 'fill'}`;
     }
 
     // Draw image/video element into a target box using fitMode ('fill' | 'fit' | 'stretch')
@@ -956,7 +960,11 @@
       }
       const fc = layer._mediaFitCanvas;
       const isDynamicVideo = (el && el.tagName === 'VIDEO') || layer.type === 'video' || (typeof ImageBitmap !== 'undefined' && el instanceof ImageBitmap && layer.type !== 'image');
-      const fitKey = isDynamicVideo ? '' : `${fitMode}:${cw}x${ch}:${iw}x${ih}:${layer.mediaId || ''}:${layer.fillMediaId || ''}:${el.src || ''}:${layer._contentVersion || 0}`;
+      const rawElSrc = (el && typeof el.src === 'string') ? el.src : '';
+      const elSrcKey = (rawElSrc.startsWith('data:') && rawElSrc.length > 256)
+        ? `data:${rawElSrc.length}:${rawElSrc.slice(0, 64)}:${rawElSrc.slice(-32)}`
+        : rawElSrc;
+      const fitKey = isDynamicVideo ? '' : `${fitMode}:${cw}x${ch}:${iw}x${ih}:${layer.mediaId || ''}:${layer.fillMediaId || ''}:${elSrcKey}:${layer._contentVersion || 0}`;
       if (!isDynamicVideo && fc._lastFitKey === fitKey && fc.width === cw && fc.height === ch) {
         return fc;
       }
@@ -1134,7 +1142,8 @@
       targetL.fillMediaFit = targetL.fillMediaFit || 'fill';
       targetL.fillMediaId = item.id;
       targetL.fillMediaName = item.name || 'Media';
-      targetL.fillMediaUrl = item.thumbUrl || item.dataUrl || '';
+      const isBloatedItemThumb = item.type === 'image' && typeof item.thumbUrl === 'string' && item.thumbUrl.startsWith('data:') && item.thumbUrl.length > 65536 && item.dataUrl && !item.dataUrl.startsWith('data:');
+      targetL.fillMediaUrl = isBloatedItemThumb ? item.dataUrl : (item.thumbUrl || item.dataUrl || '');
       targetL._fillMediaImg = null;
       targetL._fillDirty = true;
       if (targetL._mediaFitCanvas) targetL._mediaFitCanvas._lastFitKey = null;
@@ -3806,11 +3815,20 @@
 
               delete mediaItem._ingesting;
               if (window.FishDatabase) {
-                try {
-                  await window.FishDatabase.saveMedia(mediaItem);
-                } catch (saveErr) {
-                  console.warn('[MediaPool] FishDatabase.saveMedia background error:', saveErr);
-                }
+                // Serialize & stagger background disk/IDB persistence so uploading 1-10 large videos
+                // never floods main-thread IPC or disk I/O while the user edits/scrubs.
+                const saveJob = async () => {
+                  if (mediaItem.type === 'video' && file && file.size > 8 * 1024 * 1024) {
+                    await new Promise(r => setTimeout(r, 120));
+                  }
+                  try {
+                    await window.FishDatabase.saveMedia(mediaItem);
+                  } catch (saveErr) {
+                    console.warn('[MediaPool] FishDatabase.saveMedia background error:', saveErr);
+                  }
+                };
+                window._mediaDbSaveChain = (window._mediaDbSaveChain || Promise.resolve()).then(saveJob, saveJob);
+                await window._mediaDbSaveChain;
               }
             } catch (err) {
               delete mediaItem._ingesting;

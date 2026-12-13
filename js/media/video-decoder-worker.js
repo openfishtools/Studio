@@ -505,13 +505,65 @@ function _computeProxyDims(srcW, srcH, maxW, maxH) {
 }
 
 /**
+ * Locate and read ONLY the MP4 `moov` box from a Blob/File using 16-byte header slices.
+ * Keeps worker RAM < 1-2 MB even for 500 MB+ 4K videos (never holds the full `mdat` payload in RAM).
+ */
+async function extractMoovFromBlob(blob) {
+  if (!blob || typeof blob.slice !== 'function' || typeof blob.size !== 'number' || blob.size < 16) {
+    return null;
+  }
+  // Small files (<= 4 MB) are faster to read in a single pass
+  if (blob.size <= 4 * 1024 * 1024) {
+    return { buffer: await blob.arrayBuffer(), isFullBuffer: true };
+  }
+  let offset = 0;
+  const totalSize = blob.size;
+  let guard = 0;
+  while (offset + 8 <= totalSize && guard < 256) {
+    guard++;
+    const hdrEnd = Math.min(totalSize, offset + 16);
+    const hdrBuf = await blob.slice(offset, hdrEnd).arrayBuffer();
+    if (hdrBuf.byteLength < 8) break;
+    const view = new DataView(hdrBuf);
+    const size = view.getUint32(0);
+    const type = String.fromCharCode(
+      view.getUint8(4), view.getUint8(5), view.getUint8(6), view.getUint8(7)
+    );
+    let boxSize;
+    if (size === 1) {
+      if (hdrBuf.byteLength < 16) break;
+      boxSize = Number(view.getBigUint64(8));
+    } else if (size === 0) {
+      boxSize = totalSize - offset;
+    } else {
+      boxSize = size;
+    }
+    if (!isFinite(boxSize) || boxSize < 8) break;
+    if (type === 'moov') {
+      const moovEnd = Math.min(totalSize, offset + boxSize);
+      const moovBuf = await blob.slice(offset, moovEnd).arrayBuffer();
+      return { buffer: moovBuf, isFullBuffer: false };
+    }
+    offset += boxSize;
+  }
+  return null;
+}
+
+/**
  * Worker Video Stream Controller (Persistent Output Pipeline + Continuous Cursor)
  */
 class VideoStream {
-  constructor(mediaId, arrayBuffer) {
+  constructor(mediaId, sourceBufferOrOpts) {
     this.mediaId = mediaId;
-    this.buffer = arrayBuffer;
-    this.demuxer = new MP4Demuxer(arrayBuffer);
+    if (sourceBufferOrOpts instanceof ArrayBuffer) {
+      this.buffer = sourceBufferOrOpts;
+      this.blob = null;
+      this.demuxer = new MP4Demuxer(sourceBufferOrOpts);
+    } else {
+      this.buffer = sourceBufferOrOpts.buffer || null;
+      this.blob = sourceBufferOrOpts.blob || null;
+      this.demuxer = new MP4Demuxer(sourceBufferOrOpts.moovBuffer || sourceBufferOrOpts.buffer);
+    }
     this.track = this.demuxer.videoTrack;
     this.decoder = null;
     this.config = null;
@@ -829,6 +881,75 @@ class VideoStream {
   }
 
   /**
+   * Read compressed sample bytes for [startIdx..endIdx] via either zero-copy ArrayBuffer view
+   * or a single coalesced Blob.slice() byte-range read (avoids keeping the entire MP4 in RAM).
+   */
+  async _readSampleBytes(startIdx, endIdx) {
+    const samples = this.track.samples;
+    const count = endIdx - startIdx + 1;
+    if (count <= 0) return [];
+    if (this.buffer) {
+      const out = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const s = samples[startIdx + i];
+        out[i] = new Uint8Array(this.buffer, s.offset, s.size);
+      }
+      return out;
+    }
+    if (!this.blob) return null;
+
+    let minOff = Infinity;
+    let maxEnd = 0;
+    for (let i = startIdx; i <= endIdx; i++) {
+      const s = samples[i];
+      if (s.offset < minOff) minOff = s.offset;
+      const end = s.offset + s.size;
+      if (end > maxEnd) maxEnd = end;
+    }
+
+    const spanBytes = maxEnd - minOff;
+    if (spanBytes > 0 && spanBytes <= 24 * 1024 * 1024) {
+      const spanBuf = await this.blob.slice(minOff, maxEnd).arrayBuffer();
+      const out = new Array(count);
+      for (let i = 0; i < count; i++) {
+        const s = samples[startIdx + i];
+        out[i] = new Uint8Array(spanBuf, s.offset - minOff, s.size);
+      }
+      return out;
+    }
+
+    // Non-contiguous or unusually large span: read per-sample slices
+    const out = new Array(count);
+    for (let i = 0; i < count; i++) {
+      const s = samples[startIdx + i];
+      const ab = await this.blob.slice(s.offset, s.offset + s.size).arrayBuffer();
+      out[i] = new Uint8Array(ab);
+    }
+    return out;
+  }
+
+  /**
+   * Sleep idle hardware decoder to free VideoToolbox/VRAM sessions while keeping
+   * lightweight demuxed track metadata & Blob reference for instant wake-up.
+   */
+  sleep() {
+    this._streamGen++;
+    this._seekGen++;
+    this._cursorIdx = -1;
+    this._seekCursorIdx = -1;
+    this._clearOutQueue();
+    this._clearSeekStash();
+    if (this.decoder) {
+      try { if (this.decoder.state !== 'closed') this.decoder.close(); } catch (_) {}
+      this.decoder = null;
+    }
+    if (this._seekDecoder) {
+      try { if (this._seekDecoder.state !== 'closed') this._seekDecoder.close(); } catch (_) {}
+      this._seekDecoder = null;
+    }
+  }
+
+  /**
    * Continuous progressive stream decode.
    * When `continue` is possible (decoder already warm and ahead/near target), feeds the next
    * `count` chunks directly with ZERO reset and ZERO flush stall!
@@ -897,9 +1018,15 @@ class VideoStream {
       }
 
       try {
+        const sampleBytes = await this._readSampleBytes(feedStartIdx, feedEndIdx);
+        if (!sampleBytes || this._destroyed || this._unsupported) {
+          this._flushOutQueue(true, requestId);
+          return;
+        }
         for (let i = feedStartIdx; i <= feedEndIdx; i++) {
+          if (this._destroyed || this._unsupported || !this.decoder || this.decoder.state !== 'configured') break;
           const s = samples[i];
-          const chunkData = new Uint8Array(this.buffer, s.offset, s.size);
+          const chunkData = sampleBytes[i - feedStartIdx];
           const chunk = new EncodedVideoChunk({
             type: s.isKey ? 'key' : 'delta',
             timestamp: Math.round(s.pts * 1000000),
@@ -1034,13 +1161,25 @@ class VideoStream {
     this._seekPending.add(p);
   }
 
-  _feedSeekSample(i) {
+  async _feedSeekSample(i, preloadedBytes = null) {
     const s = this.track.samples[i];
+    let data = preloadedBytes;
+    if (!data) {
+      if (this.buffer) {
+        data = new Uint8Array(this.buffer, s.offset, s.size);
+      } else if (this.blob) {
+        const ab = await this.blob.slice(s.offset, s.offset + s.size).arrayBuffer();
+        data = new Uint8Array(ab);
+      } else {
+        return;
+      }
+    }
+    if (this._destroyed || this._unsupported || !this._seekDecoder || this._seekDecoder.state !== 'configured') return;
     this._seekDecoder.decode(new EncodedVideoChunk({
       type: s.isKey ? 'key' : 'delta',
       timestamp: Math.round(s.pts * 1000000),
       duration: Math.round(s.duration * 1000000),
-      data: new Uint8Array(this.buffer, s.offset, s.size)
+      data: data
     }));
     this._seekCursorIdx = i;
   }
@@ -1116,9 +1255,10 @@ class VideoStream {
         // Feed a little past the target: the hardware reorder buffer holds ~4-6 frames, and the
         // extra outputs are stashed so the following sequential seeks are served instantly.
         const feedEnd = Math.min(samples.length - 1, targetIdx + 8);
+        const seekBytes = await this._readSampleBytes(feedStart, feedEnd);
         for (let i = feedStart; i <= feedEnd; i++) {
-          if (this._unsupported) break;
-          this._feedSeekSample(i);
+          if (this._unsupported || this._destroyed) break;
+          await this._feedSeekSample(i, seekBytes ? seekBytes[i - feedStart] : null);
         }
 
         // Wait for the target to leave the hardware reorder buffer; nudge with extra chunks if needed.
@@ -1134,7 +1274,7 @@ class VideoStream {
           await new Promise(r => setTimeout(r, 2));
           const now = Date.now();
           if (!this._unsupported && findStashKey() === null && now - lastNudge > 30 && nudges < 8 && this._seekCursorIdx + 1 < samples.length) {
-            this._feedSeekSample(this._seekCursorIdx + 1);
+            await this._feedSeekSample(this._seekCursorIdx + 1);
             nudges++;
             lastNudge = now;
           }
@@ -1181,6 +1321,7 @@ class VideoStream {
       this._rotCtx = null;
     }
     this.buffer = null;
+    this.blob = null;
   }
 }
 
@@ -1188,7 +1329,7 @@ if (typeof self !== 'undefined') {
   self.MP4Demuxer = MP4Demuxer;
 }
 if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { MP4Demuxer };
+  module.exports = { MP4Demuxer, extractMoovFromBlob };
 }
 
 // Worker Message Dispatcher
@@ -1205,11 +1346,23 @@ if (typeof self !== 'undefined') self.onmessage = async (e) => {
         existing.destroy();
         streams.delete(mediaId);
       }
-      let rawBuffer = data.buffer || null;
-      if (!rawBuffer && data.blob && typeof data.blob.arrayBuffer === 'function') {
-        rawBuffer = await data.blob.arrayBuffer();
+      let stream = null;
+      if (data.buffer && data.buffer.byteLength >= 16) {
+        stream = new VideoStream(mediaId, data.buffer);
+      } else if (data.blob && typeof data.blob.slice === 'function') {
+        const moovRes = await extractMoovFromBlob(data.blob);
+        if (moovRes && moovRes.buffer && moovRes.buffer.byteLength >= 16) {
+          stream = moovRes.isFullBuffer
+            ? new VideoStream(mediaId, moovRes.buffer)
+            : new VideoStream(mediaId, { moovBuffer: moovRes.buffer, blob: data.blob });
+        } else if (typeof data.blob.arrayBuffer === 'function') {
+          const fallbackBuf = await data.blob.arrayBuffer();
+          if (fallbackBuf && fallbackBuf.byteLength >= 16) {
+            stream = new VideoStream(mediaId, fallbackBuf);
+          }
+        }
       }
-      if (!rawBuffer || rawBuffer.byteLength < 16) {
+      if (!stream) {
         self.postMessage({
           type: 'init_error',
           id: id,
@@ -1218,7 +1371,6 @@ if (typeof self !== 'undefined') self.onmessage = async (e) => {
         });
         return;
       }
-      const stream = new VideoStream(mediaId, rawBuffer);
       if (stream.track && stream.track.samples && stream.track.samples.length > 0) {
         const supported = await stream.verifyAndInit();
         if (!supported) {
@@ -1296,6 +1448,11 @@ if (typeof self !== 'undefined') self.onmessage = async (e) => {
       }
     } catch (_) {
       self.postMessage({ type: 'seek_result', id: id, mediaId: mediaId, timeSec: data.timeSec, bitmap: null });
+    }
+  } else if (type === 'sleep') {
+    const stream = streams.get(mediaId);
+    if (stream) {
+      stream.sleep();
     }
   } else if (type === 'release') {
     const stream = streams.get(mediaId);

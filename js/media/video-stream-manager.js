@@ -47,16 +47,21 @@
         typeof window.Worker !== 'undefined';
 
       this.isMobile = _detectMobile();
-      this.maxPreviewW = this.isMobile ? 1280 : 1920;
-      this.maxPreviewH = this.isMobile ? 720 : 1080;
-      this.maxCacheFrames = this.isMobile ? 72 : 180;
-      this.streamBatchCount = this.isMobile ? 20 : 30;
+      // Preview proxy resolution: 720p desktop (~3.7 MB/frame vs 8.3 MB at 1080p) / 540p mobile (~2.1 MB/frame).
+      // Export always bypasses proxy and decodes full native resolution.
+      this.maxPreviewW = this.isMobile ? 960 : 1280;
+      this.maxPreviewH = this.isMobile ? 540 : 720;
+      this.maxCacheFrames = this.isMobile ? 36 : 72;
+      this.maxCacheBytes = this.isMobile ? (80 * 1024 * 1024) : (192 * 1024 * 1024);
+      this.maxActiveDecoders = this.isMobile ? 2 : 3;
+      this.streamBatchCount = this.isMobile ? 16 : 24;
 
       this.worker = null;
       this.requestId = 0;
       this.pendingRequests = new Map();
       this.streams = new Map();
       this._totalCachedFrames = 0;
+      this._totalCachedBytes = 0;
       this._redrawScheduled = false;
 
       // Pre-allocated scratch result object for zero-GC getFrameSync calls
@@ -278,6 +283,13 @@
       }
     }
 
+    _estimateBitmapBytes(bitmap) {
+      if (!bitmap) return 0;
+      const w = Number(bitmap.width) || this.maxPreviewW || 1280;
+      const h = Number(bitmap.height) || this.maxPreviewH || 720;
+      return w * h * 4;
+    }
+
     _ingestFrames(streamInfo, frames, isProxy) {
       const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       const streamKey = 'vsm_' + streamInfo.mediaId;
@@ -287,13 +299,17 @@
         if (!item || !item.bitmap) continue;
         item.bitmap._streamKey = streamKey;
         item.bitmap._isProxy = !!isProxy;
+        const bmpBytes = this._estimateBitmapBytes(item.bitmap);
         const ptsKey = Math.round(item.pts * 1000);
         const existing = streamInfo.frames.get(ptsKey);
         if (existing) {
           if (existing.bitmap !== item.bitmap) {
+            this._totalCachedBytes = Math.max(0, this._totalCachedBytes - (existing.bytes || 0));
             _closeFrameSafe(existing.bitmap);
+            this._totalCachedBytes += bmpBytes;
           }
           existing.bitmap = item.bitmap;
+          existing.bytes = bmpBytes;
           existing.pts = item.pts;
           existing.isProxy = isProxy;
           existing.lastUsed = now;
@@ -302,10 +318,12 @@
             key: ptsKey,
             pts: item.pts,
             bitmap: item.bitmap,
+            bytes: bmpBytes,
             isProxy: isProxy,
             lastUsed: now
           });
           this._totalCachedFrames++;
+          this._totalCachedBytes += bmpBytes;
         }
       }
 
@@ -317,13 +335,17 @@
       const now = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       bitmap._streamKey = 'vsm_' + streamInfo.mediaId;
       bitmap._isProxy = !!isProxy;
+      const bmpBytes = this._estimateBitmapBytes(bitmap);
       const ptsKey = Math.round(ptsSec * 1000);
       const existing = streamInfo.frames.get(ptsKey);
       if (existing) {
         if (existing.bitmap !== bitmap) {
+          this._totalCachedBytes = Math.max(0, this._totalCachedBytes - (existing.bytes || 0));
           _closeFrameSafe(existing.bitmap);
+          this._totalCachedBytes += bmpBytes;
         }
         existing.bitmap = bitmap;
+        existing.bytes = bmpBytes;
         existing.pts = ptsSec;
         existing.isProxy = isProxy;
         existing.lastUsed = now;
@@ -332,10 +354,12 @@
           key: ptsKey,
           pts: ptsSec,
           bitmap: bitmap,
+          bytes: bmpBytes,
           isProxy: isProxy,
           lastUsed: now
         });
         this._totalCachedFrames++;
+        this._totalCachedBytes += bmpBytes;
       }
       streamInfo.sortedDirty = true;
       this._evictIfNeeded(streamInfo.mediaId);
@@ -344,9 +368,10 @@
     /**
      * Directional LRU eviction: always evicts frames BEHIND the playhead first so
      * newly prefetched ahead-of-playhead frames are never discarded prematurely!
+     * Enforces both frame-count and RGBA byte-budget caps so 10+ videos never OOM.
      */
     _evictIfNeeded(activeMediaId) {
-      while (this._totalCachedFrames > this.maxCacheFrames) {
+      while (this._totalCachedFrames > this.maxCacheFrames || this._totalCachedBytes > this.maxCacheBytes) {
         let victimStream = null;
         let victimEntry = null;
         let lowestScore = Infinity;
@@ -386,7 +411,47 @@
         victimStream.frames.delete(victimEntry.key);
         victimStream.sortedDirty = true;
         this._totalCachedFrames = Math.max(0, this._totalCachedFrames - 1);
+        this._totalCachedBytes = Math.max(0, this._totalCachedBytes - (victimEntry.bytes || 0));
         this.stats.evictions++;
+      }
+    }
+
+    /**
+     * Sleep an inactive stream's hardware VideoDecoder and drop its cached frames
+     * while keeping lightweight metadata/Blob ready for instant wake-up.
+     */
+    sleepStream(mediaId) {
+      const stream = this.streams.get(mediaId);
+      if (!stream || stream.isDecoding) return false;
+      if (this.worker && stream.decoderWarm) {
+        this.worker.postMessage({ type: 'sleep', id: ++this.requestId, mediaId: mediaId });
+      }
+      stream.decoderWarm = false;
+      stream.cursorPts = -1;
+      for (const entry of stream.frames.values()) {
+        _closeFrameSafe(entry.bitmap);
+        this._totalCachedFrames = Math.max(0, this._totalCachedFrames - 1);
+        this._totalCachedBytes = Math.max(0, this._totalCachedBytes - (entry.bytes || 0));
+      }
+      stream.frames.clear();
+      stream.sortedFrames.length = 0;
+      stream.sortedDirty = false;
+      return true;
+    }
+
+    _enforceActiveDecoderCap(keepMediaId) {
+      const warm = [];
+      for (const s of this.streams.values()) {
+        if (s.decoderWarm && s.mediaId !== keepMediaId && !s.isDecoding) {
+          warm.push(s);
+        }
+      }
+      const allowedOthers = Math.max(0, (this.maxActiveDecoders || 3) - 1);
+      if (warm.length <= allowedOthers) return;
+      warm.sort((a, b) => (a.lastAccessMs || 0) - (b.lastAccessMs || 0));
+      const excess = warm.length - allowedOthers;
+      for (let i = 0; i < excess; i++) {
+        this.sleepStream(warm[i].mediaId);
       }
     }
 
@@ -453,6 +518,9 @@
       }
 
       streamInfo.isDecoding = true;
+      streamInfo.decoderWarm = true;
+      streamInfo.lastAccessMs = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+      this._enforceActiveDecoderCap(streamInfo.mediaId);
       this.stats.gopDecodes++;
 
       const id = ++this.requestId;
@@ -631,6 +699,7 @@
       if (!noDecode) {
         stream.lastRequestedSec = reqSec;
         stream.lastSpeed = speed;
+        stream.lastAccessMs = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       }
 
       if (!stream.ready) {
@@ -1014,6 +1083,7 @@
         for (const entry of stream.frames.values()) {
           _closeFrameSafe(entry.bitmap);
           this._totalCachedFrames = Math.max(0, this._totalCachedFrames - 1);
+          this._totalCachedBytes = Math.max(0, this._totalCachedBytes - (entry.bytes || 0));
         }
         stream.frames.clear();
         stream.sortedFrames.length = 0;
@@ -1027,6 +1097,7 @@
         this.releaseMedia(ids[i]);
       }
       this._totalCachedFrames = 0;
+      this._totalCachedBytes = 0;
     }
 
     getStats() {
@@ -1036,7 +1107,9 @@
         isMobile: this.isMobile,
         activeStreams: this.streams.size,
         cachedFrames: this._totalCachedFrames,
+        cachedBytes: this._totalCachedBytes,
         maxCacheFrames: this.maxCacheFrames,
+        maxCacheBytes: this.maxCacheBytes,
         maxPreviewDims: [this.maxPreviewW, this.maxPreviewH],
         hits: this.stats.hits,
         misses: this.stats.misses,
