@@ -51,10 +51,10 @@
       // Export always bypasses proxy and decodes full native resolution.
       this.maxPreviewW = this.isMobile ? 960 : 1280;
       this.maxPreviewH = this.isMobile ? 540 : 720;
-      this.maxCacheFrames = this.isMobile ? 36 : 72;
+      this.maxCacheFrames = this.isMobile ? 48 : 72;
       this.maxCacheBytes = this.isMobile ? (80 * 1024 * 1024) : (192 * 1024 * 1024);
       this.maxActiveDecoders = this.isMobile ? 2 : 3;
-      this.streamBatchCount = this.isMobile ? 16 : 24;
+      this.streamBatchCount = this.isMobile ? 12 : 24;
 
       this.worker = null;
       this.requestId = 0;
@@ -511,15 +511,24 @@
         streamInfo.cursorPts = -1;
       }
 
+      const nowMs = (typeof performance !== 'undefined') ? performance.now() : Date.now();
       if (streamInfo.isDecoding) {
-        // Coalesce latest request while worker is busy
-        streamInfo.pendingRequest = { timeSec, isExport, mode };
-        return;
+        // Watchdog: if Android MediaCodec / worker stalled > 2.5s without completing,
+        // recover from stuck isDecoding instead of permanently freezing the video.
+        if (streamInfo.decodeStartMs && (nowMs - streamInfo.decodeStartMs) > 2500) {
+          streamInfo.isDecoding = false;
+          streamInfo.cursorPts = -1;
+        } else {
+          // Coalesce latest request while worker is busy
+          streamInfo.pendingRequest = { timeSec, isExport, mode };
+          return;
+        }
       }
 
       streamInfo.isDecoding = true;
+      streamInfo.decodeStartMs = nowMs;
       streamInfo.decoderWarm = true;
-      streamInfo.lastAccessMs = (typeof performance !== 'undefined') ? performance.now() : Date.now();
+      streamInfo.lastAccessMs = nowMs;
       this._enforceActiveDecoderCap(streamInfo.mediaId);
       this.stats.gopDecodes++;
 
@@ -734,7 +743,8 @@
             const cursorValid = (stream.cursorPts >= bufferedEndPts && stream.cursorPts <= bufferedEndPts + 1.5);
             const effectiveFrontier = cursorValid ? stream.cursorPts : bufferedEndPts;
             const aheadSec = effectiveFrontier - clampedSec;
-            const lookaheadTarget = Math.min(1.5, Math.max(0.95, 1.0 * Math.max(1, effectiveDirSpeed)));
+            const cacheCapSec = Math.max(0.35, (this.maxCacheFrames * 0.55) / Math.max(15, stream.fps || 30));
+            const lookaheadTarget = Math.min(cacheCapSec, Math.min(1.5, Math.max(0.45, 1.0 * Math.max(1, effectiveDirSpeed))));
             if (aheadSec < lookaheadTarget && effectiveFrontier < (stream.duration - frameDur * 1.5)) {
               const useContinue = (stream.cursorPts >= clampedSec - 0.1 && stream.cursorPts <= effectiveFrontier + 1.0);
               this._dispatchStreamAhead(

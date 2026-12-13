@@ -578,6 +578,7 @@ class VideoStream {
     this._dropBeforePts = -1;
     this._outQueue = [];
     this._outFlushTimer = null;
+    this._pendingBitmaps = 0;
 
     // Dedicated random-access decoder for seek() (export + AI background removal).
     // Fully independent from the playback streaming decoder, so sequential extraction never
@@ -635,7 +636,7 @@ class VideoStream {
       } catch (_) {}
     }
     const resizeOpts = targetDims
-      ? { resizeWidth: targetDims.width, resizeHeight: targetDims.height, resizeQuality: 'medium' }
+      ? { resizeWidth: targetDims.width, resizeHeight: targetDims.height, resizeQuality: 'low' }
       : undefined;
     return resizeOpts ? createImageBitmap(videoFrame, resizeOpts) : createImageBitmap(videoFrame);
   }
@@ -822,6 +823,7 @@ class VideoStream {
     }
 
     const gen = this._streamGen;
+    this._pendingBitmaps++;
     this._frameToBitmap(videoFrame, this._proxyDims)
       .then((bitmap) => {
         if (this._destroyed || gen !== this._streamGen) {
@@ -829,7 +831,7 @@ class VideoStream {
           return;
         }
         this._outQueue.push({ pts: ptsSec, bitmap: bitmap });
-        if (this._outQueue.length >= 6) {
+        if (this._outQueue.length >= 4) {
           this._flushOutQueue(false, 0);
         } else {
           this._scheduleOutFlush();
@@ -837,6 +839,7 @@ class VideoStream {
       })
       .catch(() => {})
       .finally(() => {
+        this._pendingBitmaps = Math.max(0, this._pendingBitmaps - 1);
         try { videoFrame.close(); } catch (_) {}
       });
   }
@@ -1023,8 +1026,25 @@ class VideoStream {
           this._flushOutQueue(true, requestId);
           return;
         }
+        const genAtStart = this._streamGen;
         for (let i = feedStartIdx; i <= feedEndIdx; i++) {
-          if (this._destroyed || this._unsupported || !this.decoder || this.decoder.state !== 'configured') break;
+          if (this._destroyed || this._unsupported || genAtStart !== this._streamGen || !this.decoder || this.decoder.state !== 'configured') break;
+          // Backpressure for Android MediaCodec / small hardware DPB surface pools:
+          // never flood decode() while 4+ frames are queued or 3+ VideoFrames are awaiting bitmap conversion.
+          let bpSpins = 0;
+          while (
+            !this._destroyed &&
+            !this._unsupported &&
+            genAtStart === this._streamGen &&
+            this.decoder &&
+            this.decoder.state === 'configured' &&
+            (this.decoder.decodeQueueSize >= 4 || this._pendingBitmaps >= 3) &&
+            bpSpins < 120
+          ) {
+            await new Promise(r => setTimeout(r, 3));
+            bpSpins++;
+          }
+          if (this._destroyed || this._unsupported || genAtStart !== this._streamGen || !this.decoder || this.decoder.state !== 'configured') break;
           const s = samples[i];
           const chunkData = sampleBytes[i - feedStartIdx];
           const chunk = new EncodedVideoChunk({
@@ -1041,10 +1061,18 @@ class VideoStream {
           await this.decoder.flush();
           this._cursorIdx = -1;
         } else {
-          // Yield briefly so hardware decoder queue drains without forcing a flush stall
+          // Yield briefly so hardware decoder + pending createImageBitmap conversions drain
+          // without forcing a flush stall (prevents empty batches & Android MediaCodec freezes)
           let spins = 0;
-          while (this.decoder && this.decoder.state === 'configured' && this.decoder.decodeQueueSize > 4 && spins < 25) {
-            await new Promise(r => setTimeout(r, 2));
+          while (
+            !this._destroyed &&
+            genAtStart === this._streamGen &&
+            this.decoder &&
+            this.decoder.state === 'configured' &&
+            (this.decoder.decodeQueueSize > 2 || this._pendingBitmaps > 0) &&
+            spins < 80
+          ) {
+            await new Promise(r => setTimeout(r, 3));
             spins++;
           }
         }
